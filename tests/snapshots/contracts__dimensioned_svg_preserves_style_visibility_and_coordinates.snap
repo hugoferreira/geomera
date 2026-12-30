@@ -1,0 +1,15 @@
+---
+source: tests/contracts.rs
+expression: render_svg(&report.geometry.unwrap())
+---
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1.76 -5.76 11.52 7.52" role="img">
+<title>drawing</title>
+<g fill="none" stroke="#164454" stroke-width="0.024">
+<line id="AB" x1="0" y1="-0" x2="8" y2="-0" stroke-dasharray="0.12 0.096"/>
+<circle id="H" cx="4" cy="-3" r="1"/>
+</g>
+<g fill="#355d70" font-family="sans-serif" font-size="0.28" text-anchor="middle" dominant-baseline="central">
+<text x="4" y="0.29400000000000004">8 cm</text>
+<text x="4" y="-4.28">Ø2 cm</text>
+</g>
+</svg>

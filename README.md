@@ -33,3 +33,9 @@ and describes the rest through constraints.
 - [Sketch language](docs/language.md) for entities, constraints, and rendering options.
 - [Solver and topology](docs/solver.md) for diagnostics, branches, and supported profiles.
 - [Architecture decisions](docs/adr/README.md) and [roadmap](docs/roadmap.md).
+
+## Develop
+
+Install [cargo-nextest](https://nexte.st/docs/installation/) and run the test
+suite with `cargo nextest run --locked --all-features`. Use `cargo test
+--locked --doc` for documentation tests.

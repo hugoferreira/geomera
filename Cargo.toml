@@ -19,6 +19,11 @@ eframe = { version = "0.37", default-features = false, features = ["default_font
 egui-pop-core = { version = "0.22", default-features = false, optional = true }
 egui-pop-editors = { version = "=0.24.0", default-features = false, optional = true }
 
+[dev-dependencies]
+insta = { version = "1.49", default-features = false }
+proptest = { version = "1.12", default-features = false, features = ["std"] }
+rstest = { version = "0.29", default-features = false }
+
 [[bin]]
 name = "geomera"
 path = "src/bin/geomera/main.rs"
