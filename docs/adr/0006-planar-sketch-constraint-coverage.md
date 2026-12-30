@@ -22,7 +22,9 @@ the later constraint modes remain open.
 Named parameters now supply [driving dimensions](../language.md#named-parameters).
 They resolve forward references and check units before lowering targets to the
 existing constraint relations. Referencing a parameter does not add solver
-variables. Named measurements derived from solved geometry remain open.
+variables. [Named reference measurements](../language.md#named-reference-measurements)
+read each solved branch without driving it. Profile area and perimeter use
+analytic line, arc, and circle geometry.
 
 [Bounds](../language.md#bounds) compare linear measurements and gaps with
 lower or upper targets. A pair of rows sets a range. Signed bounds express

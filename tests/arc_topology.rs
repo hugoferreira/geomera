@@ -1,5 +1,6 @@
 use geomera::{Boundary, Geometry, PathEdge, SolveStatus, parse, render_dxf, render_svg, solve};
 use rstest::rstest;
+use std::f64::consts::{FRAC_PI_2, PI, SQRT_2, TAU};
 
 fn sector(sweep: i32, hole: (i32, i32)) -> (Geometry, Vec<&'static str>) {
     let (x, y) = hole;
@@ -84,4 +85,66 @@ fn an_outside_circle_touches_only_the_major_arc() {
     let (minor, diagnostics) = sector(-90, (-11, 0));
     assert_eq!(minor.profiles.len(), 2);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[rstest]
+#[case::minor(-90, (6, 6), FRAC_PI_2)]
+#[case::major(270, (0, 0), 3.0 * FRAC_PI_2)]
+fn mixed_profile_measurements_respect_the_selected_arc_sweep(
+    #[case] sweep: i32,
+    #[case] hole: (i32, i32),
+    #[case] radians: f64,
+) {
+    let (geometry, diagnostics) = sector(sweep, hole);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let [profile] = geometry.profiles.as_slice() else {
+        panic!("expected a single profile");
+    };
+    let area = 50.0 * (radians - radians.sin()) - PI;
+    let perimeter = 10.0 * (SQRT_2 + radians) + TAU;
+    assert!((profile.area(&geometry) - area).abs() < 1e-8);
+    assert!((profile.perimeter(&geometry) - perimeter).abs() < 1e-8);
+}
+
+#[test]
+fn profile_measurements_include_only_immediate_holes() {
+    let source = "sketch ring_and_island
+    circle Outer, Hole, Island
+    constrain
+        Outer = (0, 0) radius 10
+        Hole = (0, 0) radius 6
+        Island = (0, 0) radius 2";
+    let report = solve(&parse(source).unwrap());
+    assert_eq!(report.status, SolveStatus::Solved);
+    let geometry = report.geometry.unwrap();
+    let [ring, island] = geometry.profiles.as_slice() else {
+        panic!("expected a ring and a separate nested island");
+    };
+    assert!((ring.area(&geometry) - 64.0 * PI).abs() < 1e-8);
+    assert!((ring.perimeter(&geometry) - 16.0 * TAU).abs() < 1e-8);
+    assert!((island.area(&geometry) - 4.0 * PI).abs() < 1e-8);
+    assert!((island.perimeter(&geometry) - 2.0 * TAU).abs() < 1e-8);
+}
+
+#[test]
+fn linear_profile_measurements_work_far_from_the_origin() {
+    let source = "sketch rectangle
+    point A, B, C, D
+    line AB = B -- A
+    line BC = B -- C
+    line CD = D -- C
+    line DA = D -- A
+    constrain
+        A = (1000000, 2000000)
+        B = (1000010, 2000000)
+        C = (1000010, 2000008)
+        D = (1000000, 2000008)";
+    let report = solve(&parse(source).unwrap());
+    assert_eq!(report.status, SolveStatus::Solved);
+    let geometry = report.geometry.unwrap();
+    let [profile] = geometry.profiles.as_slice() else {
+        panic!("expected a rectangle");
+    };
+    assert!((profile.area(&geometry) - 80.0).abs() < 1e-8);
+    assert!((profile.perimeter(&geometry) - 36.0).abs() < 1e-8);
 }

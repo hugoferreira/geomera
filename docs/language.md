@@ -295,6 +295,30 @@ For sketches written with the earlier angle convention, negate literal
 angles and sweeps to preserve their turns. Remove the old `clockwise`
 suffix from arc declarations and use a positive sweep to select that turn.
 
+### Named reference measurements
+
+Declare a reference in the sketch body to read a value from the selected
+solution. Constants and parameters can drive dimensions. References get
+their value after the solve and cannot be used as driving targets.
+
+```geomera
+reference span = length Base
+reference material = area Base
+reference boundary = perimeter Base
+```
+
+Reference values are included in the solve report and CAD sketch JSON,
+even when dimensions are hidden. Lengths use sketch units, areas use
+square sketch units, and angles use clockwise degrees. For profile
+measurements, name a curve on the outer boundary. Area subtracts holes,
+and perimeter includes their boundaries. The value is unavailable when
+that curve belongs to no closed material profile in the selected solution.
+
+Use `dimension span below` in the render block to draw the reference span
+in parentheses. Named references never edit a driving target. Measurements
+without graphical notation, such as profile area, are available in the
+solve report. [Reference measurements example](../examples/reference-measurements.geom)
+
 ### Contact and clearance
 
 | Entry | Effect |

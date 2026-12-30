@@ -148,6 +148,7 @@ fn same_render_settings(a: &Sketch, b: &Sketch) -> bool {
         && a.dimension_annotations == b.dimension_annotations
         && a.drafting_annotations == b.drafting_annotations
         && a.hatch_annotations == b.hatch_annotations
+        && a.references == b.references
 }
 
 fn same_entity_metadata(a: &Sketch, b: &Sketch) -> bool {
@@ -285,6 +286,7 @@ fn reuse_independent_radii(
         for &(circle, radius) in &radii {
             geometry.circles[circle].radius = radius;
         }
+        crate::references::refresh(geometry, sketch);
         let residual = graph.checked_geometry(geometry, &mut parameters)?.hard_max;
         // An independent affine radius row keeps its rank and leaves the
         // other dimensions and preference costs unchanged on every branch.
@@ -439,6 +441,9 @@ fn refresh_presentation(
         }
         if hatches_changed {
             topology::hatching::refresh(geometry, &sketch.hatch_annotations);
+        }
+        if previous.references != sketch.references || topology_changed || boundaries_changed {
+            crate::references::refresh(geometry, sketch);
         }
     }
     if let Some(profiles) = profile_diagnostics {

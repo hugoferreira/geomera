@@ -446,6 +446,47 @@ impl OperandReader<'_> {
         }
     }
 
+    pub(super) fn reference_measure(
+        &self,
+        tokens: &[Token<'_>],
+    ) -> Result<crate::references::ReferenceMeasure, Diagnostic> {
+        use crate::references::ReferenceMeasure as R;
+        Ok(match tokens {
+            [Word(operation @ (K::Area | K::Perimeter)), selector] => {
+                let boundary = self.boundary_selector(selector.text())?;
+                if *operation == K::Area {
+                    R::Area(boundary)
+                } else {
+                    R::Perimeter(boundary)
+                }
+            }
+            [Word(K::Diameter), a, b] => R::DiameterSpan(self.point_span(a, b, None)?),
+            [Word(K::Diameter), a, b, Word(K::Along), axis] => {
+                R::DiameterSpan(self.point_span(a, b, Some(axis))?)
+            }
+            [Word(K::Angle), ..] => {
+                R::Dimension(DimensionMeasure::Angular(self.angular_measure(tokens)?))
+            }
+            [token] if let Some((name, Property::Sweep)) = Property::split(token.text()) => {
+                R::Dimension(DimensionMeasure::Angular(AngularMeasure::Sweep(
+                    self.arc(name)?,
+                )))
+            }
+            _ => R::Dimension(DimensionMeasure::Linear(self.measure(tokens)?)),
+        })
+    }
+
+    fn boundary_selector(&self, name: &str) -> Result<HatchBoundary, Diagnostic> {
+        match self.entities.get(name) {
+            Some(Entity::Line(index)) => Ok(HatchBoundary::Line(*index)),
+            Some(Entity::Arc(index)) => Ok(HatchBoundary::Arc(*index)),
+            Some(Entity::Circle(index)) => Ok(HatchBoundary::Circle(*index)),
+            _ => Err(self.error(format!(
+                "expected a line, arc or circle on a profile's outer boundary, got '{name}'"
+            ))),
+        }
+    }
+
     pub(super) fn hatch_annotation(
         &self,
         tokens: &[Token<'_>],
@@ -522,6 +563,7 @@ impl OperandReader<'_> {
                 placement: DimensionPlacement::AUTO,
                 format: DimensionFormat::Default,
                 source_line: self.line,
+                named_reference: false,
                 driver: None,
                 expression: None,
             });
@@ -601,6 +643,7 @@ impl OperandReader<'_> {
             placement: DimensionPlacement { side, offset },
             format,
             source_line: self.line,
+            named_reference: false,
             driver: None,
             expression: None,
         })

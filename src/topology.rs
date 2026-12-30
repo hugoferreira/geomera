@@ -17,6 +17,56 @@ pub(crate) fn refresh_profiles(geometry: &mut Geometry) -> Vec<Diagnostic> {
     diagnostics
 }
 
+impl Profile {
+    /// Material area in squared sketch units, excluding the immediate holes.
+    ///
+    /// Use the geometry that contains this profile.
+    pub fn area(&self, geometry: &Geometry) -> f64 {
+        let boundary_area = |boundary: &Boundary| {
+            let mut origin = None;
+            let mut twice_area = 0.0;
+            visit_boundary_curves(geometry, boundary, |curve| {
+                twice_area += curve.twice_area(*origin.get_or_insert_with(|| curve.sample()));
+            });
+            0.5 * twice_area.abs()
+        };
+        boundary_area(&self.boundary) - self.holes.iter().map(boundary_area).sum::<f64>()
+    }
+
+    /// Length of the outer boundary and all immediate hole boundaries in sketch units.
+    ///
+    /// Use the geometry that contains this profile.
+    pub fn perimeter(&self, geometry: &Geometry) -> f64 {
+        let mut length = 0.0;
+        for boundary in std::iter::once(&self.boundary).chain(&self.holes) {
+            visit_boundary_curves(geometry, boundary, |curve| length += curve.length());
+        }
+        length
+    }
+}
+
+fn visit_boundary_curves(geometry: &Geometry, boundary: &Boundary, mut visit: impl FnMut(Curve)) {
+    match boundary {
+        Boundary::Lines { points, .. } => {
+            for (&a, &b) in points.iter().zip(points.iter().cycle().skip(1)) {
+                visit(Curve::Segment(
+                    geometry.points[a].position,
+                    geometry.points[b].position,
+                ));
+            }
+        }
+        Boundary::Circle { circle } => {
+            let circle = &geometry.circles[*circle];
+            visit(Curve::Round(Round::circle(circle.center, circle.radius)));
+        }
+        Boundary::Path { edges } => {
+            for edge in edges {
+                visit(path_curve(geometry, edge));
+            }
+        }
+    }
+}
+
 /// Whether cached profiles and their diagnostics still describe the same boundaries.
 pub(crate) fn same_profile_inputs(a: &Geometry, b: &Geometry) -> bool {
     fn endpoint(geometry: &Geometry, point: usize) -> (usize, Position) {
@@ -152,16 +202,7 @@ fn profiles(geometry: &Geometry) -> (Vec<Profile>, Vec<Diagnostic>) {
         }
 
         let position = |vertex: usize| geometry.points[vertex].position;
-        let curves: Vec<_> = path
-            .iter()
-            .zip(points.iter().zip(points.iter().cycle().skip(1)))
-            .map(|(edge, (&a, &b))| match *edge {
-                PathEdge::Line { .. } => Curve::Segment(position(a), position(b)),
-                PathEdge::Arc { arc, reversed } => {
-                    Curve::Round(Round::arc(geometry, &geometry.arcs[arc], reversed))
-                }
-            })
-            .collect();
+        let curves: Vec<_> = path.iter().map(|edge| path_curve(geometry, edge)).collect();
         let intersection = curves.iter().enumerate().any(|(i, &left)| {
             curves.iter().enumerate().skip(i + 1).any(|(j, &right)| {
                 let mut joints = [Position::new(0.0, 0.0); 2];
@@ -299,6 +340,22 @@ fn directed(edge: &PathEdge, reversed: bool) -> PathEdge {
     }
 }
 
+fn path_curve(geometry: &Geometry, edge: &PathEdge) -> Curve {
+    match *edge {
+        PathEdge::Line { reversed, .. } => {
+            let mut points = ends(geometry, edge)
+                .map(|index| geometry.points[geometry.profile_vertex(index)].position);
+            if reversed {
+                points.reverse();
+            }
+            Curve::Segment(points[0], points[1])
+        }
+        PathEdge::Arc { arc, reversed } => {
+            Curve::Round(Round::arc(geometry, &geometry.arcs[arc], reversed))
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Curve {
     Segment(Position, Position),
@@ -404,12 +461,27 @@ impl Curve {
         }
     }
 
+    fn length(self) -> f64 {
+        match self {
+            Self::Segment(a, b) => b.minus(a).norm(),
+            Self::Round(round) => round.radius * round.sweep.abs(),
+        }
+    }
+
     fn twice_area(self, origin: Position) -> f64 {
         match self {
             Self::Segment(a, b) => a.minus(origin).cross(b.minus(origin)),
             Self::Round(round) => {
                 let [a, b] = round.endpoints.map(|point| point.minus(origin));
-                a.cross(b) + round.radius.powi(2) * (round.sweep - round.sweep.sin())
+                let sweep = round.sweep;
+                // Evaluate the sine difference without cancellation for a short arc.
+                let segment = if sweep.abs() < 0.01 {
+                    let square = sweep * sweep;
+                    sweep * square / 6.0 * (1.0 - square / 20.0 + square * square / 840.0)
+                } else {
+                    sweep - sweep.sin()
+                };
+                a.cross(b) + round.radius.powi(2) * segment
             }
         }
     }

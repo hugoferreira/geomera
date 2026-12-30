@@ -105,6 +105,7 @@ fn parse_sketch(
         circles: Vec::new(),
         arcs: Vec::new(),
         constraints: Vec::new(),
+        references: Vec::new(),
         render: RenderOptions::default(),
         dimension_annotations: Vec::new(),
         drafting_annotations: Vec::new(),
@@ -117,6 +118,7 @@ fn parse_sketch(
     let mut pending_constraints = Vec::new();
     let mut derived_point_references = Vec::new();
     let mut pending_dimensions = Vec::new();
+    let mut pending_references = Vec::new();
     let mut pending_drafting = Vec::new();
     let mut pending_hatches = Vec::new();
     let mut render_switches = RenderSwitches::default();
@@ -301,6 +303,22 @@ fn parse_sketch(
             }
             [Word(K::Param), ..] if !construction => {
                 return Err(syntax(line, "expected 'param NAME = EXPRESSION'"));
+            }
+            [Word(K::Reference), name, Punct(S::Equal), measure @ ..]
+                if !construction && !measure.is_empty() =>
+            {
+                validate_name(name.text(), "reference", line)?;
+                if pending_references.len() == MAX_DECLARATIONS {
+                    return Err(diagnostic(
+                        "sketch_limit",
+                        Some(line),
+                        "at most 192 named references are supported",
+                    ));
+                }
+                pending_references.push((line, name.text(), measure.to_vec()));
+            }
+            [Word(K::Reference), ..] if !construction => {
+                return Err(syntax(line, "expected 'reference NAME = MEASUREMENT'"));
             }
             [Word(K::Grid), args @ ..] if !construction => {
                 if sketch.grid.is_some() {
@@ -617,6 +635,34 @@ fn parse_sketch(
         }
         sketch.constraints.push(constraint);
     }
+    let mut reference_sources = HashMap::new();
+    for (line, name, measure) in &pending_references {
+        if entities.contains_key(*name) || parameters.contains_key(*name) {
+            return Err(syntax(
+                *line,
+                format!("'{name}' is already an entity or parameter name"),
+            ));
+        }
+        if reference_sources
+            .insert(*name, measure.as_slice())
+            .is_some()
+        {
+            return Err(syntax(*line, format!("duplicate reference '{name}'")));
+        }
+        let reader = OperandReader {
+            entities: &entities,
+            parameters: &parameters,
+            sketch: &sketch,
+            line: *line,
+        };
+        let measure = reader.reference_measure(measure)?;
+        sketch
+            .references
+            .push(crate::references::ReferenceDefinition {
+                name: (*name).into(),
+                measure,
+            });
+    }
     for (line, tokens) in pending_dimensions {
         let reader = OperandReader {
             entities: &entities,
@@ -624,9 +670,32 @@ fn parse_sketch(
             sketch: &sketch,
             line,
         };
-        let mut dimension = reader.dimension_annotation(&tokens[1..])?;
-        dimension.driver = unique_dimension_target(&dimension_targets, dimension.measure)
-            .map(|target| target.driver());
+        let operands = &tokens[1..];
+        let mut dimension = match reader.dimension_annotation(operands) {
+            Ok(mut dimension) => {
+                dimension.driver = unique_dimension_target(&dimension_targets, dimension.measure)
+                    .map(|target| target.driver());
+                dimension
+            }
+            Err(error) => {
+                let Some(measure) = operands
+                    .first()
+                    .and_then(|token| reference_sources.get(token.text()))
+                else {
+                    return Err(error);
+                };
+                if matches!(measure.first(), Some(Word(K::Area | K::Perimeter))) {
+                    return Err(syntax(
+                        line,
+                        "profile reference values do not have graphical dimension notation",
+                    ));
+                }
+                let expanded: Vec<_> = measure.iter().chain(&operands[1..]).copied().collect();
+                let mut dimension = reader.dimension_annotation(&expanded)?;
+                dimension.named_reference = true;
+                dimension
+            }
+        };
         if let Some(driver) = dimension.driver.filter(|driver| driver.literal.is_none())
             && let Some(constraint) = sketch
                 .constraints

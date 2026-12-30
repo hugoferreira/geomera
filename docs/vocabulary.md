@@ -15,6 +15,7 @@
 | Construction geometry | An entity marked as a reference. It participates in solving and is excluded from profile boundaries. | [Sketch language](language.md#entities) |
 | Hard constraint | A geometric requirement a feasible solution must satisfy within solver tolerance. | [Hard constraints](language.md#hard-constraints) |
 | Declared grid | An origin-aligned grid whose shape and spacing are set in sketch source. | [Sketch language](language.md#grid) |
+| Disabled constraint | A typed source relation excluded from the solve and from driving edits. | [Disabled constraints](language.md#disabled-constraints) |
 | Grid constraint | A hard constraint that requires a point reference to lie on a site of the declared grid. | [ADR 0013](adr/0013-grid-constraints-and-editor-snapping.md#grid-constraints-in-sketch-source) |
 | Editor snapping | An editor option that rounds an editable drag target to a grid site before writing coordinates to source. | [ADR 0013](adr/0013-grid-constraints-and-editor-snapping.md#snap-while-dragging-in-the-editor) |
 | Soft constraint | A preference used to choose among feasible configurations without changing the feasibility test. | [Soft constraints](language.md#soft-constraints) |
@@ -36,7 +37,8 @@
 | Supporting circle | The full circle containing a circular arc. | [Sketch language](language.md#placement-and-connectivity) |
 | Driving dimension | A prescribed value or expression that supplies the target of a dimensional constraint. | [ADR 0006](adr/0006-planar-sketch-constraint-coverage.md#constraint-modes-and-geomera-extensions) |
 | Named parameter | A value or expression declared in sketch source and resolved before solving. | [Named parameters](language.md#named-parameters) |
-| Reference dimension | A proposed measurement of solved geometry that contributes no solver residual. | [ADR 0006](adr/0006-planar-sketch-constraint-coverage.md#constraint-modes-and-geomera-extensions) |
+| Reference dimension | A drawing annotation that displays a solved value without driving the geometry. | [Named reference measurements](language.md#named-reference-measurements) |
+| Reference measurement | A named value read from a solved branch. | `ReferenceMeasurement` in [the library](../src/references.rs) |
 | Dimension annotation | A drawing element that relates a displayed measurement or driving value to the measured geometry. | [ADR 0010](adr/0010-graphical-dimensions.md) |
 | Dimension line | The line or arc along which arrowheads show the span of a measurement. | [ADR 0010](adr/0010-graphical-dimensions.md) |
 | Fixed dimension offset | A perpendicular distance in sketch units that fixes a linear dimension line on a chosen side of its measured span. | [Rendering](language.md#rendering) |

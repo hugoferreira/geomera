@@ -11,6 +11,8 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 /// A source dimension row whose operands are resolved to sketch entities.
 #[derive(Debug, Clone, Copy, Serialize, PartialEq)]
 pub struct DimensionAnnotation {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) named_reference: bool,
     pub source_line: usize,
     pub(crate) measure: DimensionMeasure,
     #[serde(flatten)]
@@ -573,6 +575,11 @@ pub(crate) fn layout_dimensions(
             continue;
         }
         let label = graphic.label(geometry, *annotation);
+        let label = if annotation.is_some_and(|row| row.named_reference) {
+            format!("({label})")
+        } else {
+            label
+        };
         let size = measure(&label);
         let layout = if let Some(lane) = fixed {
             let candidate = |label| graphic.layout_fixed(lane, text_height, size, label);
@@ -789,6 +796,13 @@ fn shortest_turn(cosine: f64, sine: f64) -> f64 {
         if cosine < 0.0 { -PI } else { 0.0 }
     } else {
         sine.atan2(cosine)
+    }
+}
+
+pub(crate) fn angular_value(geometry: &Geometry, measure: AngularMeasure) -> Option<f64> {
+    match angular(geometry, measure)? {
+        Graphic::Angular { curve, .. } => Some(-curve.sweep.to_degrees()),
+        _ => None,
     }
 }
 

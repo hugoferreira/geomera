@@ -454,6 +454,7 @@ impl<'a> Graph<'a> {
             hatch_regions: Vec::new(),
             hatch_diagnostics: Vec::new(),
             profiles: Vec::new(),
+            reference_measurements: Vec::new(),
             point_vertices: Vec::new(),
         };
         if self
@@ -471,6 +472,7 @@ impl<'a> Graph<'a> {
     fn refresh_derived(&self, geometry: &mut Geometry) -> Vec<Diagnostic> {
         let mut diagnostics = topology::refresh_profiles(geometry);
         topology::hatching::refresh(geometry, &self.sketch.hatch_annotations);
+        crate::references::refresh(geometry, self.sketch);
         diagnostics.extend_from_slice(&geometry.hatch_diagnostics);
         diagnostics
     }

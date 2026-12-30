@@ -38,6 +38,9 @@ spellings!(Keyword {
     Sketch => "sketch",
     Units => "units",
     Param => "param",
+    Reference => "reference",
+    Area => "area",
+    Perimeter => "perimeter",
     Grid => "grid",
     Snap => "snap",
     Square => SQUARE,
@@ -104,6 +107,18 @@ impl Keyword {
             Self::Param => (
                 "param width = 80",
                 "Name a value or arithmetic expression for reuse in dimensional constraints.",
+            ),
+            Self::Reference => (
+                "reference span = length Edge",
+                "Name a read-only measurement of the solved sketch.",
+            ),
+            Self::Area => (
+                "reference material = area Plate",
+                "Measure material area inside a closed profile, excluding its holes.",
+            ),
+            Self::Perimeter => (
+                "reference perimeter = perimeter Plate",
+                "Measure the length of a profile's outer boundary and hole boundaries.",
             ),
             Self::Units => (
                 "units mm",
@@ -706,7 +721,9 @@ pub fn source_highlights_with_points<'a>(
     let declares_one = !assignment
         && matches!(
             operation,
-            Some(Token::Word(K::Sketch | K::Param | K::Line | K::Arc))
+            Some(Token::Word(
+                K::Sketch | K::Param | K::Reference | K::Line | K::Arc
+            ))
         );
     parts
         .into_iter()
@@ -828,6 +845,13 @@ fn keyword_indices(tokens: &[Token<'_>]) -> SmallVec<[usize; 8]> {
                 modifier(5);
             }
         }
+        [
+            Word(K::Reference),
+            _,
+            Punct(Symbol::Equal),
+            Word(K::Length | K::Distance | K::Angle | K::Area | K::Perimeter),
+            ..,
+        ] => modifier(3),
         [Word(K::On), _, Word(K::Supporting), _]
         | [Word(K::Left | K::Right), _, Word(K::Of), _] => modifier(2),
         [Word(K::Dimensions), Word(K::On | K::Off)] => modifier(1),

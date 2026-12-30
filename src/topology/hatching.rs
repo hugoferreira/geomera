@@ -33,7 +33,7 @@ pub struct HatchRegion {
 }
 
 impl HatchBoundary {
-    fn belongs_to(self, boundary: &Boundary) -> bool {
+    pub(crate) fn belongs_to(self, boundary: &Boundary) -> bool {
         match (self, boundary) {
             (Self::Line(index), Boundary::Lines { lines, .. }) => lines.contains(&index),
             (Self::Circle(index), Boundary::Circle { circle }) => index == *circle,

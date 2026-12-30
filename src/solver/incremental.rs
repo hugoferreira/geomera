@@ -628,6 +628,7 @@ fn refresh_candidate_derived(
         return graph.refresh_derived(geometry);
     };
     geometry.profiles.clone_from(&previous.profiles);
+    crate::references::refresh(geometry, graph.sketch);
     if hatches_unchanged && geometry.units == previous.units {
         geometry.hatch_regions.clone_from(&previous.hatch_regions);
         geometry

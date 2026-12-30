@@ -7,6 +7,7 @@ mod grid;
 mod parser;
 mod planar;
 mod presentation;
+mod references;
 
 use planar::Planar;
 mod solver;
@@ -32,6 +33,7 @@ pub use export::{
 pub use grid::{Grid, GridShape, GridSite};
 pub use parser::{parse, parse_with_source_map};
 pub use presentation::{isolated_point_mask, view_bounds, visible_isolated_point};
+pub use references::{ReferenceMeasurement, ReferenceUnit};
 pub use solver::{PreviewSolver, solve};
 pub use source_map::{
     ConstraintInsertion, ConstraintKind, ConstraintSource, DimensionSource, DimensionTarget,
@@ -157,6 +159,8 @@ pub struct Sketch {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     arcs: Vec<Arc>,
     constraints: Vec<Constraint>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    references: Vec<references::ReferenceDefinition>,
     render: RenderOptions,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     dimension_annotations: Vec<DimensionAnnotation>,
@@ -392,6 +396,8 @@ pub struct Geometry {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub arcs: Vec<SolvedArc>,
     pub profiles: Vec<Profile>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub reference_measurements: Vec<ReferenceMeasurement>,
     /// Maps point indices to profile vertices. An empty map means identity.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub point_vertices: Vec<usize>,
