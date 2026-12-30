@@ -162,8 +162,13 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
                     });
                 }
             }
-            ["line", name, "=", start, "--", end] => {
+            ["line", name, "=", start, operator @ ("--" | "---"), end] => {
                 declare(&mut entities, name, Entity::Line(pending_lines.len()), line)?;
+                let style = if *operator == "---" {
+                    LineStyle::Dashed
+                } else {
+                    LineStyle::Default
+                };
                 pending_lines.push((
                     line,
                     Declaration {
@@ -172,6 +177,7 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
                     },
                     *start,
                     *end,
+                    style,
                 ));
             }
             _ => {
@@ -182,7 +188,7 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
             }
         }
     }
-    for (line, declaration, start, end) in pending_lines {
+    for (line, declaration, start, end, style) in pending_lines {
         let start = point(&entities, start, line)?;
         let end = point(&entities, end, line)?;
         if start == end {
@@ -192,6 +198,7 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
             declaration,
             start,
             end,
+            style,
         });
     }
     for (line, tokens) in pending_constraints {
@@ -255,7 +262,9 @@ fn point(entities: &HashMap<String, Entity>, name: &str, line: usize) -> Result<
 
 fn tokenize(mut text: &str) -> Vec<&str> {
     fn punctuation(text: &str) -> usize {
-        if text.starts_with("--") || text.starts_with(">=") {
+        if text.starts_with("---") {
+            3
+        } else if text.starts_with("--") || text.starts_with(">=") {
             2
         } else {
             usize::from(text.starts_with([',', '(', ')', '=']))

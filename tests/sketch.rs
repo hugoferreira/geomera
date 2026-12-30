@@ -1,4 +1,4 @@
-use geomera::{BRACKET, SolveStatus, parse, render_dxf, render_svg, solve};
+use geomera::{BRACKET, LineStyle, SolveStatus, parse, render_dxf, render_svg, solve};
 
 fn near(actual: f64, expected: f64) {
     assert!((actual - expected).abs() < 1e-6, "{actual} != {expected}");
@@ -76,6 +76,37 @@ fn hidden_construction_constrains_geometry_without_entering_profiles() {
     assert_eq!(geometry.profiles.len(), 1);
     assert!(render_svg(&geometry).contains("id=\"AC\""));
     assert!(render_dxf(&geometry).contains("\nCONSTRUCTION\n100\nAcDbLine\n"));
+}
+
+#[test]
+fn dashed_lines_keep_their_profile_and_construction_behavior() {
+    let source = BRACKET
+        .replace("A -- B", "A---B")
+        .replace("circle H", "construction line AC = A --- C\n    circle H");
+    let report = solve(&parse(&source).unwrap());
+    assert_eq!(report.status, SolveStatus::Solved);
+    let geometry = report.geometry.unwrap();
+    assert_eq!(geometry.lines[0].style, LineStyle::Dashed);
+    assert!(!geometry.lines[0].construction);
+    assert_eq!(geometry.lines[1].style, LineStyle::Default);
+    assert!(geometry.lines[4].construction);
+    assert_eq!(geometry.profiles.len(), 1);
+    assert_eq!(geometry.profiles[0].holes.len(), 1);
+
+    let svg = render_svg(&geometry);
+    let line = |id| svg.lines().find(|line| line.starts_with(id)).unwrap();
+    assert!(line("<line id=\"AB\"").contains("stroke-dasharray"));
+    assert!(!line("<line id=\"BC\"").contains("stroke-dasharray"));
+    assert!(!svg.contains("id=\"AC\""));
+    let dxf = render_dxf(&geometry);
+    assert!(dxf.contains(
+        "\nLTYPE\n100\nAcDbSymbolTableRecord\n100\nAcDbLinetypeTableRecord\n2\nDASHED\n"
+    ));
+    assert_eq!(
+        dxf.matches("\n8\nSKETCH\n6\nDASHED\n100\nAcDbLine\n")
+            .count(),
+        1
+    );
 }
 
 #[test]

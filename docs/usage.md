@@ -43,6 +43,10 @@ point, line, and circle arrays in declaration order, and its constraint operands
 refer to entries by index. Branch zero selects the preferred geometry.
 Positive indices select from the alternatives in report order.
 
+A segment declared with `---` uses a dashed line style in SVG and DXF. Its
+typed IR and solved line records carry `"style": "dashed"` in CAD sketch
+JSON. An omitted `style` field uses the default stroke.
+
 | CLI exit status | Meaning |
 | --- | --- |
 | 0 | Feasible result, including an underdetermined sketch. |

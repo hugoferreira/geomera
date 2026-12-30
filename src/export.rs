@@ -68,6 +68,7 @@ pub fn render_svg(geometry: &Geometry) -> String {
             0.08
         };
     let stroke = size * 0.003;
+    let dash_pattern = format!(" stroke-dasharray=\"{} {}\"", stroke * 5.0, stroke * 4.0);
     let font = size * 0.035;
     let mut svg = format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{} {} {} {}\" role=\"img\">\n<title>{}</title>\n",
@@ -81,11 +82,7 @@ pub fn render_svg(geometry: &Geometry) -> String {
         if construction && !geometry.render.construction {
             continue;
         }
-        let dash = if construction {
-            format!(" stroke-dasharray=\"{} {}\"", stroke * 5.0, stroke * 4.0)
-        } else {
-            String::new()
-        };
+        let dash = if construction { &dash_pattern } else { "" };
         writeln!(
             svg,
             "<g fill=\"none\" stroke=\"{color}\" stroke-width=\"{stroke}\"{dash}>"
@@ -98,9 +95,14 @@ pub fn render_svg(geometry: &Geometry) -> String {
         {
             let a = geometry.points[line.start].position;
             let b = geometry.points[line.end].position;
+            let dash = if !construction && line.style == LineStyle::Dashed {
+                &dash_pattern
+            } else {
+                ""
+            };
             writeln!(
                 svg,
-                "<line id=\"{}\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\"/>",
+                "<line id=\"{}\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\"{dash}/>",
                 xml(&line.name),
                 a.x,
                 -a.y,
@@ -231,14 +233,36 @@ pub fn render_dxf(geometry: &Geometry) -> String {
     };
     let measurement = u8::from(geometry.units != Units::In);
     let mut dxf = format!(
-        "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1015\n9\n$INSUNITS\n70\n{units}\n9\n$MEASUREMENT\n70\n{measurement}\n0\nENDSEC\n0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n3\n"
+        "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1015\n9\n$INSUNITS\n70\n{units}\n9\n$MEASUREMENT\n70\n{measurement}\n0\nENDSEC\n0\nSECTION\n2\nTABLES\n"
     );
+    let bounds = view_bounds(geometry);
+    let span = bounds.max.minus(bounds.min);
+    let visible_lines = geometry
+        .lines
+        .iter()
+        .filter(|line| geometry.render.construction || !line.construction);
+    if visible_lines
+        .clone()
+        .any(|line| line.style == LineStyle::Dashed)
+    {
+        let stroke = span.x.max(span.y).max(1e-6) * 0.003;
+        let (dash, gap) = (5.0 * stroke, 4.0 * stroke);
+        dxf.push_str("0\nTABLE\n2\nLTYPE\n100\nAcDbSymbolTable\n70\n2\n");
+        dxf.push_str("0\nLTYPE\n100\nAcDbSymbolTableRecord\n100\nAcDbLinetypeTableRecord\n2\nCONTINUOUS\n70\n0\n3\nSolid line\n72\n65\n73\n0\n40\n0\n");
+        writeln!(dxf, "0\nLTYPE\n100\nAcDbSymbolTableRecord\n100\nAcDbLinetypeTableRecord\n2\nDASHED\n70\n0\n3\nDashed line\n72\n65\n73\n2\n40\n{}\n49\n{dash}\n74\n0\n49\n{}\n74\n0\n0\nENDTAB", dash + gap, -gap).unwrap();
+    }
+    dxf.push_str("0\nTABLE\n2\nLAYER\n70\n3\n");
     for (layer, color) in [("SKETCH", 7), ("CONSTRUCTION", 8), ("DIMENSIONS", 3)] {
         writeln!(dxf, "0\nLAYER\n100\nAcDbSymbolTableRecord\n100\nAcDbLayerTableRecord\n2\n{layer}\n70\n0\n62\n{color}\n6\nCONTINUOUS").unwrap();
     }
     dxf.push_str("0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n");
-    let entity = |kind: &str, class: &str, layer: &str| {
-        format!("0\n{kind}\n100\nAcDbEntity\n8\n{layer}\n100\n{class}\n")
+    let entity = |kind: &str, class: &str, layer: &str, style: LineStyle| {
+        let linetype = if style == LineStyle::Dashed {
+            "6\nDASHED\n"
+        } else {
+            ""
+        };
+        format!("0\n{kind}\n100\nAcDbEntity\n8\n{layer}\n{linetype}100\n{class}\n")
     };
     let layer = |construction| {
         if construction {
@@ -247,12 +271,13 @@ pub fn render_dxf(geometry: &Geometry) -> String {
             "SKETCH"
         }
     };
-    for line in geometry
-        .lines
-        .iter()
-        .filter(|line| geometry.render.construction || !line.construction)
-    {
-        dxf.push_str(&entity("LINE", "AcDbLine", layer(line.construction)));
+    for line in visible_lines {
+        dxf.push_str(&entity(
+            "LINE",
+            "AcDbLine",
+            layer(line.construction),
+            line.style,
+        ));
         coordinates(&mut dxf, geometry.points[line.start].position, 10);
         coordinates(&mut dxf, geometry.points[line.end].position, 11);
     }
@@ -261,7 +286,12 @@ pub fn render_dxf(geometry: &Geometry) -> String {
         .iter()
         .filter(|circle| geometry.render.construction || !circle.construction)
     {
-        dxf.push_str(&entity("CIRCLE", "AcDbCircle", layer(circle.construction)));
+        dxf.push_str(&entity(
+            "CIRCLE",
+            "AcDbCircle",
+            layer(circle.construction),
+            LineStyle::Default,
+        ));
         coordinates(&mut dxf, circle.center, 10);
         writeln!(dxf, "40\n{}", circle.radius).unwrap();
     }
@@ -271,14 +301,22 @@ pub fn render_dxf(geometry: &Geometry) -> String {
         .enumerate()
         .filter(|(index, _)| visible_isolated_point(geometry, *index))
     {
-        dxf.push_str(&entity("POINT", "AcDbPoint", layer(point.construction)));
+        dxf.push_str(&entity(
+            "POINT",
+            "AcDbPoint",
+            layer(point.construction),
+            LineStyle::Default,
+        ));
         coordinates(&mut dxf, geometry.points[index].position, 10);
     }
-    let bounds = view_bounds(geometry);
-    let span = bounds.max.minus(bounds.min);
     let height = span.x.max(span.y).max(1e-6) * 0.028;
     for (position, label) in dimensions(geometry, height) {
-        dxf.push_str(&entity("TEXT", "AcDbText", "DIMENSIONS"));
+        dxf.push_str(&entity(
+            "TEXT",
+            "AcDbText",
+            "DIMENSIONS",
+            LineStyle::Default,
+        ));
         coordinates(&mut dxf, position, 10);
         writeln!(dxf, "40\n{height}\n1\n{}\n72\n1", label.replace('Ø', "%%c")).unwrap();
         coordinates(&mut dxf, position, 11);

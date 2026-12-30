@@ -105,6 +105,23 @@ struct Line {
     declaration: Declaration,
     start: usize,
     end: usize,
+    #[serde(skip_serializing_if = "LineStyle::is_default")]
+    style: LineStyle,
+}
+
+/// Stroke styling for a line, independent of its construction status.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LineStyle {
+    #[default]
+    Default,
+    Dashed,
+}
+
+impl LineStyle {
+    fn is_default(&self) -> bool {
+        *self == Self::Default
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -187,6 +204,8 @@ pub struct SolvedLine {
     pub start: usize,
     pub end: usize,
     pub construction: bool,
+    #[serde(skip_serializing_if = "LineStyle::is_default")]
+    pub style: LineStyle,
 }
 
 #[derive(Debug, Clone, Serialize)]

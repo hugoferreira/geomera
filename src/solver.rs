@@ -218,6 +218,7 @@ impl<'a> Graph<'a> {
                     construction: line.declaration.construction,
                     start: line.start,
                     end: line.end,
+                    style: line.style,
                 })
                 .collect(),
             circles: sketch

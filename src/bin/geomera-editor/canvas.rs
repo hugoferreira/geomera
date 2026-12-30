@@ -1,6 +1,6 @@
 use eframe::egui::{self, Align2, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2};
 use egui_pop_core::theme::Tokens;
-use geomera::{Geometry, Position};
+use geomera::{Geometry, LineStyle, Position};
 
 pub(super) struct View {
     zoom: f32,
@@ -198,10 +198,17 @@ fn draw_geometry(painter: &Painter, geometry: &Geometry, transform: &Transform, 
     {
         let endpoints = [line.start, line.end]
             .map(|index| transform.to_screen(geometry.points[index].position));
-        if line.construction {
-            painter.extend(egui::Shape::dashed_line(&endpoints, guide, 5.0, 4.0));
+        if line.construction || line.style == LineStyle::Dashed {
+            painter.extend(egui::Shape::dashed_line(
+                &endpoints,
+                stroke(line.construction),
+                5.0,
+                4.0,
+            ));
         } else {
             painter.line_segment(endpoints, outline);
+        }
+        if !line.construction {
             for endpoint in endpoints {
                 painter.circle_filled(endpoint, 2.75, outline.color);
             }

@@ -6,6 +6,7 @@
 | Typed IR | A validated sketch whose entity names have been resolved to typed references. | `Sketch` in [the library](../src/lib.rs) |
 | Constraint graph | Geometric parameters and the constraints that refer to them. | `Graph` in [the solver](../src/solver.rs) |
 | Entity | A declared point, line, or circle. A line is the finite segment between two named points. | [Sketch language](language.md#entities) |
+| Line style | The presentation of a segment's stroke, independent of its constraint, profile, and construction behavior. | `LineStyle` in [the library](../src/lib.rs) |
 | Construction geometry | An entity marked as a reference. It participates in solving. Construction lines and circles do not contribute boundaries. | [Sketch language](language.md#entities) |
 | Hard constraint | An equality or lower bound a feasible solution must satisfy within solver tolerance. | [Hard constraints](language.md#hard-constraints) |
 | Soft constraint | A preference used to choose among feasible configurations without changing the feasibility test. | [Soft constraints](language.md#soft-constraints) |

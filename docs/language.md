@@ -20,8 +20,13 @@ scientific notation without unit suffixes. The input magnitude is limited to
 | --- | --- |
 | `point A, B` | Declare two points with initially unknown coordinates. |
 | `line AB = A -- B` | Declare a segment with two distinct point names. Reusing a point name connects segments in the topology. |
+| `line AB = A --- B` | Declare a segment with a dashed line style. It participates in constraints and profiles like `--`. |
 | `circle H` | Declare a circle with unknown center and radius. Lists such as `circle H, J` also work. |
 | `construction line Diagonal = A -- C` | Mark the line as construction geometry. The prefix also works with points and circles. |
+
+Use `construction` on any entity declaration to mark it as construction
+geometry. For example, `construction line Diagonal = A --- C` combines
+construction visibility with an explicit dashed line style.
 
 ## Hard constraints
 
