@@ -82,6 +82,7 @@ spellings!(Keyword {
     Along => "along",
     Continue => "continue",
     At => "at",
+    Of => "of",
     Left => "left",
     Right => "right",
     Above => "above",
@@ -268,6 +269,10 @@ impl Keyword {
                 "tangent AB H at P",
                 "Name the point where the two operands make contact.",
             ),
+            Self::Of => (
+                "left P of Edge",
+                "Name the directed supporting line for a point's side constraint.",
+            ),
             Self::Left => (
                 "dimension length Edge left",
                 "Choose the left side of a directed contact line or the negative X side of a dimension.",
@@ -319,6 +324,7 @@ impl Keyword {
 spellings!(Symbol {
     Equal => "=",
     AtLeast => ">=",
+    AtMost => "<=",
     Line => "--",
     DashedLine => "---",
     Open => "(",
@@ -374,7 +380,7 @@ impl Symbol {
     const fn prefix_len(bytes: &[u8]) -> usize {
         match bytes {
             [b'-', b'-', b'-', ..] => 3,
-            [b'-', b'-', ..] | [b'>', b'=', ..] => 2,
+            [b'-', b'-', ..] | [b'>' | b'<', b'=', ..] => 2,
             [b'=' | b'-' | b'(' | b')' | b',' | b'+' | b'*' | b'/', ..] => 1,
             _ => 0,
         }
@@ -764,6 +770,12 @@ fn keyword_indices(tokens: &[Token<'_>]) -> SmallVec<[usize; 8]> {
         mark(start);
     }
 
+    let is_comparison = |token: &Token<'_>| {
+        matches!(
+            token,
+            Punct(Symbol::Equal | Symbol::AtLeast | Symbol::AtMost)
+        )
+    };
     let mut modifier = |index| mark(start + index);
     match statement {
         [
@@ -808,7 +820,8 @@ fn keyword_indices(tokens: &[Token<'_>]) -> SmallVec<[usize; 8]> {
                 modifier(5);
             }
         }
-        [Word(K::On), _, Word(K::Supporting), _] => modifier(2),
+        [Word(K::On), _, Word(K::Supporting), _]
+        | [Word(K::Left | K::Right), _, Word(K::Of), _] => modifier(2),
         [Word(K::Dimensions), Word(K::On | K::Off)] => modifier(1),
         [Word(K::Cutline), _, _, _, Word(K::Left | K::Right)] => modifier(4),
         [Word(K::Hatch), _, settings @ ..] => {
@@ -852,7 +865,7 @@ fn keyword_indices(tokens: &[Token<'_>]) -> SmallVec<[usize; 8]> {
         [Word(K::Gap), operands @ ..] => {
             let limit = operands
                 .iter()
-                .position(|token| *token == Punct(Symbol::Equal))
+                .position(is_comparison)
                 .unwrap_or(operands.len());
             contact_modifiers(&operands[..limit], &mut modifier);
         }
@@ -871,15 +884,13 @@ fn keyword_indices(tokens: &[Token<'_>]) -> SmallVec<[usize; 8]> {
     // A measurement on the right-hand side has the same meaning as on the left.
     let measurement = matches!(
         statement.first(),
-        Some(Word(K::Length | K::Distance | K::Angle))
+        Some(Word(K::Length | K::Distance | K::Angle | K::Gap))
     ) && !matches!(statement.get(1), Some(Punct(Symbol::Equal)));
     if (measurement
         || statement
             .first()
             .is_some_and(|token| Property::circle_size(token.text()).is_some()))
-        && let Some(equal) = statement
-            .iter()
-            .position(|token| *token == Punct(Symbol::Equal))
+        && let Some(equal) = statement.iter().position(is_comparison)
     {
         let rhs = &statement[equal + 1..];
         let factor = if matches!(rhs, [_, Punct(Symbol::Multiply), ..]) {
@@ -1078,6 +1089,23 @@ mod tests {
         let help = source_keyword_help(line, line.find("radius").unwrap()).unwrap();
         assert_eq!(help.example, "Hole = (2, 3) radius 1");
         assert!(!source_keywords().any(|word| word == "fix"));
+    }
+
+    #[test]
+    fn bound_rows_highlight_both_operands_and_contact_modifiers() {
+        for (source, expected) in [
+            ("length Rail<=length Guide", &["length", "length"][..]),
+            ("gap Rail Hole left>=3", &["gap", "left"][..]),
+            ("right P of Rail", &["right", "of"][..]),
+        ] {
+            let words: Vec<_> = source_highlights(source)
+                .filter_map(|item| match item {
+                    SourceHighlight::Keyword(bytes) => Some(&source[bytes]),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(words, expected);
+        }
     }
 
     #[test]

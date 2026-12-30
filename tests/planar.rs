@@ -679,3 +679,73 @@ fn rigid_groups_validate_members_and_report_their_source_lines() {
     assert_eq!(diagnostic.line, Some(7));
     assert!(diagnostic.message.contains("H.center"));
 }
+
+#[rstest]
+#[case("length Rail <= 20", true)]
+#[case("length Rail <= 8", false)]
+#[case("length Rail <= length Rail", true)]
+#[case("distance A B along x_axis >= 10", true)]
+#[case("distance A B along x_axis <= -10", false)]
+#[case("Hole.radius <= 2", true)]
+#[case("Hole.radius >= 3", false)]
+#[case("gap Rail Hole left >= 3", true)]
+#[case("gap Rail Hole left >= 4", false)]
+#[case("right Hole.center of Rail", false)]
+#[case("left A of Rail", true)]
+fn bounds_use_typed_measurements_and_directed_sides(
+    #[case] constraint: &str,
+    #[case] feasible: bool,
+) {
+    let report = solve_body(&format!(
+        "sketch bounds
+    point A, B
+    line Rail = A -- B
+    circle Hole
+    constrain
+        Rail = (0, 0) -- (10, 0)
+        Hole = (5, 5) radius 2
+        {constraint}"
+    ));
+    assert_eq!(report.status.is_feasible(), feasible, "{report:?}");
+}
+
+#[test]
+fn length_range_bounds_do_not_remove_local_freedom() {
+    let report = solve_body(
+        "sketch range
+    param minimum = 12
+    point A, B
+    line Rail = A -- B
+    constrain
+        A = origin
+        horizontal Rail
+        length Rail >= minimum
+        length Rail <= 20
+        prefer B = (15, 0)",
+    );
+    assert_eq!(report.status, SolveStatus::Underdetermined);
+    assert_eq!(report.degrees_of_freedom, Some(1));
+    near(report.geometry.unwrap().points[1].position.x, 15.0);
+}
+
+#[test]
+fn incompatible_constant_length_bounds_are_inconsistent() {
+    let report = solve_body(
+        "sketch empty_range
+    point A, B
+    line Rail = A -- B
+    constrain
+        length Rail >= 12
+        length Rail <= 8",
+    );
+    assert_eq!(report.status, SolveStatus::Inconsistent);
+}
+
+#[test]
+fn a_constant_minimum_line_length_must_remain_positive() {
+    let error = parse(
+        "sketch invalid\n    point A, B\n    line Rail = A -- B\n    constrain\n        length Rail >= 0",
+    )
+    .unwrap_err();
+    assert_eq!(error.line, Some(5));
+}

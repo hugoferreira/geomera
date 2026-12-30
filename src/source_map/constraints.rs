@@ -299,7 +299,8 @@ fn planar_operands(planar: &Planar, push: &mut impl FnMut(Option<Entity>)) -> Co
             push(symmetry_entity(symmetry));
             Kind::Symmetric
         }
-        P::Measure(measure, target) => {
+        P::Measure(measure, target)
+        | P::Bound(crate::planar::BoundSubject::Measure(measure), _, target) => {
             for measure in std::iter::once(measure).chain(target.measure) {
                 measured_entities(DimensionMeasure::Linear(measure))
                     .into_iter()
@@ -333,11 +334,21 @@ fn planar_operands(planar: &Planar, push: &mut impl FnMut(Option<Entity>)) -> Co
             }
             Kind::Angle
         }
-        P::Gap(pair, _) | P::Tangent { pair, .. } => {
+        P::Gap(pair, _)
+        | P::Tangent { pair, .. }
+        | P::Bound(crate::planar::BoundSubject::Gap(pair), _, _) => {
             pair_entities(pair)
                 .map(Some)
                 .into_iter()
                 .for_each(&mut *push);
+            if let P::Bound(_, _, target) = *planar
+                && let Some(measure) = target.measure
+            {
+                measured_entities(DimensionMeasure::Linear(measure))
+                    .into_iter()
+                    .map(Some)
+                    .for_each(&mut *push);
+            }
             if let P::Tangent { contact, .. } = *planar {
                 push(contact.and_then(point_entity));
                 Kind::Tangent

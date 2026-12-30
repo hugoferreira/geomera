@@ -1059,6 +1059,22 @@ fn contradiction(sketch: &Sketch, vertices: &[usize]) -> Option<Diagnostic> {
                 (Length(a, p), MinLength(b, q)) | (MinLength(b, q), Length(a, p)) => {
                     a == b && p < q
                 }
+                (
+                    MinLength(a, min),
+                    Planar(crate::Planar::Bound(
+                        planar::BoundSubject::Measure(planar::Measure::Length(b)),
+                        planar::BoundDirection::AtMost,
+                        max,
+                    )),
+                )
+                | (
+                    Planar(crate::Planar::Bound(
+                        planar::BoundSubject::Measure(planar::Measure::Length(b)),
+                        planar::BoundDirection::AtMost,
+                        max,
+                    )),
+                    MinLength(a, min),
+                ) => a == b && max.measure.is_none() && *min > max.offset,
                 (Horizontal(a), Vertical(b)) | (Vertical(b), Horizontal(a)) => a == b,
                 (Parallel(a, b), Perpendicular(c, d)) | (Perpendicular(c, d), Parallel(a, b)) => {
                     (a == c && b == d) || (a == d && b == c)

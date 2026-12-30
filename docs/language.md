@@ -229,6 +229,26 @@ A length comparison accepts a numeric multiplier and offset around one
 measurement. The offset uses sketch units. Scientific notation works in
 either numeric position, as in `length AB = 2e0*length CD-1e-3`.
 
+#### Bounds
+
+Use `>=` and `<=` on lengths, distances, projections, radii, diameters,
+and gaps. Write both rows to give a measurement a range. Bounds accept
+unit-checked parameter expressions and the same measured comparisons as
+length equality. Meeting a bound leaves the local equality degrees of
+freedom unchanged. A gap between two lines still requires parallel lines.
+
+```geomera
+length Rail >= minimum
+length Rail <= 24
+gap Rail Hole left >= 3
+```
+
+`left P of Rail` and `right P of Rail` constrain a point to a half-plane of
+the supporting line from its declared start to end. Points on the line
+satisfy either side. Use a signed perpendicular distance bound to require
+strict clearance, or bound a signed projection to order two points along
+a direction. [Clearance and bounds example](../examples/clearance-bounds.geom)
+
 #### Named parameters
 
 Use `param` in the sketch body to name a value shared by driving dimensions.

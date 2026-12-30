@@ -93,6 +93,29 @@ pub(super) struct MeasureTarget {
     pub offset: f64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(tag = "kind", content = "operands", rename_all = "snake_case")]
+pub(super) enum BoundSubject {
+    Measure(Measure),
+    Gap(Gap),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum BoundDirection {
+    AtLeast,
+    AtMost,
+}
+
+impl BoundDirection {
+    fn violation(self, delta: f64) -> f64 {
+        match self {
+            Self::AtLeast => delta.min(0.0),
+            Self::AtMost => (-delta).min(0.0),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub(super) struct Angle {
     pub from: Locus,
@@ -333,6 +356,7 @@ pub(super) enum Planar {
         flips_direction: bool,
     },
     Measure(Measure, MeasureTarget),
+    Bound(BoundSubject, BoundDirection, MeasureTarget),
     Angle(Angle, AngleTarget),
     ContactAngle(Locus, Locus, PointRef, AngleTarget),
     Gap(Gap, f64),
@@ -354,6 +378,17 @@ impl Planar {
         };
         match (self, other) {
             (Self::Sweep(a, p), Self::Sweep(b, q)) => a == b && p != q,
+            (
+                Self::Bound(a, BoundDirection::AtLeast, min),
+                Self::Bound(b, BoundDirection::AtMost, max),
+            )
+            | (
+                Self::Bound(b, BoundDirection::AtMost, max),
+                Self::Bound(a, BoundDirection::AtLeast, min),
+            ) => {
+                a == b && min.measure.is_none() && max.measure.is_none() && min.offset > max.offset
+            }
+
             (Self::Measure(a, p), Self::Measure(b, q)) => {
                 let sizes = constant_size(*a, *p).zip(constant_size(*b, *q));
                 sizes.is_some_and(|((a, p), (b, q))| a == b && p != q)
@@ -368,7 +403,9 @@ impl Planar {
 
     pub(super) fn dimension_scale(&self) -> Option<f64> {
         let value = match self {
-            Self::Measure(_, target) if target.measure.is_none() => target.offset,
+            Self::Measure(_, target) | Self::Bound(_, _, target) if target.measure.is_none() => {
+                target.offset
+            }
             Self::Gap(_, gap) => *gap,
             _ => return None,
         };
@@ -422,10 +459,16 @@ impl Planar {
                 pair(point(*b).minus(point(*a)))
             }
             Self::Measure(measure, target) => {
-                let value = target.measure.map_or(0.0, |rhs| state.measure(rhs));
-                let delta =
-                    state.measure(*measure) - target.factor * value - target.offset / state.scale;
+                let delta = state.measure(*measure) - state.measure_target(*target);
                 ResidualValues::from_slice(&[delta])
+            }
+            Self::Bound(subject, direction, target) => {
+                let target = state.measure_target(*target);
+                return match *subject {
+                    BoundSubject::Measure(measure) => Residuals::equalities(ResidualValues::new())
+                        .with_bounds([direction.violation(state.measure(measure) - target)]),
+                    BoundSubject::Gap(gap) => state.gap_residual(gap, target, Some(*direction)),
+                };
             }
             Self::Angle(angle, target) => {
                 let (cos, sin) = state.angle(*angle);
@@ -452,19 +495,7 @@ impl Planar {
                         .copied(),
                 );
             }
-            Self::Gap(gap, value) => {
-                let (mut rows, contact) = state.clearance(*gap);
-                let mut bounds = ResidualValues::new();
-                if let Some((_, curve, Side::Left | Side::Right)) = gap.line_curve() {
-                    bounds.push((rows[0] + state.curve(curve).1).min(0.0));
-                }
-                if let Some((first, second, CircleBranch::Internal)) = gap.round_pair() {
-                    bounds.push((state.curve(first).1 - state.curve(second).1).min(0.0));
-                }
-                bounds.extend(contact.arc_bounds(state));
-                rows[0] -= value / state.scale;
-                return Residuals::equalities(rows).with_bounds(bounds);
-            }
+            Self::Gap(gap, value) => return state.gap_residual(*gap, value / state.scale, None),
             Self::Tangent {
                 pair,
                 contact,
@@ -857,6 +888,31 @@ impl Evaluation<'_> {
             }
             _ => self.frame(locus).1,
         }
+    }
+
+    fn measure_target(&self, target: MeasureTarget) -> f64 {
+        target.factor * target.measure.map_or(0.0, |rhs| self.measure(rhs))
+            + target.offset / self.scale
+    }
+
+    fn gap_residual(&self, gap: Gap, target: f64, direction: Option<BoundDirection>) -> Residuals {
+        let (mut rows, contact) = self.clearance(gap);
+        let mut bounds = ResidualValues::new();
+        if let Some((_, curve, Side::Left | Side::Right)) = gap.line_curve() {
+            bounds.push((rows[0] + self.curve(curve).1).min(0.0));
+        }
+        if let Some((first, second, CircleBranch::Internal)) = gap.round_pair() {
+            bounds.push((self.curve(first).1 - self.curve(second).1).min(0.0));
+        }
+        bounds.extend(contact.arc_bounds(self));
+        let delta = rows[0] - target;
+        if let Some(direction) = direction {
+            bounds.push(direction.violation(delta));
+            rows.remove(0);
+        } else {
+            rows[0] = delta;
+        }
+        Residuals::equalities(rows).with_bounds(bounds)
     }
 
     fn clearance(&self, gap: Gap) -> (ResidualValues, Contact) {

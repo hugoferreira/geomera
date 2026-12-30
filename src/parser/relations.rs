@@ -13,8 +13,8 @@ use crate::syntax::{
 use crate::topology::hatching::{HatchAnnotation, HatchBoundary};
 use crate::{Diagnostic, Grid, GridShape, Planar, Position, Relation, Sketch, planar};
 use planar::{
-    Angle, AngleTarget, Axis, CircleBranch, Gap, Locus, Measure, MeasureTarget, PointRef, Pose,
-    RigidPose, RoundCurve, Side, Symmetry,
+    Angle, AngleTarget, Axis, BoundDirection, BoundSubject, CircleBranch, Gap, Locus, Measure,
+    MeasureTarget, PointRef, Pose, RigidPose, RoundCurve, Side, Symmetry,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -996,7 +996,54 @@ impl OperandReader<'_> {
         Ok(Relation::Planar(Planar::Rigid(RigidPose::new(pose))))
     }
 
+    fn bound_relation(
+        &self,
+        lhs: &[Token<'_>],
+        direction: BoundDirection,
+        rhs: &[Token<'_>],
+    ) -> Result<Relation, Diagnostic> {
+        let subject = match lhs {
+            [Word(K::Gap), operands @ ..] => {
+                BoundSubject::Gap(self.contact_pair(operands, false)?.0)
+            }
+            _ => BoundSubject::Measure(self.measure(lhs)?),
+        };
+        let target = if starts_measure(rhs)
+            || matches!(rhs, [_, Punct(S::Multiply), rest @ ..] if starts_measure(rest))
+        {
+            self.target_measure(rhs)?
+        } else {
+            MeasureTarget {
+                measure: None,
+                factor: 0.0,
+                offset: self.scalar(rhs, QuantityKind::Length)?,
+            }
+        };
+        if let BoundSubject::Measure(Measure::Length(line)) = subject
+            && direction == BoundDirection::AtLeast
+            && target.measure.is_none()
+        {
+            return Ok(Relation::MinLength(
+                line,
+                self.positive_dimension(target.offset)?,
+            ));
+        }
+        Ok(Relation::Planar(Planar::Bound(subject, direction, target)))
+    }
+
     pub(super) fn relation(&self, tokens: &[Token<'_>]) -> Result<Relation, Diagnostic> {
+        if let Some((index, Punct(operator))) = tokens
+            .iter()
+            .enumerate()
+            .find(|(_, token)| matches!(token, Punct(S::AtLeast | S::AtMost)))
+        {
+            let direction = if *operator == S::AtLeast {
+                BoundDirection::AtLeast
+            } else {
+                BoundDirection::AtMost
+            };
+            return self.bound_relation(&tokens[..index], direction, &tokens[index + 1..]);
+        }
         if let Some(equal) = tokens
             .iter()
             .position(|token| matches!(token, Punct(S::Equal)))
@@ -1101,12 +1148,6 @@ impl OperandReader<'_> {
             [Word(K::Perpendicular), a, b] => {
                 return Ok(Relation::Perpendicular(line(a)?, line(b)?));
             }
-            [Word(K::Length), name, Punct(S::AtLeast), value @ ..] => {
-                return Ok(Relation::MinLength(
-                    line(name)?,
-                    self.positive_dimension(self.scalar(value, QuantityKind::Length)?)?,
-                ));
-            }
             [
                 target,
                 Punct(S::Equal),
@@ -1139,6 +1180,22 @@ impl OperandReader<'_> {
             [Word(K::Tangent), operands @ ..] if !matches!(operands, [Punct(S::Equal), ..]) => {
                 self.tangent(operands)?
             }
+            [Word(side @ (K::Left | K::Right)), point, Word(K::Of), line] => Planar::Bound(
+                BoundSubject::Measure(Measure::Offset(
+                    p(point)?,
+                    self.supporting_line(line.text())?,
+                )),
+                if *side == K::Left {
+                    BoundDirection::AtLeast
+                } else {
+                    BoundDirection::AtMost
+                },
+                MeasureTarget {
+                    measure: None,
+                    factor: 0.0,
+                    offset: 0.0,
+                },
+            ),
             [Word(K::On), point, name] => Planar::On(p(point)?, self.locus(name.text())?),
             [Word(operation @ (K::Along | K::Continue)), operands @ ..] => {
                 self.guided(*operation, operands)?

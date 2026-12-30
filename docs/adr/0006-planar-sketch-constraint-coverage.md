@@ -24,6 +24,10 @@ They resolve forward references and check units before lowering targets to the
 existing constraint relations. Referencing a parameter does not add solver
 variables. Named measurements derived from solved geometry remain open.
 
+[Bounds](../language.md#bounds) compare linear measurements and gaps with
+lower or upper targets. A pair of rows sets a range. Signed bounds express
+half-plane clearance and projected ordering without adding equality rank.
+
 ## Context
 
 Geomera supports points, finite line segments, and circles. At `e677ad1`,
