@@ -4,16 +4,18 @@
 
 Proposed.
 
+Implemented for source metadata and presentation changes when resolved numeric
+inputs and declaration slots still match. Re-solving isolated dimensions and
+affected solve components remains pending.
+
 ## Context
 
 The editor parses each submitted revision and builds a fresh source map.
-`PreviewSolver` reuses a report when its solve inputs compare equal and can
-refresh render settings, dimension annotations, and hatching separately.
-The comparison still includes names, declaration order, and some source
-locations. A rename or a local change to a driving dimension can therefore
-run the sampled solver on the whole sketch.
+Before this work, `PreviewSolver` already reused coordinates across render
+setting, dimension annotation, and hatching edits. Changes to names or some
+source locations triggered a full solve, as did changes to driving dimensions.
 [Preview worker](../../src/bin/geomera-editor/preview.rs) ·
-[Solver](../../src/solver.rs)
+[Preview reuse](../../src/solver/preview.rs)
 
 ## Decision
 
@@ -25,6 +27,11 @@ for matching and rebuild any mapping whose identity is uncertain. An entity
 rename can reuse coordinates when the declaration and every reference resolve
 to the same geometry. A rename that changes a reference, including one that
 shadows a built-in axis, follows the changed relation.
+
+The first milestone compares resolved operands in their current solver order
+and checks that retained names keep their declaration slots. It refreshes
+geometry labels and regenerates source-dependent diagnostics. The numerical
+result, branch order, and point mobility remain available to the new revision.
 
 Build dependency edges from each hard or soft constraint to every scalar
 parameter it reads. Include implicit arc relations, shared endpoints, hard
@@ -94,5 +101,6 @@ that alter nesting, cancellation, and invalid source recovery.
 
 Profile these sequences against full recomputation on a corpus with independent
 and coupled geometry. Record component solves, wall time, and retained memory.
-The [editor profiling notes](../editor-performance.md) describe the existing
-profiling setup. Incremental measurements are pending implementation.
+The [editor profiling notes](../editor-performance.md#metadata-edits) record
+the first milestone measurements. Component solve and memory measurements
+remain pending.

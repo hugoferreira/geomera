@@ -21,6 +21,20 @@ committed source. A regression test checks that release schedules no second
 preview job in that case. A stationary hold creates no draft. The source
 highlight cache retains up to 512 lines and 128 KiB of source text.
 
+## Metadata edits
+
+In an ARM64 macOS release build, a library probe alternated the original
+[slotted flange](../examples/slotted-flange.geom) with a metadata-only edit
+for 300 revisions per run. Each number is the median of five runs. Both paths
+include parsing. The reuse path starts with a populated `PreviewSolver`.
+These timings cover library work and exclude editor rendering and source-map
+construction.
+
+| Edit | Parse and full solve | Parse and reuse |
+| --- | ---: | ---: |
+| Consistently rename one mounting hole | 1,605.7 ms | 4.8 ms |
+| Insert a comment before the sketch | 1,607.6 ms | 4.5 ms |
+
 ## Native profiling
 
 Use the built-in bracket example and compare builds with the same Cargo profile

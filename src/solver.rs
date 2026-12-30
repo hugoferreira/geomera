@@ -5,6 +5,9 @@ use std::borrow::Cow;
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
+mod preview;
+pub use preview::PreviewSolver;
+
 const FEASIBILITY: f64 = 1e-9;
 
 // Most relations produce at most four rows. Larger poses can spill without
@@ -841,114 +844,6 @@ fn contradiction(sketch: &Sketch, vertices: &[usize]) -> Option<Diagnostic> {
     None
 }
 
-/// Keeps the last solved document so presentation edits can reuse its geometry.
-#[derive(Default)]
-pub struct PreviewSolver {
-    cached: Option<(Sketch, Arc<SolveReport>)>,
-    point_mobility: Vec<[bool; 2]>,
-}
-
-impl PreviewSolver {
-    /// Solve a validated revision, reusing coordinates when the solve inputs match.
-    pub fn solve(&mut self, sketch: Sketch) -> Arc<SolveReport> {
-        self.solve_until(sketch, || false)
-            .expect("solve without cancellation")
-    }
-
-    /// A cancelled revision produces no report and leaves the previous cache available.
-    pub fn solve_until(
-        &mut self,
-        sketch: Sketch,
-        cancelled: impl Fn() -> bool,
-    ) -> Option<Arc<SolveReport>> {
-        if cancelled() {
-            return None;
-        }
-        let mut new_mobility = None;
-        let report = match &self.cached {
-            Some((previous, report)) if same_solve_inputs(previous, &sketch) => {
-                if previous.render == sketch.render
-                    && previous.dimension_annotations == sketch.dimension_annotations
-                    && previous.hatch_annotations == sketch.hatch_annotations
-                {
-                    Arc::clone(report)
-                } else {
-                    let mut report = (**report).clone();
-                    refresh_presentation(&mut report, previous, &sketch);
-                    Arc::new(report)
-                }
-            }
-            _ => {
-                let mut point_mobility = Vec::new();
-                let report = Arc::new(solve_until(&sketch, &cancelled, Some(&mut point_mobility))?);
-                new_mobility = Some(point_mobility);
-                report
-            }
-        };
-        if cancelled() {
-            return None;
-        }
-        if let Some(point_mobility) = new_mobility {
-            self.point_mobility = point_mobility;
-        }
-        self.cached = Some((sketch, Arc::clone(&report)));
-        Some(report)
-    }
-
-    /// Attach local point mobility from the latest completed preview solve.
-    pub fn populate_source_mobility(&self, map: &mut SourceMap) {
-        map.point_mobility.clone_from(&self.point_mobility);
-    }
-}
-
-fn same_solve_inputs(a: &Sketch, b: &Sketch) -> bool {
-    // Constraint and arc source lines are part of this comparison because
-    // diagnostics retain line numbers from the solve.
-    a.name == b.name
-        && a.units == b.units
-        && a.points == b.points
-        && a.lines == b.lines
-        && a.circles == b.circles
-        && a.arcs == b.arcs
-        && a.constraints == b.constraints
-}
-
-fn refresh_presentation(report: &mut SolveReport, previous: &Sketch, sketch: &Sketch) {
-    let hatches_changed = previous.hatch_annotations != sketch.hatch_annotations;
-    let refresh = |geometry: &mut Geometry| {
-        geometry.render = sketch.render;
-        if previous.dimension_annotations != sketch.dimension_annotations {
-            geometry
-                .dimension_annotations
-                .clone_from(&sketch.dimension_annotations);
-        }
-        if hatches_changed {
-            (geometry.hatch_regions, geometry.hatch_diagnostics) =
-                topology::hatching::resolve(geometry, &sketch.hatch_annotations);
-        }
-    };
-    for geometry in report.geometry.iter_mut().chain(&mut report.alternatives) {
-        refresh(geometry);
-    }
-    if hatches_changed && let Some(geometry) = &report.geometry {
-        let insertion = report
-            .diagnostics
-            .iter()
-            .position(|problem| {
-                topology::hatching::is_hatch_diagnostic(problem)
-                    || problem.code == "underdetermined"
-            })
-            .unwrap_or(report.diagnostics.len());
-        report
-            .diagnostics
-            .retain(|problem| !topology::hatching::is_hatch_diagnostic(problem));
-        report.diagnostics.splice(
-            insertion..insertion,
-            geometry.hatch_diagnostics.iter().cloned(),
-        );
-    }
-}
-
 /// Solve and rank a small constraint graph, using deterministic initial samples.
 pub fn solve(sketch: &Sketch) -> SolveReport {
     solve_until(sketch, &|| false, None).expect("solve without cancellation")
@@ -1090,6 +985,179 @@ fn solve_until(
 #[cfg(test)]
 mod preview_tests {
     use super::*;
+    use std::cell::Cell;
+
+    fn reuse_without_search(solver: &mut PreviewSolver, sketch: Sketch) -> Arc<SolveReport> {
+        let checks = Cell::new(0);
+        let report = solver
+            .solve_until(sketch, || {
+                checks.set(checks.get() + 1);
+                checks.get() > 2
+            })
+            .expect("metadata refresh should complete without entering numerical search");
+        assert_eq!(checks.get(), 2);
+        report
+    }
+
+    fn diagnostic_rows(report: &SolveReport) -> Vec<(&'static str, Option<usize>, &str)> {
+        report
+            .diagnostics
+            .iter()
+            .map(|item| (item.code, item.line, item.message.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn renames_keep_all_branches_and_refresh_export_names() {
+        let mut solver = PreviewSolver::default();
+        let original = solver.solve(parse(BRACKET).unwrap());
+        let renamed = BRACKET
+            .replace("sketch bracket", "sketch flange")
+            .replace("AB", "Base")
+            .replace("point A,", "point Anchor,")
+            .replace("A --", "Anchor --")
+            .replace("-- A\n", "-- Anchor\n")
+            .replace("A = origin", "Anchor = origin")
+            .replace("midpoint(A,", "midpoint(Anchor,")
+            .replace("circle H", "circle Bore")
+            .replace("H.", "Bore.");
+        let sketch = parse(&renamed).unwrap();
+        let preview = reuse_without_search(&mut solver, sketch.clone());
+        let fresh = solve(&sketch);
+        assert!(!original.alternatives.is_empty());
+        assert_eq!(original.alternatives.len(), preview.alternatives.len());
+        for branch in 0..=preview.alternatives.len() {
+            let before = original.branch_geometry(branch).unwrap();
+            let after = preview.branch_geometry(branch).unwrap();
+            assert!(
+                before
+                    .points
+                    .iter()
+                    .zip(&after.points)
+                    .all(|(a, b)| a.position == b.position)
+            );
+            assert_eq!(after.name, "flange");
+            assert_eq!(after.points[0].name, "Anchor");
+            assert_eq!(after.lines[0].name, "Base");
+            assert_eq!(after.circles[0].name, "Bore");
+            assert_eq!(
+                render_svg(after),
+                render_svg(fresh.branch_geometry(branch).unwrap())
+            );
+        }
+    }
+
+    #[test]
+    fn construction_and_line_style_edits_refresh_topology_and_hatching() {
+        let source = BRACKET.replace(
+            "dimensions on",
+            "dimensions on\n        hatch AB\n        hatch H",
+        );
+        let mut solver = PreviewSolver::default();
+        let original = solver.solve(parse(&source).unwrap());
+        let updated = source
+            .replace("circle H", "construction circle H")
+            .replace("A -- B", "A --- B");
+        let sketch = parse(&updated).unwrap();
+        let preview = reuse_without_search(&mut solver, sketch.clone());
+        let fresh = solve(&sketch);
+        assert_eq!(diagnostic_rows(&preview), diagnostic_rows(&fresh));
+        for branch in 0..=preview.alternatives.len() {
+            let before = original.branch_geometry(branch).unwrap();
+            let after = preview.branch_geometry(branch).unwrap();
+            assert_eq!(before.profiles[0].holes.len(), 1);
+            assert!(after.profiles[0].holes.is_empty());
+            assert_eq!(after.lines[0].style, LineStyle::Dashed);
+            assert_eq!(
+                render_svg(after),
+                render_svg(fresh.branch_geometry(branch).unwrap())
+            );
+        }
+    }
+
+    #[test]
+    fn metadata_refresh_matches_fresh_diagnostics_for_failed_solves() {
+        for (edit, expected) in [
+            ("length AB = 90", SolveStatus::Inconsistent),
+            ("B = (80, 1)", SolveStatus::Unresolved),
+        ] {
+            let source = BRACKET.replace("A = origin", &format!("A = origin\n        {edit}"));
+            let mut solver = PreviewSolver::default();
+            assert_eq!(solver.solve(parse(&source).unwrap()).status, expected);
+            let shifted = format!("# new header\n{}", source.replace("AB", "Base"));
+            let sketch = parse(&shifted).unwrap();
+            let preview = reuse_without_search(&mut solver, sketch.clone());
+            assert_eq!(preview.status, expected);
+            assert_eq!(diagnostic_rows(&preview), diagnostic_rows(&solve(&sketch)));
+        }
+    }
+
+    #[test]
+    fn refreshes_profile_diagnostic_names_in_their_original_order() {
+        let source =
+            "sketch demo\n    point A, B\n    line Edge = A -- B\n    render\n        hatch Edge\n";
+        let mut solver = PreviewSolver::default();
+        solver.solve(parse(source).unwrap());
+        let sketch = parse(&source.replace("Edge", "Span")).unwrap();
+        let preview = reuse_without_search(&mut solver, sketch.clone());
+        assert!(
+            preview
+                .diagnostics
+                .iter()
+                .any(|item| item.message.contains("'Span'"))
+        );
+        assert_eq!(diagnostic_rows(&preview), diagnostic_rows(&solve(&sketch)));
+    }
+
+    #[test]
+    fn reordered_named_entities_do_not_reuse_results_by_slot() {
+        let mut solver = PreviewSolver::default();
+        solver.solve(parse("sketch order\n    point A, B\n").unwrap());
+        let checks = Cell::new(0);
+        let report = solver.solve_until(parse("sketch order\n    point B, A\n").unwrap(), || {
+            checks.set(checks.get() + 1);
+            checks.get() > 2
+        });
+        assert!(
+            report.is_none(),
+            "retained names moved to other solver slots"
+        );
+    }
+
+    #[test]
+    fn rename_that_shadows_a_builtin_axis_changes_the_numeric_inputs() {
+        let source = "sketch alias\n    point A, B, C\n    line Guide = A -- B\n    constrain\n        A = origin\n        B = (0, 20)\n        C = (4, 0)\n        on C x_axis\n";
+        let mut solver = PreviewSolver::default();
+        assert!(solver.solve(parse(source).unwrap()).status.is_feasible());
+        let sketch = parse(&source.replace("Guide", "x_axis")).unwrap();
+        let preview = solver.solve(sketch.clone());
+        let fresh = solve(&sketch);
+        assert_eq!(preview.status, SolveStatus::Unresolved);
+        assert_eq!(diagnostic_rows(&preview), diagnostic_rows(&fresh));
+    }
+
+    #[test]
+    fn cancelled_metadata_refresh_keeps_the_original_report_and_mobility() {
+        let source = include_str!("../examples/drag-point.geom");
+        let (sketch, mut map) = parse_with_source_map(source).unwrap();
+        let mut solver = PreviewSolver::default();
+        let original = solver.solve(sketch.clone());
+        solver.populate_source_mobility(&mut map);
+        assert_eq!(map.point_mobility(1), [true, false]);
+        let checks = Cell::new(0);
+        let renamed = parse(&source.replace("sketch guide", "sketch renamed")).unwrap();
+        assert!(
+            solver
+                .solve_until(renamed, || {
+                    checks.set(checks.get() + 1);
+                    checks.get() == 2
+                })
+                .is_none()
+        );
+        assert!(Arc::ptr_eq(&solver.solve(sketch), &original));
+        solver.populate_source_mobility(&mut map);
+        assert_eq!(map.point_mobility(1), [true, false]);
+    }
 
     #[test]
     fn presentation_edits_reuse_the_solved_coordinates_and_refresh_branch_data() {
@@ -1098,6 +1166,11 @@ mod preview_tests {
         let comment = BRACKET.replace("length AB = 80", "length AB = 80 # main span");
         let unchanged = solver.solve(parse(&comment).unwrap());
         assert!(Arc::ptr_eq(&initial, &unchanged));
+        let shifted = reuse_without_search(
+            &mut solver,
+            parse(&format!("# Shift every statement\n{comment}")).unwrap(),
+        );
+        assert!(Arc::ptr_eq(&initial, &shifted));
 
         let presentation = comment.replace(
             "dimensions on",
@@ -1141,8 +1214,6 @@ mod preview_tests {
 
     #[test]
     fn cancellation_stops_an_in_progress_solve_without_replacing_the_cache() {
-        use std::cell::Cell;
-
         let mut solver = PreviewSolver::default();
         let initial = solver.solve(parse(BRACKET).unwrap());
         let changed = BRACKET.replace("length AB = 80", "length AB = 95");
@@ -1165,7 +1236,8 @@ mod preview_tests {
         let source = include_str!("../examples/rounded-slot.geom");
         let mut solver = PreviewSolver::default();
         let original = solver.solve(parse(source).unwrap());
-        let shifted = solver.solve(parse(&format!("# comment\n{source}")).unwrap());
+        let shifted =
+            reuse_without_search(&mut solver, parse(&format!("# comment\n{source}")).unwrap());
         let old_lines: Vec<_> = original
             .diagnostics
             .iter()

@@ -4,6 +4,13 @@ use super::*;
 use crate::arc_geometry::{angle_travel, point_on_circle};
 use std::f64::consts::{FRAC_PI_2, TAU};
 
+pub(crate) fn is_profile_diagnostic(diagnostic: &Diagnostic) -> bool {
+    matches!(
+        diagnostic.code,
+        "open_profile" | "invalid_profile" | "intersecting_profiles"
+    )
+}
+
 pub(crate) fn profiles(geometry: &Geometry, vertices: &[usize]) -> (Vec<Profile>, Vec<Diagnostic>) {
     let edges: Vec<_> = geometry
         .lines
