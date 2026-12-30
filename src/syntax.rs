@@ -139,23 +139,65 @@ impl Symbol {
     fn prefix(text: &str) -> Option<(Self, usize)> {
         [3, 2, 1].into_iter().find_map(|len| {
             let symbol = Self::parse(text.get(..len)?)?;
-            // Arithmetic operators are standalone tokens. Keep signs in numbers.
-            (!matches!(symbol, Self::Add | Self::Subtract | Self::Multiply))
-                .then_some((symbol, len))
+            Some((symbol, len))
         })
     }
 }
 
+fn number_prefix(text: &str, allow_sign: bool) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let sign = usize::from(allow_sign && matches!(bytes.first(), Some(b'+' | b'-')));
+    let digits = |offset: usize| {
+        bytes[offset..]
+            .iter()
+            .take_while(|byte| byte.is_ascii_digit())
+            .count()
+    };
+    let integer = digits(sign);
+    let mut end = sign + integer;
+    let mut fraction = 0;
+    if bytes.get(end) == Some(&b'.') {
+        fraction = digits(end + 1);
+        end += 1 + fraction;
+    }
+    if integer + fraction == 0 {
+        return None;
+    }
+    if matches!(bytes.get(end), Some(b'e' | b'E')) {
+        let exponent = end + 1 + usize::from(matches!(bytes.get(end + 1), Some(b'+' | b'-')));
+        let size = digits(exponent);
+        if size > 0 {
+            end = exponent + size;
+        }
+    }
+    Some(end)
+}
+
 pub(super) fn tokens(mut text: &str) -> impl Iterator<Item = (Token<'_>, Range<usize>)> {
     let total = text.len();
+    let mut allow_sign = true;
+    let mut after_close = false;
     std::iter::from_fn(move || {
         text = text.trim_start();
         if text.is_empty() {
             return None;
         }
         let start = total - text.len();
-        if let Some((symbol, len)) = Symbol::prefix(text) {
+        if let Some(len) = number_prefix(text, allow_sign) {
+            let (number, rest) = text.split_at(len);
+            text = rest;
+            allow_sign = false;
+            after_close = false;
+            return Some((Token::Text(number), start..start + len));
+        }
+        if let Some((mut symbol, mut len)) = Symbol::prefix(text) {
+            if symbol == Symbol::Line && !allow_sign && number_prefix(&text[1..], true).is_some() {
+                // A connector cannot lead into a number, but subtraction can.
+                (symbol, len) = (Symbol::Subtract, 1);
+            }
             text = &text[len..];
+            allow_sign = !matches!(symbol, Symbol::Close);
+            after_close = symbol == Symbol::Close;
             return Some((Token::Punct(symbol), start..start + len));
         }
         let len = text
@@ -167,8 +209,9 @@ pub(super) fn tokens(mut text: &str) -> impl Iterator<Item = (Token<'_>, Range<u
         text = rest;
         let token = Keyword::parse(spelling)
             .map(Token::Word)
-            .or_else(|| Symbol::parse(spelling).map(Token::Punct))
             .unwrap_or(Token::Text(spelling));
+        allow_sign = after_close && token == Token::Word(Keyword::Radius);
+        after_close = false;
         Some((token, start..start + len))
     })
 }

@@ -343,7 +343,7 @@ impl Planar {
 
     pub(super) fn dimension_scale(&self) -> Option<f64> {
         let value = match self {
-            Self::Measure(_, target) => target.offset,
+            Self::Measure(_, target) if target.measure.is_none() => target.offset,
             Self::Gap(_, gap) => *gap,
             _ => return None,
         };

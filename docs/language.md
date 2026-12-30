@@ -1,5 +1,24 @@
 # Sketch language
 
+## Start with a segment
+
+```geomera
+sketch edge
+    point A, B
+    line Edge = A -- B
+    constrain
+        A = origin
+        angle Edge = 0
+        length Edge = 20
+```
+
+Save this as `edge.geom` and run
+`cargo run --locked -- export edge.geom > edge.svg`. The segment starts at
+the origin and extends 20 mm along the positive X axis. Change `20` to
+change its length.
+
+## Sketch structure
+
 A document starts with `sketch NAME` at column 1. Indent the body and indent
 the entries in `constrain` and `render` a second time. Use spaces. Entries
 within a block use the same indentation. Blank lines and comments beginning
@@ -20,7 +39,8 @@ Write sketches for people to read and edit. Prefer short declarations and
 relations that say what geometry should do. Use consistent syntax across
 related operations and infer operand types from the declarations. Add a
 qualifier only to express a meaningful choice, such as a supporting line or
-a tangency branch. Keep solver and rendering details out of the sketch.
+a tangency branch. Adding a declaration must preserve the meaning of existing
+statements. Keep solver and rendering details out of the sketch.
 
 ## Entities
 
@@ -41,8 +61,24 @@ An arc runs from `A` to `B` about `O`. Both endpoints stay the same distance
 from the center and must have distinct positions. The constraints determine
 the sweep. Use `Cap.sweep = 90` to drive a clockwise quarter turn, or a circle
 for a full turn. As with a line, `---` gives the arc a dashed stroke.
-See the [rounded slot](../examples/rounded-slot.geom) for a closed profile
-made from arcs and lines.
+
+This sketch fixes the start and center and lets the radius and sweep determine
+the endpoint.
+
+```geomera
+sketch rounded_corner
+    point A, B
+    construction point O
+    arc Corner = A -- B around O
+    constrain
+        O = origin
+        A = (10, 0)
+        Corner.sweep = 90
+```
+
+Change the sweep to `-90` to turn the other way. The
+[rounded slot](../examples/rounded-slot.geom) uses two arcs and two lines to
+close a profile.
 
 ## Hard constraints
 
@@ -93,18 +129,33 @@ in degrees, clockwise when positive and counterclockwise when negative.
 They run from the first direction to the second.
 With one direction, the first direction is the sketch's positive X axis.
 
+Read `length Edge` as the length along an entity. Properties such as
+`Corner.radius` and `Corner.sweep` refer to a single entity. `distance A B`
+measures unsigned point-to-point distance. `distance P Edge` measures
+signed perpendicular offset, with the left side of `Edge` positive.
+
 | Entry | Effect |
 | --- | --- |
 | `distance A B = 10` or `distance A = 10` | Set a point-to-point or point-to-origin distance. A zero target matches both coordinates. Use point equality to join topology. |
 | `distance P AB = -5` | Set signed perpendicular distance from the supporting line of `AB` to `P`. The left side of the directed line is positive. |
 | `distance A B along x_axis = -5` | Set the signed projection of `B - A`. Use `y_axis` or a named line for other directions. |
 | `length AB = length CD` | Set two lengths equal. The same comparison works for distances, radii, and diameters. |
-| `length AB = 2 * length CD` or `length AB = length CD + 5` | Compare one measurement with a scaled or offset measurement. Put spaces around `*`, `+`, and `-`. The multiplier has no units. |
+| `length AB = 2*length CD+5` | Compare one measurement with a scaled or offset measurement. Spaces around `*`, `+`, and `-` are optional. The multiplier has no units. |
 | `H.radius = 5` or `H.radius = Cap.radius` | Set a radius or relate circle and arc radii. The `.diameter` property uses the same comparison form. |
 | `Cap.sweep = 90` or `Cap.sweep = -90` | Drive a clockwise or counterclockwise quarter turn. The sign selects the direction and the magnitude must be strictly between 0 and 360 degrees. |
 | `length Cap = 2 * length AB` | Compare the length along the curved arc with a segment or another arc. Use `distance Cap.start Cap.end` to measure the chord. |
 | `angle AB = 30` or `angle AB CD = -45` | Set the bearing or angle between directions. Use 0° for the same heading and 180° for opposite headings. |
 | `angle AB CD = angle EF GH` | Require two directed angles to agree. |
+
+A length comparison accepts a numeric multiplier and offset around one
+measurement. The offset uses sketch units. Scientific notation works in
+either numeric position, as in `length AB = 2e0*length CD-1e-3`.
+[Named driving dimensions](adr/0006-planar-sketch-constraint-coverage.md#constraint-modes-and-geomera-extensions)
+are proposed.
+
+For sketches written with the earlier angle convention, negate literal
+angles and sweeps to preserve their turns. Remove the old `clockwise`
+suffix from arc declarations and use a positive sweep to select that turn.
 
 ### Contact and clearance
 
