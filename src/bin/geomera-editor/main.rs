@@ -1,25 +1,26 @@
 mod canvas;
 mod highlight;
+mod links;
 
 use eframe::egui::{self, Stroke, Vec2};
 use egui_pop_core::theme::{self, ThemeSpec, Tokens};
 use egui_pop_editors::markers::{Diagnostic as SourceDiagnostic, Severity};
 use egui_pop_editors::{CodeEditor, EditorState, Signal};
-use geomera::{Diagnostic, Geometry, SolveReport};
+use geomera::{Diagnostic, Geometry, SolveReport, SourceEntity, SourceMap};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 const DEBOUNCE: Duration = Duration::from_millis(160);
 
-type Preview = Result<SolveReport, Diagnostic>;
+type Preview = Result<(SolveReport, SourceMap), Diagnostic>;
 
 struct Editor {
     source: EditorState,
     path: Option<PathBuf>,
     disk_source: String,
     file_error: Option<String>,
-    preview: Option<Preview>,
+    preview: Option<(u64, Preview)>,
     saved_revision: u64,
     pending: Option<Instant>,
     worker: Option<Receiver<(u64, Preview)>>,
@@ -54,22 +55,25 @@ impl Editor {
                 Ok((revision, result)) => {
                     self.worker = None;
                     if revision == self.source.version() {
-                        if let Ok(report) = &result {
+                        if let Ok((report, _)) = &result {
                             self.branch = self.branch.min(report.alternatives.len());
                         } else {
                             self.branch = 0;
                         }
-                        self.publish_preview(result);
+                        self.publish_preview(revision, result);
                     }
                 }
                 Err(TryRecvError::Empty) => {}
                 Err(TryRecvError::Disconnected) => {
                     self.worker = None;
-                    self.publish_preview(Err(Diagnostic {
-                        code: "preview_failed",
-                        line: None,
-                        message: "Preview worker stopped. Edit the source to retry.".into(),
-                    }));
+                    self.publish_preview(
+                        self.source.version(),
+                        Err(Diagnostic {
+                            code: "preview_failed",
+                            line: None,
+                            message: "Preview worker stopped. Edit the source to retry.".into(),
+                        }),
+                    );
                 }
             }
         }
@@ -88,19 +92,20 @@ impl Editor {
             self.worker = Some(receive);
             self.pending = None;
             std::thread::spawn(move || {
-                let preview = geomera::parse(&source).map(|sketch| geomera::solve(&sketch));
+                let preview = geomera::parse_with_source_map(&source)
+                    .map(|(sketch, map)| (geomera::solve(&sketch), map));
                 let _ = send.send((revision, preview));
                 ctx.request_repaint();
             });
         }
     }
 
-    fn publish_preview(&mut self, preview: Preview) {
+    fn publish_preview(&mut self, revision: u64, preview: Preview) {
         let (diagnostics, severity) = match &preview {
-            Ok(report) if report.status.is_feasible() => {
+            Ok((report, _)) if report.status.is_feasible() => {
                 (&report.diagnostics[..], Severity::Warning)
             }
-            Ok(report) => (&report.diagnostics[..], Severity::Error),
+            Ok((report, _)) => (&report.diagnostics[..], Severity::Error),
             Err(diagnostic) => (std::slice::from_ref(diagnostic), Severity::Error),
         };
         let markers = diagnostics
@@ -111,11 +116,29 @@ impl Editor {
             })
             .collect();
         let _ = self.source.set_diagnostics(None, markers);
-        self.preview = Some(preview);
+        self.preview = Some((revision, preview));
     }
 
     fn current_report(&self) -> Option<&SolveReport> {
-        self.preview.as_ref()?.as_ref().ok()
+        let (_, preview) = self.preview.as_ref()?;
+        preview.as_ref().ok().map(|(report, _)| report)
+    }
+
+    fn current_source_map(&self) -> Option<&SourceMap> {
+        let (revision, preview) = self.preview.as_ref()?;
+        if *revision != self.source.version() {
+            return None;
+        }
+        preview.as_ref().ok().map(|(_, map)| map)
+    }
+
+    fn reveal_entity(&self, entity: SourceEntity) {
+        if let Some(span) = self
+            .current_source_map()
+            .and_then(|map| map.declaration(entity))
+        {
+            links::reveal(&self.source, span);
+        }
     }
 
     fn geometry(&self) -> Option<&Geometry> {
@@ -273,7 +296,7 @@ impl Editor {
             return;
         }
         match &self.preview {
-            Some(Ok(report)) => {
+            Some((_, Ok((report, _)))) => {
                 let (status, color) = match report.status {
                     geomera::SolveStatus::Solved => ("Solved", tokens.status.success),
                     geomera::SolveStatus::Underdetermined => {
@@ -319,7 +342,7 @@ impl Editor {
                         });
                 }
             }
-            Some(Err(error)) => {
+            Some((_, Err(error))) => {
                 ui.colored_label(tokens.status.danger, error.to_string());
             }
             None => {}
@@ -377,12 +400,18 @@ impl Editor {
             });
         });
         ui.add_space(10.0);
-        let geometry = self
-            .preview
-            .as_ref()
-            .and_then(|preview| preview.as_ref().ok())
-            .and_then(|report| Self::branch_geometry(report, self.branch));
-        self.view.show(ui, geometry);
+        let source_map = self.current_source_map();
+        let interactive = source_map.is_some();
+        let selection = source_map.and_then(|map| links::selected_entity(&self.source, map));
+        // Borrow the preview separately so the view can keep its pan and zoom state.
+        let geometry = self.preview.as_ref().and_then(|(_, preview)| {
+            let (report, _) = preview.as_ref().ok()?;
+            Self::branch_geometry(report, self.branch)
+        });
+        if let Some(entity) = self.view.show(ui, geometry, selection, interactive) {
+            self.reveal_entity(entity);
+            ui.ctx().request_repaint();
+        }
     }
 }
 
@@ -458,15 +487,16 @@ mod tests {
         let ctx = egui::Context::default();
         let mut editor = Editor::new("sketch example\n    broken\n".into(), None, &ctx);
         editor.pending = None;
-        editor.publish_preview(Err(geomera::parse(&editor.source.text()).unwrap_err()));
+        editor.publish_preview(
+            editor.source.version(),
+            Err(geomera::parse(&editor.source.text()).unwrap_err()),
+        );
         assert_eq!(editor.source.diagnostics()[0].line, 1);
 
         let (send, receive) = mpsc::channel();
-        send.send((
-            editor.source.version(),
-            Ok(geomera::solve(&geomera::parse(geomera::BRACKET).unwrap())),
-        ))
-        .unwrap();
+        let (sketch, map) = geomera::parse_with_source_map(geomera::BRACKET).unwrap();
+        send.send((editor.source.version(), Ok((geomera::solve(&sketch), map))))
+            .unwrap();
         editor.worker = Some(receive);
         editor.source.request_focus();
         ctx.run_ui(egui::RawInput::default(), |ui| editor.source_panel(ui))
@@ -486,7 +516,27 @@ mod tests {
         assert!(editor.source.diagnostics().is_empty());
         assert!(editor.pending.is_some());
         editor.poll_preview(&ctx);
-        assert!(matches!(editor.preview, Some(Err(_))));
+        assert!(matches!(editor.preview, Some((_, Err(_)))));
+    }
+
+    #[test]
+    fn linking_uses_the_same_source_revision_as_the_displayed_geometry() {
+        let ctx = egui::Context::default();
+        let mut editor = Editor::new(geomera::BRACKET.into(), None, &ctx);
+        let (sketch, map) = geomera::parse_with_source_map(geomera::BRACKET).unwrap();
+        editor.publish_preview(editor.source.version(), Ok((geomera::solve(&sketch), map)));
+
+        editor.reveal_entity(SourceEntity::Point(1));
+        assert_eq!(editor.source.selected_text(), "B");
+        assert!(editor.current_source_map().is_some());
+
+        let changed = geomera::BRACKET.replace("point A, B", "point A, X");
+        editor.source.set_text(None, &changed, "test").unwrap();
+        let selection = editor.source.selection();
+        assert!(editor.geometry().is_some());
+        assert!(editor.current_source_map().is_none());
+        editor.reveal_entity(SourceEntity::Point(2));
+        assert_eq!(editor.source.selection(), selection);
     }
 
     #[test]

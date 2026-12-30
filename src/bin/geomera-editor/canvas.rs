@@ -1,6 +1,6 @@
 use eframe::egui::{self, Align2, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2};
 use egui_pop_core::theme::Tokens;
-use geomera::{Geometry, LineStyle, Position};
+use geomera::{Geometry, LineStyle, Position, SolvedArc, SourceEntity};
 
 pub(super) struct View {
     zoom: f32,
@@ -25,8 +25,16 @@ impl View {
         self.zoom = (self.zoom * factor).clamp(0.1, 30.0);
     }
 
-    pub(super) fn show(&mut self, ui: &mut egui::Ui, geometry: Option<&Geometry>) {
-        let (response, painter) = ui.allocate_painter(ui.available_size(), egui::Sense::drag());
+    pub(super) fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        geometry: Option<&Geometry>,
+        selection: Option<SourceEntity>,
+        interactive: bool,
+    ) -> Option<SourceEntity> {
+        let (response, painter) =
+            ui.allocate_painter(ui.available_size(), egui::Sense::click_and_drag());
+        let mut picked = None;
         if response.dragged() {
             self.pan += response.drag_delta();
         }
@@ -49,6 +57,28 @@ impl View {
             let transform = Transform::fit(rect, geometry, self.zoom, self.pan);
             let spacing = draw_grid(&drawing, rect, &transform, &tokens);
             draw_geometry(&drawing, geometry, &transform, &tokens);
+            if let Some(selection) = selection {
+                draw_selection(&drawing, geometry, &transform, &tokens, selection);
+            }
+            if interactive {
+                if response.clicked_by(egui::PointerButton::Primary)
+                    && let Some(pointer) = response.interact_pointer_pos()
+                {
+                    picked =
+                        pick_point(&point_candidates(geometry, &transform, pointer), selection);
+                }
+                if let Some(pointer) = pointer {
+                    let candidates = point_candidates(geometry, &transform, pointer);
+                    let message = match candidates.len() {
+                        0 => None,
+                        1 => Some("Click to reveal this point in source"),
+                        _ => Some("Click again to cycle through coincident points"),
+                    };
+                    if let Some(message) = message {
+                        response.clone().on_hover_text(message);
+                    }
+                }
+            }
             let legend = format!("Grid {} {}", readable_number(spacing), geometry.units);
             draw_label(
                 &drawing,
@@ -90,6 +120,7 @@ impl View {
             Stroke::new(1.0, tokens.border.default),
             StrokeKind::Inside,
         );
+        picked
     }
 }
 
@@ -235,13 +266,7 @@ fn draw_geometry(painter: &Painter, geometry: &Geometry, transform: &Transform, 
         .iter()
         .filter(|arc| geometry.render.construction || !arc.construction)
     {
-        // Keep the curve smooth on high-density displays at the current zoom.
-        let screen_radius = arc.radius * transform.scale;
-        let step = (1.0 - 0.15 / screen_radius).clamp(0.0, 1.0).acos() * 2.0;
-        let count = (arc.sweep.abs() / step).ceil().clamp(2.0, 4096.0) as u32;
-        let points: Vec<_> = (0..=count)
-            .map(|i| transform.to_screen(arc.point_at(geometry, f64::from(i) / f64::from(count))))
-            .collect();
+        let points = arc_screen_points(geometry, arc, transform);
         if arc.construction || arc.style == LineStyle::Dashed {
             painter.extend(egui::Shape::dashed_line(
                 &points,
@@ -284,6 +309,119 @@ fn draw_geometry(painter: &Painter, geometry: &Geometry, transform: &Transform, 
     }
 }
 
+fn arc_screen_points(geometry: &Geometry, arc: &SolvedArc, transform: &Transform) -> Vec<Pos2> {
+    // Keep the curve smooth on high-density displays at the current zoom.
+    let screen_radius = arc.radius * transform.scale;
+    let step = (1.0 - 0.15 / screen_radius).clamp(0.0, 1.0).acos() * 2.0;
+    let count = (arc.sweep.abs() / step).ceil().clamp(2.0, 4096.0) as u32;
+    (0..=count)
+        .map(|i| transform.to_screen(arc.point_at(geometry, f64::from(i) / f64::from(count))))
+        .collect()
+}
+
+fn point_candidates(geometry: &Geometry, transform: &Transform, pointer: Pos2) -> Vec<usize> {
+    let mut visible_points: Vec<_> = (0..geometry.points.len())
+        .map(|index| geomera::visible_isolated_point(geometry, index))
+        .collect();
+    for line in &geometry.lines {
+        if !line.construction || geometry.render.construction {
+            visible_points[line.start] = true;
+            visible_points[line.end] = true;
+        }
+    }
+    for arc in &geometry.arcs {
+        if !arc.construction || geometry.render.construction {
+            visible_points[arc.start] = true;
+            visible_points[arc.end] = true;
+        }
+    }
+    let nearby: Vec<_> = geometry
+        .points
+        .iter()
+        .zip(visible_points)
+        .enumerate()
+        .filter(|(_, (_, visible))| *visible)
+        .map(|(index, (point, _))| (index, transform.to_screen(point.position)))
+        .filter(|(_, point)| point.distance(pointer) <= 8.0)
+        .collect();
+    let Some((_, nearest)) = nearby.iter().min_by(|a, b| {
+        a.1.distance_sq(pointer)
+            .total_cmp(&b.1.distance_sq(pointer))
+    }) else {
+        return Vec::new();
+    };
+    nearby
+        .iter()
+        .filter(|(_, position)| position.distance(*nearest) <= 0.75)
+        .map(|&(index, _)| index)
+        .collect()
+}
+
+fn pick_point(candidates: &[usize], selected: Option<SourceEntity>) -> Option<SourceEntity> {
+    let next = selected
+        .and_then(|entity| {
+            candidates
+                .iter()
+                .position(|&index| SourceEntity::Point(index) == entity)
+        })
+        .and_then(|index| candidates.get(index + 1))
+        .or_else(|| candidates.first());
+    next.copied().map(SourceEntity::Point)
+}
+
+fn draw_selection(
+    painter: &Painter,
+    geometry: &Geometry,
+    transform: &Transform,
+    tokens: &Tokens,
+    selection: SourceEntity,
+) {
+    let color = tokens.color("gold.9").unwrap_or(tokens.text.strong);
+    let stroke = Stroke::new(3.0, color);
+    match selection {
+        SourceEntity::Point(index) => {
+            if let Some(point) = geometry.points.get(index) {
+                let position = transform.to_screen(point.position);
+                painter.circle_stroke(position, 6.0, Stroke::new(2.0, color));
+                draw_label(
+                    painter,
+                    position + Vec2::new(9.0, -9.0),
+                    Align2::LEFT_BOTTOM,
+                    &point.name,
+                    color,
+                    tokens.surface.sunken,
+                );
+            }
+        }
+        SourceEntity::Line(index) => {
+            if let Some(line) = geometry.lines.get(index) {
+                painter.line_segment(
+                    [line.start, line.end]
+                        .map(|point| transform.to_screen(geometry.points[point].position)),
+                    stroke,
+                );
+            }
+        }
+        SourceEntity::Circle(index) => {
+            if let Some(circle) = geometry.circles.get(index) {
+                painter.circle_stroke(
+                    transform.to_screen(circle.center),
+                    (circle.radius * transform.scale) as f32,
+                    stroke,
+                );
+            }
+        }
+        SourceEntity::Arc(index) => {
+            if let Some(arc) = geometry.arcs.get(index) {
+                painter.add(egui::Shape::line(
+                    arc_screen_points(geometry, arc, transform),
+                    stroke,
+                ));
+            }
+        }
+    }
+}
+
 fn draw_label(
     painter: &Painter,
     position: Pos2,
@@ -307,4 +445,91 @@ fn readable_number(value: f64) -> String {
         .trim_end_matches('0')
         .trim_end_matches('.')
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canvas_click_reports_a_point_only_while_links_are_current() {
+        let sketch = geomera::parse(
+            "sketch picks
+    point A, B
+    constrain
+        A = origin
+        B = (10, 0)
+",
+        )
+        .unwrap();
+        let geometry = geomera::solve(&sketch).geometry.unwrap();
+        let ctx = egui::Context::default();
+        let mut view = View::default();
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(480.0, 320.0));
+        let mut pointer = Pos2::ZERO;
+        let mut frame = |events, interactive| {
+            let mut result = None;
+            let input = egui::RawInput {
+                screen_rect: Some(rect),
+                events,
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| {
+                let transform =
+                    Transform::fit(ui.available_rect_before_wrap(), &geometry, 1.0, Vec2::ZERO);
+                pointer = transform.to_screen(geometry.points[1].position);
+                result = view.show(ui, Some(&geometry), None, interactive);
+            })
+            .textures_delta
+            .clear();
+            (result, pointer)
+        };
+        let (_, pointer) = frame(Vec::new(), true);
+        let press = |pressed| egui::Event::PointerButton {
+            pos: pointer,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+
+        frame(vec![egui::Event::PointerMoved(pointer), press(true)], true);
+        assert_eq!(
+            frame(vec![press(false)], true).0,
+            Some(SourceEntity::Point(1))
+        );
+
+        frame(vec![press(true)], false);
+        assert_eq!(frame(vec![press(false)], false).0, None);
+    }
+
+    #[test]
+    fn picks_distinct_coincident_identities_without_picking_a_hidden_point() {
+        let sketch = geomera::parse(
+            "sketch picks
+    point A, B
+    construction point Hidden
+    constrain
+        A = origin
+        B = A
+        Hidden = A
+",
+        )
+        .unwrap();
+        let geometry = geomera::solve(&sketch).geometry.unwrap();
+        let transform = Transform::fit(
+            Rect::from_min_size(Pos2::ZERO, Vec2::splat(400.0)),
+            &geometry,
+            1.0,
+            Vec2::ZERO,
+        );
+        let pointer = transform.to_screen(geometry.points[0].position);
+        let candidates = point_candidates(&geometry, &transform, pointer);
+        assert_eq!(candidates, [0, 1]);
+        let first = pick_point(&candidates, None);
+        assert_eq!(first, Some(SourceEntity::Point(0)));
+        let next = pick_point(&candidates, first);
+        assert_eq!(next, Some(SourceEntity::Point(1)));
+        assert_eq!(pick_point(&candidates, next), first);
+        assert!(point_candidates(&geometry, &transform, pointer + Vec2::X * 24.0).is_empty());
+    }
 }

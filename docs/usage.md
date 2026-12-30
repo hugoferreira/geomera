@@ -92,6 +92,10 @@ the conflict and keeps the source in the editor.
 The geometry grid is anchored at the sketch origin. The canvas shows the grid
 spacing and, when pointed at, the cursor coordinates in sketch units. Drag to
 pan, scroll to zoom around the pointer, or use the zoom buttons and **Fit**.
+Click a point to reveal its name in the source. Click again at the same
+location to cycle through coincident points. Place the source cursor on an
+entity name in its declaration, or on a point reference in a line or arc
+declaration, to highlight it on the canvas.
 The branch selector appears when alternatives are available. Use **Export**
 to copy the selected branch as SVG or DXF.
 

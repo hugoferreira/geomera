@@ -6,6 +6,7 @@ mod planar;
 
 use planar::Planar;
 mod solver;
+mod source_map;
 mod syntax;
 mod topology;
 
@@ -13,8 +14,9 @@ use serde::Serialize;
 use std::fmt;
 
 pub use export::{dimensions, render_dxf, render_svg, view_bounds, visible_isolated_point};
-pub use parser::parse;
+pub use parser::{parse, parse_with_source_map};
 pub use solver::solve;
+pub use source_map::{SourceEntity, SourceMap, SourceSpan};
 pub use syntax::{SourceHighlight, source_highlights};
 
 pub const BRACKET: &str = include_str!("../examples/bracket.geom");

@@ -4,7 +4,9 @@
 
 Proposed.
 
-Implementation pending.
+Entity selection is implemented for declarations and the point references in
+line and arc declarations. Constraint and dimension links, overlays, and
+direct edits are pending.
 
 ## Context
 
@@ -104,7 +106,9 @@ position targets already recorded in the sketch.
 
 ## Verification
 
-Implementation checks are pending.
+Parser and editor tests check exact declaration and endpoint spans, distinct
+coincident point identities, and revision checks for canvas selection.
+Constraint overlays and direct editing checks remain pending.
 
 - Select the middle point of `point A, B, C` on the canvas and verify that
   only `B` is highlighted in source. Move the cursor over a point reference,

@@ -1,6 +1,7 @@
 use super::*;
 mod relations;
 
+use crate::SourceEntity as Entity;
 use relations::OperandReader;
 use std::collections::HashMap;
 use syntax::{
@@ -13,14 +14,6 @@ const MAX_PARAMETERS: usize = 96;
 const MAX_DECLARATIONS: usize = 192;
 const MAX_CONSTRAINTS: usize = 192;
 
-#[derive(Clone, Copy)]
-enum Entity {
-    Point(usize),
-    Line(usize),
-    Circle(usize),
-    Arc(usize),
-}
-
 enum Block {
     Constraints { indent: Option<usize> },
     Render { indent: Option<usize> },
@@ -32,11 +25,13 @@ struct PendingLine<'a> {
     start: &'a str,
     end: &'a str,
     style: LineStyle,
+    endpoint_spans: Option<[SourceSpan; 2]>,
 }
 
 struct PendingArc<'a> {
     chord: PendingLine<'a>,
     center: &'a str,
+    center_span: Option<SourceSpan>,
 }
 
 enum PendingConstraint<'a> {
@@ -49,6 +44,20 @@ enum PendingConstraint<'a> {
 }
 
 pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
+    parse_sketch(source, None)
+}
+
+/// Parse a sketch and locate declaration names and point references in line and arc declarations.
+pub fn parse_with_source_map(source: &str) -> Result<(Sketch, SourceMap), Diagnostic> {
+    let mut map = SourceMap::default();
+    let sketch = parse_sketch(source, Some(&mut map))?;
+    Ok((sketch, map))
+}
+
+fn parse_sketch(
+    source: &str,
+    mut source_map: Option<&mut SourceMap>,
+) -> Result<Sketch, Diagnostic> {
     if source.len() > MAX_SOURCE_BYTES {
         return Err(diagnostic("sketch_limit", None, "source exceeds 64 KiB"));
     }
@@ -97,7 +106,15 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
             return Err(syntax(line, "indent the sketch body with spaces"));
         }
         let body_indent = *body_indent.get_or_insert(indent);
-        let tokens: Vec<_> = syntax::tokens(content).map(|(token, _)| token).collect();
+        let mut token_spans = Vec::new();
+        let tokens: Vec<_> = syntax::tokens(content)
+            .map(|(token, span)| {
+                if source_map.is_some() {
+                    token_spans.push(span);
+                }
+                token
+            })
+            .collect();
         if indent < body_indent {
             return Err(syntax(line, "unexpected indentation"));
         }
@@ -128,6 +145,17 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
             [Word(K::Construction), rest @ ..] => (true, rest),
             tokens => (false, tokens),
         };
+        let declaration_spans = || {
+            // Names in these declarations occupy alternate tokens after the entity keyword.
+            token_spans
+                .iter()
+                .skip(1 + usize::from(construction))
+                .step_by(2)
+                .map(|span| SourceSpan {
+                    line: line - 1,
+                    bytes: indent + span.start..indent + span.end,
+                })
+        };
         match tokens {
             [Word(K::Constrain)] if !construction => {
                 block = Some(Block::Constraints { indent: None })
@@ -143,6 +171,7 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
                 if names.is_empty() || names.len() % 2 == 0 {
                     return Err(syntax(line, "expected a comma-separated list of names"));
                 }
+                let mut spans = source_map.as_ref().map(|_| declaration_spans());
                 for (index, name) in names.iter().enumerate() {
                     if index % 2 == 1 {
                         if !matches!(name, Punct(S::Comma)) {
@@ -167,6 +196,9 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
                         Entity::Circle(sketch.circles.len())
                     };
                     declare(&mut entities, name.text(), entity, line)?;
+                    if let (Some(map), Some(spans)) = (&mut source_map, &mut spans) {
+                        map.declare(entity, spans.next().expect("validated name token"));
+                    }
                     let declarations = if is_point {
                         &mut sketch.points
                     } else {
@@ -192,6 +224,14 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
                     Entity::Line(pending_lines.len()),
                     line,
                 )?;
+                let endpoint_spans = source_map.as_deref_mut().map(|map| {
+                    let mut spans = declaration_spans();
+                    map.declare(
+                        SourceEntity::Line(pending_lines.len()),
+                        spans.next().expect("line name token"),
+                    );
+                    std::array::from_fn(|_| spans.next().expect("line endpoint token"))
+                });
                 pending_lines.push(PendingLine {
                     line,
                     declaration: Declaration {
@@ -201,6 +241,7 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
                     start: start.text(),
                     end: end.text(),
                     style: stroke_style(*operator),
+                    endpoint_spans,
                 });
             }
             [
@@ -237,6 +278,14 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
                     Entity::Arc(pending_arcs.len()),
                     line,
                 )?;
+                let mut spans = source_map.as_deref_mut().map(|map| {
+                    let mut spans = declaration_spans();
+                    map.declare(
+                        SourceEntity::Arc(pending_arcs.len()),
+                        spans.next().expect("arc name token"),
+                    );
+                    spans
+                });
                 pending_arcs.push(PendingArc {
                     chord: PendingLine {
                         line,
@@ -247,8 +296,12 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
                         start: start.text(),
                         end: end.text(),
                         style: stroke_style(*operator),
+                        endpoint_spans: spans.as_mut().map(|spans| {
+                            std::array::from_fn(|_| spans.next().expect("arc endpoint token"))
+                        }),
                     },
                     center: center.text(),
+                    center_span: spans.and_then(|mut spans| spans.next()),
                 });
             }
             _ => {
@@ -265,12 +318,17 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
         start,
         end,
         style,
+        endpoint_spans,
     } in pending_lines
     {
         let start = point(&entities, start, line)?;
         let end = point(&entities, end, line)?;
         if start == end {
             return Err(syntax(line, "a line needs two distinct point names"));
+        }
+        if let (Some(map), Some([start_span, end_span])) = (&mut source_map, endpoint_spans) {
+            map.reference(SourceEntity::Point(start), start_span);
+            map.reference(SourceEntity::Point(end), end_span);
         }
         sketch.lines.push(Line {
             declaration,
@@ -279,7 +337,12 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
             style,
         });
     }
-    for PendingArc { chord, center } in pending_arcs {
+    for PendingArc {
+        chord,
+        center,
+        center_span,
+    } in pending_arcs
+    {
         let start = point(&entities, chord.start, chord.line)?;
         let end = point(&entities, chord.end, chord.line)?;
         let center = point(&entities, center, chord.line)?;
@@ -288,6 +351,13 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
                 chord.line,
                 "an arc needs distinct start, end and center points",
             ));
+        }
+        if let (Some(map), Some([start_span, end_span]), Some(center_span)) =
+            (&mut source_map, chord.endpoint_spans, center_span)
+        {
+            map.reference(SourceEntity::Point(start), start_span);
+            map.reference(SourceEntity::Point(end), end_span);
+            map.reference(SourceEntity::Point(center), center_span);
         }
         sketch.arcs.push(Arc {
             source_line: chord.line,
