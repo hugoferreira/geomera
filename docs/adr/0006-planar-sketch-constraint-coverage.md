@@ -139,7 +139,7 @@ placement problem for [ADR 0010](0010-graphical-dimensions.md#mechanical-section
 | Internal alignment | Refer to conic centers, foci, principal axes, parabola focal axis, and spline control points and knots. Allow construction entities to coincide with these derived features. |
 | Curve incidence, contact, and normality | Add point-on-conic and point-on-spline. Extend tangent, perpendicular, and arbitrary-angle contact to line–curve and compatible curve–curve pairs, with endpoint or parameter selection. This includes SolveSpace's cubic–line and curve–curve cases. |
 | Spline control and continuity | Pin control points, expose rational spline weights and eligible knot parameters, and define endpoint position and tangent continuity. Consider curvature continuity where the curve type exposes a well-defined curvature. |
-| Refraction | Constrain two rays that meet at an interface according to Snell's law. Requires a common contact point, a well-defined interface normal, and explicit refractive indices or their ratio. Deferred as a specialized relation. |
+| Refraction | [Straight-interface refraction](../language.md#refraction) uses Snell’s law, a shared contact, and an outgoing-to-incoming index ratio. The interface can be bounded or supporting. |
 
 ### Constraint modes and Geomera extensions
 

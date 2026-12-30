@@ -344,6 +344,24 @@ The older `supporting` qualifier is accepted where it has only one reading.
 Use `.support` to resolve a statement where `supporting` could also refer to
 a declared entity.
 
+### Refraction
+
+```geomera
+refract Incoming Outgoing at Hit across Surface ratio 1.5
+```
+
+Each ray travels from its declared start to end. The incoming line ends
+at `Hit` and the outgoing line starts there. Both cross the straight
+interface. Its own endpoint order is immaterial. Use `Surface.support`
+to allow contact beyond the finite segment.
+
+The ratio is the outgoing refractive index divided by the incoming index.
+For example, an incoming ray with a signed tangential direction component
+of 0.6 has an outgoing component of 0.4 at a ratio of 1.5. Reverse both
+rays and use the reciprocal ratio to reverse the relation. A grazing ray
+or total internal reflection has no transmitted solution.
+[Oblique refraction example](../examples/refraction.geom)
+
 ### Fixed entities and rigid groups
 
 Assign coordinates inside `constrain` to fix an entity's defining geometry.

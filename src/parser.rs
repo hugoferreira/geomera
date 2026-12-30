@@ -598,6 +598,7 @@ fn parse_sketch(
         }
         if soft {
             let operation = match relation {
+                Relation::Planar(Planar::Refract(_)) => Some(K::Refract),
                 Relation::Planar(Planar::ArcAlong(..) | Planar::LineAlong(..)) => Some(K::Along),
                 Relation::Planar(Planar::ArcContinue(..) | Planar::LineContinue(..)) => {
                     Some(K::Continue)

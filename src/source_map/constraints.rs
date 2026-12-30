@@ -50,6 +50,7 @@ constraint_kinds! {
     Snap => "On grid",
     Gap => "Clearance",
     Tangent => "Tangent",
+    Refraction => "Refraction",
 }
 
 /// A typed relation and the ranges from which it was declared.
@@ -336,6 +337,17 @@ fn planar_operands(planar: &Planar, push: &mut impl FnMut(Option<Entity>)) -> Co
                     .for_each(&mut *push);
             }
             Kind::Angle
+        }
+        P::Refract(refraction) => {
+            push(Some(Entity::Line(refraction.incident)));
+            push(Some(Entity::Line(refraction.refracted)));
+            push(point_entity(refraction.contact));
+            let interface = match refraction.interface {
+                crate::planar::RefractionInterface::Segment(index)
+                | crate::planar::RefractionInterface::SupportingLine(index) => index,
+            };
+            push(Some(Entity::Line(interface)));
+            Kind::Refraction
         }
         P::Gap(pair, _)
         | P::Tangent { pair, .. }

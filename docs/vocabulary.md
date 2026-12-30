@@ -45,6 +45,7 @@
 | Extension line | A thin line from a measured point or feature to a dimension line offset from the geometry. | [ADR 0010](adr/0010-graphical-dimensions.md) |
 | Leader | A line that connects an annotation to the feature or measurement it identifies. | [ADR 0010](adr/0010-graphical-dimensions.md) |
 | Branch condition | A condition that restricts a relation to a valid geometric configuration, such as internal circle tangency. | [Contact and clearance](language.md#contact-and-clearance) |
+| Refraction | Transmission of a directed ray across an interface at a stated refractive-index ratio. | [Sketch language](language.md#refraction) |
 | Rigid group | Point references and optional circle sizes whose shape is preserved as the group moves and rotates. | [Fixed entities and rigid groups](language.md#fixed-entities-and-rigid-groups) |
 | Reference pose | The point coordinates and circle sizes that describe a rigid group's shape in source. | [Fixed entities and rigid groups](language.md#fixed-entities-and-rigid-groups) |
 | Constraint icon | An editor glyph that identifies a constraint relation on the canvas or in a filter. | [Editor icon design system](adr/0008-editor-icon-design-system.md) |

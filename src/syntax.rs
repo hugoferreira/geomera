@@ -78,6 +78,9 @@ spellings!(Keyword {
     Angle => "angle",
     Gap => "gap",
     Tangent => "tangent",
+    Refract => "refract",
+    Across => "across",
+    Ratio => "ratio",
     Collinear => "collinear",
     Symmetric => "symmetric",
     Midpoint => "midpoint",
@@ -252,6 +255,10 @@ impl Keyword {
             Self::Gap => (
                 "gap AB H right = 3",
                 "Measure boundary clearance or the signed offset between parallel supporting lines.",
+            ),
+            Self::Refract | Self::Across | Self::Ratio => (
+                "refract Incoming Outgoing at Hit across Surface ratio 1.5",
+                "Transmit a directed ray through a straight interface using the outgoing index divided by the incoming index.",
             ),
             Self::Tangent => (
                 "tangent AB H",
@@ -892,6 +899,21 @@ fn keyword_indices(tokens: &[Token<'_>]) -> SmallVec<[usize; 8]> {
             ) {
                 modifier(side);
             }
+        }
+        [
+            Word(K::Refract),
+            _,
+            _,
+            Word(K::At),
+            _,
+            Word(K::Across),
+            _,
+            Word(K::Ratio),
+            ..,
+        ] => {
+            modifier(3);
+            modifier(5);
+            modifier(7);
         }
         [Word(K::Tangent), operands @ ..] => contact_modifiers(operands, &mut modifier),
         [Word(K::Gap), operands @ ..] => {

@@ -5,6 +5,8 @@ use crate::solver::{ResidualValues, Residuals};
 use std::cell::RefCell;
 
 mod extension;
+mod refraction;
+pub(super) use refraction::{Refraction, RefractionInterface};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(tag = "kind", content = "index", rename_all = "snake_case")]
@@ -360,6 +362,7 @@ pub(super) enum Planar {
     Angle(Angle, AngleTarget),
     ContactAngle(Locus, Locus, PointRef, AngleTarget),
     Gap(Gap, f64),
+    Refract(Refraction),
     Tangent {
         pair: Gap,
         contact: Option<PointRef>,
@@ -424,6 +427,7 @@ impl Planar {
                 })
             }
             Self::Rigid(ref pose) => pose.valid(state),
+            Self::Refract(refraction) => refraction.valid(state),
             Self::LineAlong(part, guide) | Self::LineContinue(part, guide) => {
                 let (start, end) = state.endpoints(part);
                 let (first, last) = state.endpoints(guide);
@@ -496,6 +500,7 @@ impl Planar {
                 );
             }
             Self::Gap(gap, value) => return state.gap_residual(*gap, value / state.scale, None),
+            Self::Refract(refraction) => return refraction.residual(state),
             Self::Tangent {
                 pair,
                 contact,
@@ -1080,6 +1085,11 @@ pub(super) fn coincident_vertices(sketch: &Sketch) -> Vec<usize> {
     }
 
     let mut parents: Vec<_> = (0..=PointRef::Origin.slot(sketch)).collect();
+    let mut join = |a: PointRef, b: PointRef| {
+        let a = root(&parents, a.slot(sketch));
+        let b = root(&parents, b.slot(sketch));
+        parents[a.max(b)] = a.min(b);
+    };
     for constraint in sketch
         .active_constraints()
         .filter(|constraint| !constraint.soft)
@@ -1099,12 +1109,21 @@ pub(super) fn coincident_vertices(sketch: &Sketch) -> Vec<usize> {
                 PointRef::Point(sketch.arcs[part].start),
                 PointRef::Point(sketch.arcs[guide].end),
             ),
+            Relation::Planar(Planar::Refract(refraction)) => {
+                join(
+                    PointRef::Point(sketch.lines[refraction.incident].end),
+                    refraction.contact,
+                );
+                join(
+                    PointRef::Point(sketch.lines[refraction.refracted].start),
+                    refraction.contact,
+                );
+                continue;
+            }
             Relation::Center(circle, point) => (PointRef::Center(circle), PointRef::Point(point)),
             _ => continue,
         };
-        let a = root(&parents, a.slot(sketch));
-        let b = root(&parents, b.slot(sketch));
-        parents[a.max(b)] = a.min(b);
+        join(a, b);
     }
     (0..parents.len())
         .map(|index| root(&parents, index))

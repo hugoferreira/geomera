@@ -1220,6 +1220,50 @@ impl OperandReader<'_> {
                 }
                 (a, b) => Planar::Coincident(a, b),
             },
+            [
+                Word(K::Refract),
+                incident,
+                outgoing,
+                Word(K::At),
+                hit,
+                Word(K::Across),
+                surface,
+                Word(K::Ratio),
+                ratio @ ..,
+            ] => {
+                let incident = self.segment(incident.text())?;
+                let refracted = self.segment(outgoing.text())?;
+                let interface = match self.locus(surface.text())? {
+                    Locus::Segment(index) => planar::RefractionInterface::Segment(index),
+                    Locus::Line(index) => planar::RefractionInterface::SupportingLine(index),
+                    _ => return Err(self.error("refraction needs a straight interface")),
+                };
+                let surface = match interface {
+                    planar::RefractionInterface::Segment(index)
+                    | planar::RefractionInterface::SupportingLine(index) => index,
+                };
+                if incident == refracted || incident == surface || refracted == surface {
+                    return Err(self.error(
+                        "refraction needs distinct incoming, outgoing, and interface lines",
+                    ));
+                }
+                let ratio = self.scalar(ratio, QuantityKind::Scalar)?;
+                if ratio <= 0.0 {
+                    return Err(self.error("the outgoing-to-incoming index ratio must be positive"));
+                }
+                Planar::Refract(planar::Refraction {
+                    incident,
+                    refracted,
+                    interface,
+                    contact: p(hit)?,
+                    ratio,
+                })
+            }
+            [Word(K::Refract), ..] if !matches!(tokens.get(1), Some(Punct(S::Equal))) => {
+                return Err(self.error(
+                    "expected 'refract INCOMING OUTGOING at HIT across INTERFACE ratio VALUE'",
+                ));
+            }
             [Word(K::Tangent), operands @ ..] if !matches!(operands, [Punct(S::Equal), ..]) => {
                 self.tangent(operands)?
             }
