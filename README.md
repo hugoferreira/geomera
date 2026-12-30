@@ -28,7 +28,9 @@ and alternate solution branches.
 - Connect the [stdio MCP server](docs/usage.md#mcp-server) or
   [embed the Rust library](docs/usage.md#rust-library).
 
-![Geomera editor showing the bracket source and its solved geometry](docs/editor-preview.png)
+![Geomera editor showing highlighted sketch source beside a hatched flange with circular holes, a rounded slot, dimensions, and constraint markers](docs/editor-preview.png)
+
+Open the [slotted flange](examples/slotted-flange.geom) in the editor to explore the drawing shown above.
 
 ## Reference
 

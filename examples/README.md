@@ -24,6 +24,7 @@ cargo run --locked -- export examples/section-hatching.geom --format svg > secti
 | [Projected dimensions](projected-dimensions.geom) | Horizontal and vertical spans, an aligned bevel dimension, and explicit placement sides. | <img src="previews/projected-dimensions.svg" width="230" alt="Beveled plate with dimensions on four sides"> |
 | [Arc sweep](arc-sweep.geom) | The same endpoints give a 235° clockwise sweep and a −125° shortest turn between the two radii. | <img src="previews/arc-sweep.svg" width="230" alt="Circular sector annotated with a major sweep and a shortest turn"> |
 | [Section hatching](section-hatching.geom) | Hatch strokes stop at a recess and a circular hole. The nested island has its own outline. | <img src="previews/section-hatching.svg" width="230" alt="Hatched section with an open recess and an unhatched circular hole and island"> |
+| [Slotted flange](slotted-flange.geom) | A hatched profile with arc ends, three cutouts, a dashed construction line, and explicit dimensions. | <img src="previews/slotted-flange.svg" width="230" alt="Dimensioned flange with two circular holes and a rounded slot"> |
 
 ## Add an example
 
