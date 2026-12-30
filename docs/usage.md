@@ -66,9 +66,11 @@ Use Ctrl+F, or Command+F on macOS, to find text. Use Ctrl+S, or Command+S
 on macOS, to save an open file. If a file changed on disk, the editor reports
 the conflict and keeps the source in the editor.
 
-Drag to pan, scroll to zoom, or select **Fit**. The branch selector appears
-when alternatives are available. **Copy SVG** and **Copy DXF** copy the
-selected branch to the clipboard.
+The geometry grid is anchored at the sketch origin. The canvas shows the grid
+spacing and, when pointed at, the cursor coordinates in sketch units. Drag to
+pan, scroll to zoom around the pointer, or use the zoom buttons and **Fit**.
+The branch selector appears when alternatives are available. Use **Export**
+to copy the selected branch as SVG or DXF.
 
 ## MCP server
 
