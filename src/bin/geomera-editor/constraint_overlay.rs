@@ -268,9 +268,16 @@ pub(super) fn paint(
             Sense::click(),
         );
         let strength = if source.soft { "Soft" } else { "Hard" };
-        let name = format!("{strength} {} · line {}", source.kind.label(), line + 1);
-        response
-            .widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, &name));
+        let prefix = format!("{:02}:", line + 1);
+        let name = source.kind.label();
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::Role::Button,
+                true,
+                selected,
+                format!("{prefix} {name}, {strength} constraint"),
+            )
+        });
         let ink = if source.soft {
             tokens.text.muted
         } else {
@@ -301,9 +308,17 @@ pub(super) fn paint(
         if response.clicked() {
             picked = Some(line);
         }
-        response.on_hover_text(format!(
-            "{name}\nClick to select this statement in the editor"
-        ));
+        response.on_hover_ui(|ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new(prefix)
+                        .monospace()
+                        .color(tokens.accent.default),
+                );
+                ui.label(name);
+            });
+            ui.weak(format!("{strength} constraint"));
+        });
     }
     picked
 }
@@ -311,6 +326,49 @@ pub(super) fn paint(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn marker_tooltip_shows_a_zero_padded_row_and_constraint_name() {
+        let (_, map) = geomera::parse_with_source_map(
+            "sketch example\n    point A\n    constrain\n        A = origin\n",
+        )
+        .unwrap();
+        let pos = Pos2::new(100.0, 100.0);
+        let markers = [Marker {
+            source: &map.constraints()[0],
+            rect: Rect::from_center_size(pos, Vec2::splat(BADGE_SIZE)),
+        }];
+        let ctx = egui::Context::default();
+        let frame = |time, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::splat(300.0))),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    paint(ui, &ui.painter().clone(), &Tokens::of(&ctx), &markers, None);
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+
+        frame(0.0, Vec::new());
+        frame(0.1, vec![egui::Event::PointerMoved(pos)]);
+        frame(0.8, Vec::new());
+        let output = frame(0.9, Vec::new());
+        let text: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.text()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(text, ["04:", "Fixed geometry", "Hard constraint"]);
+    }
 
     #[test]
     fn adjacent_markers_keep_their_glyph_and_source_line_when_selected() {
