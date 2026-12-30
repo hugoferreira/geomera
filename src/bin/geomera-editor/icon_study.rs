@@ -5,7 +5,7 @@ use geomera::ConstraintKind;
 
 const TOOLBAR: &[(Icon, &str)] = &[
     (Icon::Brand, "Brand"),
-    (Icon::Copy, "Copy"),
+    (Icon::Copy, "Copy to clipboard"),
     (Icon::Save, "Save"),
     (Icon::ZoomOut, "Zoom out"),
     (Icon::ZoomIn, "Zoom in"),
@@ -84,7 +84,7 @@ fn study_toolbar(ui: &mut Ui, tokens: &Tokens) {
                     let _ = icon.button(ui, tokens, label, true, false);
                 }
                 ui.separator();
-                let _ = Icon::Copy.button(ui, tokens, "Copy", true, false);
+                let _ = Icon::Copy.button(ui, tokens, "Copy sketch source or drawing", true, false);
                 let _ = Icon::Save.button(ui, tokens, "Save (disabled)", false, false);
             });
         });

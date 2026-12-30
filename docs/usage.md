@@ -101,8 +101,9 @@ origin. **Off** hides the grid and axes while
 keeping the pointer coordinates visible. Drag to pan, scroll to zoom around
 the pointer, or use the zoom controls and **Fit sketch to view**. When the same constraints
 allow several configurations, the **Solution** selector switches between the ones the
-solver found. Use **Copy source or preview** in the top toolbar to copy
-the sketch source or the selected preview as SVG or DXF.
+solver found. The overlapping-sheets icon opens a clipboard menu with
+**Copy sketch source**, **Copy drawing as SVG**, and **Copy drawing as DXF**.
+Both drawing formats use the solution displayed on the canvas.
 
 Click a point or the stroke of a line, arc, or circle in **Preview** to select
 its name in **Source**. Point handles take priority over strokes. Click again

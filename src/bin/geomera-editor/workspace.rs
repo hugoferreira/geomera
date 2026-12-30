@@ -147,35 +147,31 @@ impl Editor {
 
     fn copy_menu(&mut self, ui: &mut Ui, tokens: &Tokens) {
         let export_ready = !self.busy() && self.geometry().is_some();
-        let copied = self
+        let feedback = self
             .workspace
             .copied
-            .is_some_and(|(_, until)| until > Instant::now());
-        let label = if copied {
-            "Copied"
-        } else {
-            "Copy source or preview"
-        };
-        let menu = Icon::Copy.menu(ui, tokens, label, copied, |ui| {
+            .filter(|(_, until)| *until > Instant::now());
+        let label = feedback.map_or("Copy sketch source or drawing", |(message, _)| message);
+        let menu = Icon::Copy.menu(ui, tokens, label, feedback.is_some(), |ui| {
             ui.set_min_width(166.0);
-            if ui.button("Sketch source").clicked() {
+            if ui.button("Copy sketch source").clicked() {
                 ui.ctx().copy_text(self.source.text());
                 ui.close();
                 return Some("Sketch source copied");
             }
             ui.separator();
-            let svg = ui.add_enabled(export_ready, egui::Button::new("Preview as SVG"));
-            let dxf = ui.add_enabled(export_ready, egui::Button::new("Preview as DXF"));
+            let svg = ui.add_enabled(export_ready, egui::Button::new("Copy drawing as SVG"));
+            let dxf = ui.add_enabled(export_ready, egui::Button::new("Copy drawing as DXF"));
             if let Some(geometry) = self.geometry() {
                 if svg.clicked() {
                     ui.ctx().copy_text(geomera::render_svg(geometry));
                     ui.close();
-                    return Some("SVG copied");
+                    return Some("Drawing copied as SVG");
                 }
                 if dxf.clicked() {
                     ui.ctx().copy_text(geomera::render_dxf(geometry));
                     ui.close();
-                    return Some("DXF copied");
+                    return Some("Drawing copied as DXF");
                 }
             }
             None
@@ -437,6 +433,62 @@ fn pane_frame(tokens: &Tokens, pane: Pane) -> Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn toolbar_clipboard_menu_names_each_payload() {
+        let ctx = egui::Context::default();
+        let mut editor = Editor::new(geomera::BRACKET.into(), None, &ctx);
+        let mut frame = |events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1000.0, 620.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    editor.show_workspace(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let icon = egui::pos2(972.0, 20.0);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(Vec::new());
+        frame(vec![egui::Event::PointerMoved(icon), button(icon, true)]);
+        frame(vec![button(icon, false)]);
+        let menu = frame(Vec::new());
+        let label_position = |name| {
+            menu.shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == name => {
+                        Some(text.pos + text.galley.size() * 0.5)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("clipboard action missing: {name}"))
+        };
+        label_position("Copy drawing as SVG");
+        label_position("Copy drawing as DXF");
+        let source = label_position("Copy sketch source");
+        frame(vec![
+            egui::Event::PointerMoved(source),
+            button(source, true),
+        ]);
+        let copied = frame(vec![button(source, false)]);
+        assert!(copied.platform_output.commands.iter().any(
+            |command| matches!(command, egui::OutputCommand::CopyText(text) if text == geomera::BRACKET)
+        ));
+    }
 
     #[test]
     fn split_pane_frames_share_vertical_bounds_and_corners() {
