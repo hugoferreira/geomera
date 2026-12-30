@@ -2,6 +2,7 @@ use super::*;
 mod relations;
 
 use crate::SourceEntity as Entity;
+use crate::source_map::{dimension_target, unique_dimension_target};
 use relations::OperandReader;
 use std::collections::HashMap;
 use syntax::{
@@ -426,9 +427,12 @@ fn parse_sketch(
             style: chord.style,
         });
     }
-    let source_lines = source_map
-        .as_ref()
-        .map(|_| source.lines().collect::<Vec<_>>());
+    sketch.render.dimensions = dimension_visibility.unwrap_or(!pending_dimensions.is_empty());
+    let link_dimensions =
+        !pending_dimensions.is_empty() || source_map.is_some() && sketch.render.dimensions;
+    let source_lines =
+        (source_map.is_some() || link_dimensions).then(|| source.lines().collect::<Vec<_>>());
+    let mut dimension_targets = Vec::new();
     for (line, pending) in pending_constraints {
         let reader = OperandReader {
             entities: &entities,
@@ -457,6 +461,16 @@ fn parse_sketch(
         if let (Some(map), Some(lines)) = (&mut source_map, &source_lines) {
             map.map_constraint(&relation, line, members, lines, soft, &entities);
         }
+        if link_dimensions && let Some(lines) = &source_lines {
+            let text = lines[line - 1]
+                .split('#')
+                .next()
+                .unwrap_or_default()
+                .trim_end();
+            if let Some(target) = dimension_target(&relation, line - 1, text, soft) {
+                dimension_targets.push(target);
+            }
+        }
         sketch.constraints.push(Constraint {
             line,
             soft,
@@ -469,7 +483,9 @@ fn parse_sketch(
             sketch: &sketch,
             line,
         };
-        let dimension = reader.dimension_annotation(&tokens[1..])?;
+        let mut dimension = reader.dimension_annotation(&tokens[1..])?;
+        dimension.driver = unique_dimension_target(&dimension_targets, dimension.measure)
+            .map(|target| target.driver());
         sketch.dimension_annotations.push(dimension);
     }
     for (line, tokens) in pending_hatches {
@@ -481,8 +497,6 @@ fn parse_sketch(
         let hatch = reader.hatch_annotation(&tokens[1..])?;
         sketch.hatch_annotations.push(hatch);
     }
-    sketch.render.dimensions =
-        dimension_visibility.unwrap_or(!sketch.dimension_annotations.is_empty());
     if let (Some(map), Some(lines)) = (source_map, source_lines) {
         if sketch.constraints.len() == MAX_CONSTRAINTS {
             map.constraint_insertion = None;
@@ -496,7 +510,7 @@ fn parse_sketch(
                 }
             });
         }
-        map.map_dimensions(&sketch, &lines);
+        map.map_dimensions(&sketch, &lines, &dimension_targets);
     }
     Ok(sketch)
 }

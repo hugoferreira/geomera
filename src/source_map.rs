@@ -3,7 +3,7 @@
 use crate::dimensions::{AngularMeasure, DimensionMeasure};
 use crate::planar::{Axis, Locus, Measure, PointRef};
 use crate::syntax::{self, Property, Symbol, Token};
-use crate::{DimensionId, Planar, Relation, Sketch};
+use crate::{DimensionDriver, DimensionId, Planar, Relation, Sketch};
 use std::{collections::HashMap, ops::Range};
 
 mod constraints;
@@ -41,6 +41,16 @@ pub struct DimensionTarget {
     pub value: SourceSpan,
     pub literal: Option<f64>,
     pub soft: bool,
+}
+
+impl DimensionTarget {
+    pub(crate) fn driver(&self) -> DimensionDriver {
+        DimensionDriver {
+            constraint_line: self.statement.line + 1,
+            literal: self.literal,
+            soft: self.soft,
+        }
+    }
 }
 
 /// Source of an absolute target for one coordinate of a declared point.
@@ -269,36 +279,22 @@ impl SourceMap {
         }
     }
 
-    pub(crate) fn map_dimensions(&mut self, sketch: &Sketch, lines: &[&str]) {
+    pub(crate) fn map_dimensions(
+        &mut self,
+        sketch: &Sketch,
+        lines: &[&str],
+        targets: &[(DimensionMeasure, DimensionTarget)],
+    ) {
         if !sketch.render.dimensions {
             return;
         }
-        let targets: Vec<_> = sketch
-            .constraints
-            .iter()
-            .filter_map(|constraint| {
-                let line = constraint.line - 1;
-                let text = lines[line].split('#').next().unwrap_or_default().trim_end();
-                let (measure, target) =
-                    dimension_target(&constraint.relation, line, text, constraint.soft)?;
-                Some((measure, target))
-            })
-            .collect();
-        let source_of = |id, measure, annotation| {
-            let mut matching = targets
-                .iter()
-                .filter(|(candidate, _)| same_measure(*candidate, measure));
-            let target = matching
-                .next()
-                .filter(|_| matching.next().is_none())
-                .map(|(_, target)| target.clone());
-            DimensionSource {
+        let source_of =
+            |id, measure, annotation, target: Option<&DimensionTarget>| DimensionSource {
                 id,
                 annotation,
-                target,
+                target: target.cloned(),
                 entities: measured_entities(measure),
-            }
-        };
+            };
         if sketch.dimension_annotations.is_empty() {
             for &(entity, _) in &self.declarations {
                 let (construction, measure) = match entity {
@@ -316,10 +312,12 @@ impl SourceMap {
                     SourceEntity::Point(_) => continue,
                 };
                 if sketch.render.construction || !construction {
+                    let measure = DimensionMeasure::Linear(measure);
                     self.dimensions.push(source_of(
                         DimensionId::Automatic(entity),
-                        DimensionMeasure::Linear(measure),
+                        measure,
                         None,
+                        unique_dimension_target(targets, measure),
                     ));
                 }
             }
@@ -333,6 +331,11 @@ impl SourceMap {
                     Some(SourceSpan {
                         line,
                         bytes: text.len() - text.trim_start().len()..text.len(),
+                    }),
+                    annotation.driver.and_then(|driver| {
+                        targets.iter().find_map(|(_, target)| {
+                            (target.statement.line + 1 == driver.constraint_line).then_some(target)
+                        })
                     }),
                 ));
             }
@@ -348,7 +351,7 @@ impl SourceMap {
     }
 }
 
-fn dimension_target(
+pub(crate) fn dimension_target(
     relation: &Relation,
     line: usize,
     text: &str,
@@ -408,6 +411,17 @@ fn dimension_target(
             soft,
         },
     ))
+}
+
+pub(crate) fn unique_dimension_target(
+    targets: &[(DimensionMeasure, DimensionTarget)],
+    measure: DimensionMeasure,
+) -> Option<&DimensionTarget> {
+    let mut matching = targets
+        .iter()
+        .filter(|(candidate, _)| same_measure(*candidate, measure));
+    let (_, target) = matching.next()?;
+    matching.next().is_none().then_some(target)
 }
 
 fn same_measure(a: DimensionMeasure, b: DimensionMeasure) -> bool {
@@ -609,7 +623,20 @@ mod tests {
     #[test]
     fn dimension_sources_distinguish_literal_expression_and_ambiguous_targets() {
         let source = "# détail λ\r\nsketch dims\r\n    point A, B, C\r\n    line AB = A -- B\r\n    line BC = B -- C\r\n    circle Hole\r\n    constrain\r\n        length AB=8e1 # keep\r\n        length BC=length AB-2\r\n        Hole.radius=5\r\n        Hole.radius=5\r\n        prefer angle BC=-30\r\n    render\r\n        dimension length AB\r\n        dimension length BC above\r\n        dimension Hole.radius\r\n        dimension angle BC\r\n";
-        let (_, map) = parse_with_source_map(source).unwrap();
+        let (sketch, map) = parse_with_source_map(source).unwrap();
+        assert_eq!(
+            sketch.dimension_annotations,
+            crate::parse(source).unwrap().dimension_annotations
+        );
+        for annotation in &sketch.dimension_annotations {
+            let dimension = map
+                .dimension(DimensionId::Annotation(annotation.source_line))
+                .unwrap();
+            assert_eq!(
+                annotation.driver,
+                dimension.target.as_ref().map(DimensionTarget::driver)
+            );
+        }
         let read = |span: &SourceSpan| &source.lines().nth(span.line).unwrap()[span.bytes.clone()];
         let length = map.dimension(DimensionId::Annotation(14)).unwrap();
         let target = length.target.as_ref().unwrap();

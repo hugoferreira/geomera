@@ -1170,6 +1170,31 @@ mod preview_tests {
     }
 
     #[test]
+    fn moving_only_the_driving_constraint_updates_links_without_search() {
+        let source = BRACKET.replace("dimensions on", "dimension length AB");
+        let before = source.replace("length AB = 80\n", "length AB = 80\n        # main span\n");
+        let after = source.replace(
+            "        length AB = 80",
+            "        # main span\n        length AB = 80",
+        );
+        let mut solver = PreviewSolver::default();
+        let initial = solver.solve(parse(&before).unwrap());
+        let refreshed = reuse_without_search(&mut solver, parse(&after).unwrap());
+        for branch in 0..=initial.alternatives.len() {
+            let old = initial.branch_geometry(branch).unwrap();
+            let new = refreshed.branch_geometry(branch).unwrap();
+            let old_annotation = old.dimension_annotations[0];
+            let new_annotation = new.dimension_annotations[0];
+            assert_eq!(old_annotation.source_line, new_annotation.source_line);
+            assert_eq!(
+                old_annotation.driver.unwrap().constraint_line + 1,
+                new_annotation.driver.unwrap().constraint_line
+            );
+            assert_eq!(render_svg(old), render_svg(new));
+        }
+    }
+
+    #[test]
     fn failed_edits_keep_the_last_feasible_coordinates_for_recovery() {
         let mut solver = PreviewSolver::default();
         let old = solver.solve(parse(BRACKET).unwrap());

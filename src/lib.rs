@@ -17,8 +17,8 @@ use serde::Serialize;
 use std::fmt;
 
 pub use dimensions::{
-    DimensionAnnotation, DimensionArc, DimensionDrawing, DimensionId, DimensionViewport,
-    dimension_drawings, preview_dimension_drawings,
+    DimensionAnnotation, DimensionArc, DimensionDrawing, DimensionDriver, DimensionId,
+    DimensionViewport, dimension_drawings, preview_dimension_drawings,
 };
 pub use export::{dimensions, render_dxf, render_svg};
 pub use grid::{Grid, GridShape, GridSite};

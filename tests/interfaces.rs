@@ -113,8 +113,9 @@ fn cad_json_exports_planar_relations_and_profile_vertex_aliases() {
 
 #[test]
 fn rounded_slot_exports_native_arcs_and_a_closed_cad_path() {
-    let source = include_str!("../examples/rounded-slot.geom");
-    let cad = run(&["export", "-", "--format", "cad-json"], source);
+    let source = include_str!("../examples/rounded-slot.geom")
+        .replace("dimensions on", "dimension length Top above");
+    let cad = run(&["export", "-", "--format", "cad-json"], &source);
     assert!(
         cad.status.success(),
         "{}",
@@ -153,7 +154,7 @@ fn rounded_slot_exports_native_arcs_and_a_closed_cad_path() {
             })
     );
 
-    let svg = run(&["export", "-", "--format", "svg"], source);
+    let svg = run(&["export", "-", "--format", "svg"], &source);
     assert!(svg.status.success());
     let svg = String::from_utf8(svg.stdout).unwrap();
     for (name, clockwise) in [("Right", "1"), ("Left", "0")] {
@@ -163,7 +164,7 @@ fn rounded_slot_exports_native_arcs_and_a_closed_cad_path() {
         assert_eq!(coordinates[3], "A");
         assert_eq!(coordinates[8], clockwise);
     }
-    let dxf = run(&["export", "-", "--format", "dxf"], source);
+    let dxf = run(&["export", "-", "--format", "dxf"], &source);
     assert!(dxf.status.success());
     let dxf = String::from_utf8(dxf.stdout).unwrap();
     assert_eq!(dxf.matches("\n0\nARC\n").count(), 2);
@@ -188,6 +189,10 @@ fn rounded_slot_exports_native_arcs_and_a_closed_cad_path() {
     let artifact: Value =
         serde_json::from_str(mcp["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(artifact, cad);
+    assert_eq!(
+        artifact["geometry"]["dimension_annotations"][0]["driver"]["literal"],
+        30.0
+    );
 }
 
 #[test]
@@ -200,7 +205,8 @@ fn selective_dimension_rows_export_typed_metadata_and_replace_bulk_labels() {
     let annotations = json!([{
         "source_line": 21,
         "measure": {"kind": "length", "operands": 0},
-        "side": "above"
+        "side": "above",
+        "driver": {"constraint_line": 12, "literal": 30.0, "soft": false}
     }]);
     assert_eq!(artifact["sketch"]["dimension_annotations"], annotations);
     assert_eq!(artifact["geometry"]["dimension_annotations"], annotations);
@@ -228,16 +234,54 @@ fn angular_rows_export_typed_measurements() {
                 "from": {"kind": "x_axis"},
                 "to": {"kind": "line", "index": 0}
             }},
-            "side": "auto"
+            "side": "auto",
+            "driver": {"constraint_line": 11, "literal": 0.0, "soft": false}
         },
         {
             "source_line": 22,
             "measure": {"kind": "sweep", "operands": 0},
-            "side": "auto"
+            "side": "auto",
+            "driver": {"constraint_line": 17, "literal": 180.0, "soft": false}
         }
     ]);
     assert_eq!(artifact["sketch"]["dimension_annotations"], annotations);
     assert_eq!(artifact["geometry"]["dimension_annotations"], annotations);
+}
+
+#[test]
+fn cad_export_keeps_unique_dimension_links_and_omits_ambiguous_links() {
+    let source = geomera::BRACKET.replace(
+        "    render\n        dimensions on",
+        "        length CD = length AB\n        H.diameter = 10\n        prefer angle AB = -30\n    render\n        dimension length CD below\n        dimension H.diameter\n        dimension angle AB",
+    );
+    let args = ["export", "-", "--format", "cad-json"];
+    let output = run(&args, &source);
+    assert!(output.status.success());
+    let artifact: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let rows = artifact["geometry"]["dimension_annotations"]
+        .as_array()
+        .unwrap();
+    assert_eq!(artifact["sketch"]["dimension_annotations"], json!(rows));
+    let [expression, ambiguous, preference] = rows.as_slice() else {
+        panic!("expected three annotation rows");
+    };
+    assert_eq!(
+        expression["driver"],
+        json!({"constraint_line": 19, "soft": false})
+    );
+    assert!(ambiguous.get("driver").is_none());
+    assert_eq!(
+        preference["driver"],
+        json!({"constraint_line": 21, "literal": -30.0, "soft": true})
+    );
+    let constraint = artifact["sketch"]["constraints"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["line"] == expression["driver"]["constraint_line"])
+        .unwrap();
+    assert_eq!(constraint["operands"]["operands"][0]["kind"], "length");
+    assert_eq!(constraint["operands"]["operands"][0]["operands"], 2);
 }
 
 #[test]

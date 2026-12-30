@@ -43,6 +43,14 @@ point, line, circle, and arc arrays in declaration order, and its constraint ope
 refer to entries by index. Branch zero selects the preferred geometry.
 Positive indices select from the alternatives in report order.
 
+Explicit dimension rows include a `driver` in both the sketch and solved
+geometry when exactly one dimensional constraint matches. Its one-based
+`constraint_line` identifies the constraint by its `line` field. `soft`
+identifies preferences. `literal` holds a numeric target as written, in
+sketch units or clockwise-positive degrees. Expression targets use the
+linked constraint. Reference measurements and ambiguous matches omit
+`driver`.
+
 An arc records the point indices `start`, `end`, and `center`. A solved arc
 also records `radius` in sketch units and signed `sweep` in y-up radians.
 Numeric angle and sweep operands in the typed IR use y-up degrees.

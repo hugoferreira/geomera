@@ -12,6 +12,21 @@ pub struct DimensionAnnotation {
     pub source_line: usize,
     pub(crate) measure: DimensionMeasure,
     pub(crate) side: DimensionSide,
+    /// Unique matching dimensional constraint, when one exists.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub driver: Option<DimensionDriver>,
+}
+
+/// Source identity and target of a dimensional constraint linked to an annotation.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
+pub struct DimensionDriver {
+    /// One-based source line, matching the constraint line in the typed sketch.
+    pub constraint_line: usize,
+    /// Target as written, in sketch units or signed degrees. Expressions have no literal.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub literal: Option<f64>,
+    /// True when this constraint is a preference.
+    pub soft: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]

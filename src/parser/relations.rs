@@ -320,6 +320,7 @@ impl OperandReader<'_> {
                 measure: DimensionMeasure::Angular(angular),
                 side: DimensionSide::Auto,
                 source_line: self.line,
+                driver: None,
             });
         }
         let arity = match tokens {
@@ -370,6 +371,7 @@ impl OperandReader<'_> {
             measure: DimensionMeasure::Linear(measure),
             side,
             source_line: self.line,
+            driver: None,
         })
     }
 
