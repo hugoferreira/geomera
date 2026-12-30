@@ -104,9 +104,10 @@ Click a point or the stroke of a line, arc, or circle in **Preview** to select
 its name in **Source**. Point handles take priority over strokes. Click again
 to cycle through overlapping entities. Select an entity name or an endpoint
 reference in a declaration to highlight its geometry. Click a dimension
-label to select its target in **Source**. A reference label selects its
-render row or entity declaration. Place the source cursor on a linked
-target or render row to highlight both the dimension and its geometry.
+label with a unique numeric target, then type to replace the selected
+number in **Source**. A reference label selects its render row or entity
+declaration. Place the source cursor on a linked target or render row to
+highlight both the dimension and its geometry.
 
 When dimensions do not fit in the preview, the canvas counts the hidden
 annotations. Automatic linear dimensions can move to the other side of

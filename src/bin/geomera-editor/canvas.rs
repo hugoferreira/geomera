@@ -122,6 +122,14 @@ impl View {
                         .or_else(|| pick_entity(&candidates, selection.entity).map(Pick::Entity));
                 }
                 let message = match (label, candidates.as_slice()) {
+                    (Some(dimension), _)
+                        if dimension
+                            .target
+                            .as_ref()
+                            .is_some_and(|target| target.literal.is_some()) =>
+                    {
+                        Some("Click to edit this value in source")
+                    }
                     (Some(_), _) => Some("Click to reveal this dimension in source"),
                     (_, []) => None,
                     (_, [.., _, _]) => Some("Click again to cycle through overlapping entities"),

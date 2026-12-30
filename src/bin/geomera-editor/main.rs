@@ -176,6 +176,13 @@ impl Editor {
             });
         if let Some(span) = span {
             links::reveal(&self.source, span);
+            if dimension
+                .target
+                .as_ref()
+                .is_some_and(|target| target.literal.is_some())
+            {
+                self.source.request_focus();
+            }
         }
     }
 
@@ -338,6 +345,43 @@ mod tests {
         assert!(editor.pending.is_some());
         editor.poll_preview(&ctx);
         assert!(matches!(editor.preview, Some((_, Err(_)))));
+    }
+
+    #[test]
+    fn selecting_a_driving_dimension_focuses_its_literal_for_typing() {
+        let ctx = egui::Context::default();
+        let source = geomera::BRACKET.replace("H.diameter = 10", "H.diameter = 10 # bore");
+        let mut editor = Editor::new(source.clone(), None, &ctx);
+        let (sketch, map) = geomera::parse_with_source_map(&source).unwrap();
+        editor.publish_preview(editor.source.version(), Ok((geomera::solve(&sketch), map)));
+        editor.pending = None;
+        editor.reveal_dimension(geomera::DimensionId::Automatic(SourceEntity::Circle(0)));
+        assert_eq!(editor.source.selected_text(), "10");
+
+        let mut frame = |events| {
+            ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| editor.source_panel(ui),
+            )
+            .textures_delta
+            .clear();
+        };
+        frame(Vec::new());
+        frame(vec![egui::Event::Text("16".into())]);
+
+        let edited = source.replace("H.diameter = 10", "H.diameter = 16");
+        assert_eq!(editor.source.text(), edited);
+        assert!(editor.pending.is_some());
+        let solved = geomera::solve(&geomera::parse(&edited).unwrap())
+            .geometry
+            .unwrap();
+        assert!((solved.circles[0].radius - 8.0).abs() < 1e-6);
+        assert!(editor.source.undo(None, "test").unwrap().is_some());
+        assert_eq!(editor.source.text(), source);
+        assert!(!editor.source.can_undo());
     }
 
     #[test]

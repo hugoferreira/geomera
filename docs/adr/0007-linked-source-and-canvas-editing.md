@@ -9,7 +9,8 @@ Selecting declaration names and point references in line and arc declarations
 highlights the matching geometry. Clicking a dimension label reveals its
 unique target, explicit render row, or entity declaration. Moving the
 source cursor onto a linked target or render row highlights the dimension
-and its operands. Constraint overlays and direct edits are pending.
+and its operands. Clicking an editable target focuses its selected number
+in the source editor. Constraint overlays and point dragging are pending.
 
 ## Context
 
@@ -75,18 +76,17 @@ matching source ranges and feasible geometry are available.
   read-only for dragging.
   Where several constraints supply a target for the same axis, surface
   the ambiguity and link to their source.
-- Activate a driving-dimension label on the canvas to edit the literal
-  target in sketch units or degrees, using the relation's existing sign
-  convention. Distinguish the target from the measured value and show the
-  source link. Where several constraints measure the same geometry, let
-  the author choose the specific dimension. Computed labels, reference
-  dimensions, and expression-derived targets are read-only on the canvas.
-- Make each completed drag or dimension edit one source undo operation.
-  Escape restores the text from the start of a drag or closes a dimension
-  edit. Apply replacements to the owned numeric ranges and preserve
-  surrounding formatting and comments. Validate literal input through
-  the same rules as source editing. A valid text edit that makes the sketch
-  infeasible remains in the buffer with the usual diagnostics and undo.
+- Activate a driving-dimension label to focus its literal target in the
+  source editor. Typing replaces the selected number in place, using
+  the relation's existing units and sign convention. Expression targets
+  and reference dimensions open their source for inspection. Where several
+  constraints measure the same geometry, let the author choose the
+  specific dimension.
+- Make each completed drag one source undo operation. Escape restores
+  the text from the start of a drag. Focused dimension edits use the
+  editor's normal history. Preserve surrounding formatting and comments
+  when replacing a selected value. Invalid or infeasible edits remain in
+  the source buffer with diagnostics and undo.
 
 Run drag and dimension solves off the UI thread. Coalesce drag updates and
 track the gesture's numeric ranges through its own replacements so the
@@ -118,8 +118,9 @@ coincident point identities, and revision checks for canvas selection. Canvas
 tests exercise clicks on lines, arcs, and circles, point priority, overlap
 cycling, and visibility at several zoom levels. Dimension tests check
 literal, expression, and reference labels, along with exact source ranges
-and ambiguous target handling. Constraint overlays and direct editing
-checks remain pending.
+and ambiguous target handling. The editor test types over a focused literal,
+checks the re-solved geometry, and undoes the edit. Constraint overlay and
+point dragging checks remain pending.
 
 - Select the middle point of `point A, B, C` on the canvas and verify that
   only `B` is highlighted in source. Move the cursor over a point reference,
@@ -133,7 +134,7 @@ checks remain pending.
 - Open the bracket and edit `length AB = 80` through its canvas label.
   Check that the literal changes and the new solve updates the drawing.
   Check a signed dimension, invalid input, an infeasible edit that
-  publishes diagnostics, and a read-only computed label.
+  publishes diagnostics, and a computed label that reveals its source.
   [Bracket example](../../examples/bracket.geom)
 - Toggle constraint icons and filter by relation kind and hard or soft
   mode. Select a filtered constraint from source and verify its operand
