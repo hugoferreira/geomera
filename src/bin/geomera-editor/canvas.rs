@@ -392,6 +392,10 @@ fn draw_geometry(
             )
         });
     for drawing in &layout {
+        if let Some(arc) = drawing.arc {
+            let points = screen_curve(arc.radius, arc.sweep, transform, |t| arc.point_at(t));
+            painter.add(egui::Shape::line(points, Stroke::new(1.0, dimension)));
+        }
         for stroke in &drawing.strokes {
             painter.line_segment(
                 stroke.map(|point| transform.to_screen(point)),
@@ -413,12 +417,23 @@ fn draw_geometry(
 }
 
 fn arc_screen_points(geometry: &Geometry, arc: &SolvedArc, transform: &Transform) -> Vec<Pos2> {
+    screen_curve(arc.radius, arc.sweep, transform, |t| {
+        arc.point_at(geometry, t)
+    })
+}
+
+fn screen_curve(
+    radius: f64,
+    sweep: f64,
+    transform: &Transform,
+    point: impl Fn(f64) -> geomera::Position,
+) -> Vec<Pos2> {
     // Keep the curve smooth on high-density displays at the current zoom.
-    let screen_radius = arc.radius * transform.scale;
+    let screen_radius = radius * transform.scale;
     let step = (1.0 - 0.15 / screen_radius).clamp(0.0, 1.0).acos() * 2.0;
-    let count = (arc.sweep.abs() / step).ceil().clamp(2.0, 4096.0) as u32;
+    let count = (sweep.abs() / step).ceil().clamp(2.0, 4096.0) as u32;
     (0..=count)
-        .map(|i| transform.to_screen(arc.point_at(geometry, f64::from(i) / f64::from(count))))
+        .map(|i| transform.to_screen(point(f64::from(i) / f64::from(count))))
         .collect()
 }
 

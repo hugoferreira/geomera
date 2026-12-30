@@ -245,8 +245,14 @@ references, or a projected distance such as `dimension distance A B along
 x_axis above`. A bare row uses automatic placement. Use `above`, `below`,
 `left`, or `right` to choose the side of the span in drawing coordinates.
 When a requested direction is parallel to the span, placement is automatic.
-Radius and diameter rows use automatic leaders. Annotations show solved
-measurements and add no constraints.
+Radius and diameter rows use automatic leaders. Use `dimension angle Top`
+for the bearing of a line from the positive X axis, or
+`dimension angle Top Bottom` for the turn between two line directions.
+The shortest signed turn is positive clockwise and negative
+counterclockwise. Opposite directions display as 180°. Use
+`dimension Right.sweep` for the arc's full directed sweep, including turns
+larger than 180°. Angular rows use automatic placement. Annotations show
+solved measurements and add no constraints.
 Explicit rows can measure hidden construction geometry. Automatic
 dimensions follow the visibility of the underlying entities.
 

@@ -91,7 +91,10 @@ pub fn render_svg(geometry: &Geometry) -> String {
     let drawings = dimension_drawings(geometry, font, |label| estimated_label(label, font));
     for dimension in &drawings {
         let points = dimension.strokes.iter().flatten().copied();
-        for point in points.chain([dimension.label_bounds.min, dimension.label_bounds.max]) {
+        for point in points
+            .chain(dimension.arc.into_iter().flat_map(DimensionArc::extrema))
+            .chain([dimension.label_bounds.min, dimension.label_bounds.max])
+        {
             bounds.min.x = bounds.min.x.min(point.x);
             bounds.min.y = bounds.min.y.min(point.y);
             bounds.max.x = bounds.max.x.max(point.x);
@@ -197,6 +200,18 @@ pub fn render_svg(geometry: &Geometry) -> String {
     if !drawings.is_empty() {
         writeln!(svg, "<g fill=\"#355d70\" font-family=\"sans-serif\" font-size=\"{font}\" text-anchor=\"middle\" dominant-baseline=\"central\">").unwrap();
         for dimension in drawings {
+            if let Some(arc) = dimension.arc {
+                let a = arc.point_at(0.0);
+                let b = arc.point_at(1.0);
+                let large = u8::from(arc.sweep.abs() > std::f64::consts::PI);
+                let clockwise = u8::from(arc.sweep < 0.0);
+                writeln!(
+                    svg,
+                    "<path d=\"M {} {} A {} {} 0 {large} {clockwise} {} {}\" fill=\"none\" stroke=\"#355d70\" stroke-width=\"{}\"/>",
+                    a.x, -a.y, arc.radius, arc.radius, b.x, -b.y, stroke * 0.65
+                )
+                .unwrap();
+            }
             for [a, b] in dimension.strokes {
                 writeln!(
                     svg,
@@ -281,6 +296,26 @@ pub fn render_dxf(geometry: &Geometry) -> String {
         };
         format!("0\n{kind}\n100\nAcDbEntity\n8\n{layer}\n{linetype}100\n{class}\n")
     };
+    let write_arc = |dxf: &mut String, arc: DimensionArc, layer, style| {
+        dxf.push_str(&entity("ARC", "AcDbCircle", layer, style));
+        coordinates(dxf, arc.center, 10);
+        let end = arc.start + arc.sweep;
+        // DXF traverses counterclockwise around +Z.
+        let (start, end) = if arc.sweep < 0.0 {
+            (end, arc.start)
+        } else {
+            (arc.start, end)
+        };
+        let degrees = |angle: f64| angle.to_degrees().rem_euclid(360.0);
+        writeln!(
+            dxf,
+            "40\n{}\n100\nAcDbArc\n50\n{}\n51\n{}",
+            arc.radius,
+            degrees(start),
+            degrees(end)
+        )
+        .unwrap();
+    };
     let layer = |construction| {
         if construction {
             "CONSTRUCTION"
@@ -313,30 +348,17 @@ pub fn render_dxf(geometry: &Geometry) -> String {
         writeln!(dxf, "40\n{}", circle.radius).unwrap();
     }
     for arc in visible_arcs(geometry) {
-        dxf.push_str(&entity(
-            "ARC",
-            "AcDbCircle",
+        write_arc(
+            &mut dxf,
+            DimensionArc {
+                center: geometry.points[arc.center].position,
+                radius: arc.radius,
+                start: arc.start_angle(geometry),
+                sweep: arc.sweep,
+            },
             layer(arc.construction),
             arc.style,
-        ));
-        coordinates(&mut dxf, geometry.points[arc.center].position, 10);
-        let start = arc.start_angle(geometry);
-        let end = start + arc.sweep;
-        // DXF traverses counterclockwise around +Z. Exchange the endpoints for clockwise arcs.
-        let (start, end) = if arc.sweep < 0.0 {
-            (end, start)
-        } else {
-            (start, end)
-        };
-        let degrees = |angle: f64| angle.to_degrees().rem_euclid(360.0);
-        writeln!(
-            dxf,
-            "40\n{}\n100\nAcDbArc\n50\n{}\n51\n{}",
-            arc.radius,
-            degrees(start),
-            degrees(end)
-        )
-        .unwrap();
+        );
     }
     for (index, point) in geometry
         .points
@@ -364,6 +386,9 @@ pub fn render_dxf(geometry: &Geometry) -> String {
             coordinates(&mut dxf, a, 10);
             coordinates(&mut dxf, b, 11);
         }
+        if let Some(arc) = dimension.arc {
+            write_arc(&mut dxf, arc, "DIMENSIONS", LineStyle::Default);
+        }
         dxf.push_str(&entity(
             "TEXT",
             "AcDbText",
@@ -374,7 +399,7 @@ pub fn render_dxf(geometry: &Geometry) -> String {
         writeln!(
             dxf,
             "40\n{height}\n1\n{}\n72\n1",
-            dimension.label.replace('Ø', "%%c")
+            dimension.label.replace('Ø', "%%c").replace('°', "%%d")
         )
         .unwrap();
         coordinates(&mut dxf, dimension.anchor, 11);

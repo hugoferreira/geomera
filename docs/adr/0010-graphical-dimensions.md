@@ -4,10 +4,11 @@
 
 Proposed.
 
-Automatic and selective linear dimensions and radial leaders use shared
-layout in the editor, SVG, and DXF. The preview retries automatic linear
-dimensions on the other side of the span and reports hidden labels.
-Angular graphics, fixed offsets, and driving-dimension links remain pending.
+Automatic and selective linear dimensions, radial leaders, directed angles,
+and arc sweeps use shared layout in the editor, SVG, and DXF. The preview
+retries automatic linear dimensions on the other side of the span and
+reports hidden labels. Contact angles, fixed offsets, and driving-dimension
+links remain pending.
 
 ## Context
 
@@ -66,7 +67,12 @@ lane. Placement is automatic when the requested direction is parallel to
 the solved span. Reject side qualifiers on radial measurements during
 parsing. A future aligned offset may fix the dimension line at a signed
 distance in sketch units. Defer that spelling until fixed placement is needed.
-Angular and radial placement begin with automatic layout.
+Angular and radial placement use automatic layout. `dimension angle Top`
+uses the positive X axis as its reference and `dimension angle Top Bottom`
+measures the shortest signed turn between directions. `dimension Right.sweep`
+shows the solved signed sweep even when it exceeds 180° in magnitude.
+Angular graphics can use a translated reference ray for parallel or nearly
+parallel lines so their annotations remain near the geometry.
 
 An explicit annotation displays the solved measurement by default. Where
 one driving constraint matches its typed measurement, retain that

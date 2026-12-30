@@ -15,7 +15,7 @@ use serde::Serialize;
 use std::fmt;
 
 pub use dimensions::{
-    DimensionAnnotation, DimensionDrawing, DimensionViewport, dimension_drawings,
+    DimensionAnnotation, DimensionArc, DimensionDrawing, DimensionViewport, dimension_drawings,
     preview_dimension_drawings,
 };
 pub use export::{dimensions, render_dxf, render_svg, view_bounds, visible_isolated_point};

@@ -191,6 +191,34 @@ fn selective_dimension_rows_export_typed_metadata_and_replace_bulk_labels() {
 }
 
 #[test]
+fn angular_rows_export_typed_measurements() {
+    let source = include_str!("../examples/rounded-slot.geom").replace(
+        "dimensions on",
+        "dimension angle Top\n        dimension Right.sweep",
+    );
+    let output = run(&["export", "-", "--format", "cad-json"], &source);
+    assert!(output.status.success());
+    let artifact: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let annotations = json!([
+        {
+            "source_line": 21,
+            "measure": {"kind": "angle", "operands": {
+                "from": {"kind": "x_axis"},
+                "to": {"kind": "line", "index": 0}
+            }},
+            "side": "auto"
+        },
+        {
+            "source_line": 22,
+            "measure": {"kind": "sweep", "operands": 0},
+            "side": "auto"
+        }
+    ]);
+    assert_eq!(artifact["sketch"]["dimension_annotations"], annotations);
+    assert_eq!(artifact["geometry"]["dimension_annotations"], annotations);
+}
+
+#[test]
 fn mcp_initializes_lists_tools_and_calls_them_over_stdio() {
     let input = [
         json!({"jsonrpc": "2.0", "id": "init", "method": "initialize", "params": {

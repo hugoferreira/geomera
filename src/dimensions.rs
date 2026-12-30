@@ -1,16 +1,31 @@
 //! Shared graphical layout for sketch dimensions in y-up drawing coordinates.
 
 use crate::arc_geometry::{angle_travel, point_on_circle};
-use crate::planar::{Locus, Measure, PointRef};
+use crate::planar::{Angle, Locus, Measure, PointRef};
 use crate::{Bounds, Geometry, Position, view_bounds};
 use serde::Serialize;
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 /// A source dimension row whose operands are resolved to sketch entities.
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct DimensionAnnotation {
     pub source_line: usize,
-    pub(crate) measure: Measure,
+    pub(crate) measure: DimensionMeasure,
     pub(crate) side: DimensionSide,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(untagged)]
+pub(crate) enum DimensionMeasure {
+    Linear(Measure),
+    Angular(AngularMeasure),
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(tag = "kind", content = "operands", rename_all = "snake_case")]
+pub(crate) enum AngularMeasure {
+    Angle(Angle),
+    Sweep(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -42,8 +57,12 @@ enum Graphic {
         value: f64,
         side: DimensionSide,
     },
+    Angular {
+        curve: DimensionArc,
+        source: AngularSource,
+    },
     Leader {
-        curve: RoundExtent,
+        curve: DimensionArc,
         tip: Position,
         direction: Position,
         prefix: &'static str,
@@ -61,13 +80,23 @@ impl Graphic {
             Self::Linear {
                 endpoints: [a, b], ..
             } => b.minus(a).norm(),
-            Self::Leader { .. } => f64::INFINITY,
+            Self::Angular { .. } | Self::Leader { .. } => f64::INFINITY,
         }
     }
 
     fn touches(&self, viewport: Bounds) -> bool {
         match *self {
             Self::Linear { anchors, .. } => crosses_box(anchors, viewport),
+            Self::Angular { curve, source } => match source {
+                AngularSource::Sweep => curve.touches(viewport),
+                AngularSource::Directions { anchors, .. } => {
+                    anchors
+                        .into_iter()
+                        .flatten()
+                        .any(|segment| crosses_box(segment, viewport))
+                        || (anchors == [None, None] && crosses_box([curve.center; 2], viewport))
+                }
+            },
             Self::Leader { curve, .. } => curve.touches(viewport),
         }
     }
@@ -86,6 +115,9 @@ impl Graphic {
         let (prefix, value) = match *self {
             Self::Linear { value, .. } => ("", value),
             Self::Leader { prefix, value, .. } => (prefix, value),
+            Self::Angular { curve, .. } => {
+                return format!("{}°", dimension_number(-curve.sweep.to_degrees()));
+            }
         };
         format!("{prefix}{} {units}", dimension_number(value))
     }
@@ -127,6 +159,7 @@ impl Graphic {
                 };
                 linear(anchors, endpoints, normal, height, size, shift, viewport)
             }
+            Self::Angular { curve, source } => angular_layout(curve, source, height, size, shift),
             Self::Leader { tip, direction, .. } => radial(tip, direction, height, size, shift),
         }
     }
@@ -136,6 +169,7 @@ impl Graphic {
 #[derive(Debug, Clone)]
 pub struct DimensionDrawing {
     pub strokes: Vec<[Position; 2]>,
+    pub arc: Option<DimensionArc>,
     pub anchor: Position,
     pub label: String,
     pub label_bounds: Bounds,
@@ -206,11 +240,7 @@ fn layout_dimensions(
     let mut obstacles: Vec<_> = lines.clone().map(line_points).collect();
     for (_, circle) in circles.clone() {
         outline(&mut obstacles, |fraction| {
-            point_on_circle(
-                circle.center,
-                circle.radius,
-                fraction * std::f64::consts::TAU,
-            )
+            point_on_circle(circle.center, circle.radius, fraction * TAU)
         });
     }
     for (_, arc) in arcs.clone() {
@@ -258,6 +288,7 @@ fn layout_dimensions(
                 index,
                 DimensionDrawing {
                     strokes: layout.strokes,
+                    arc: layout.arc,
                     anchor: layout.anchor,
                     label,
                     label_bounds: layout.label_bounds,
@@ -292,7 +323,11 @@ fn graphic(geometry: &Geometry, annotation: DimensionAnnotation) -> Graphic {
         PointRef::Origin => Position::new(0.0, 0.0),
     };
     let side = annotation.side;
-    match annotation.measure {
+    let measure = match annotation.measure {
+        DimensionMeasure::Linear(measure) => measure,
+        DimensionMeasure::Angular(measure) => return angular(geometry, measure),
+    };
+    match measure {
         Measure::Length(index) => {
             let line = &geometry.lines[index];
             distance([position(line.start), position(line.end)], side)
@@ -326,16 +361,16 @@ fn round(geometry: &Geometry, measure: Measure) -> Graphic {
     let curve = match measure {
         Measure::Radius(index) | Measure::Diameter(index) => {
             let circle = &geometry.circles[index];
-            RoundExtent {
+            DimensionArc {
                 center: circle.center,
                 radius: circle.radius,
                 start: 0.8_f64.atan2(0.6),
-                sweep: std::f64::consts::TAU,
+                sweep: TAU,
             }
         }
         Measure::ArcRadius(index) | Measure::ArcDiameter(index) => {
             let arc = &geometry.arcs[index];
-            RoundExtent {
+            DimensionArc {
                 center: geometry.points[arc.center].position,
                 radius: arc.radius,
                 start: arc.start_angle(geometry),
@@ -369,17 +404,32 @@ fn round(geometry: &Geometry, measure: Measure) -> Graphic {
     }
 }
 
-#[derive(Clone, Copy)]
-struct RoundExtent {
-    center: Position,
-    radius: f64,
-    start: f64,
-    sweep: f64,
+/// Circular stroke for an angular dimension in y-up sketch coordinates.
+#[derive(Debug, Clone, Copy)]
+pub struct DimensionArc {
+    pub center: Position,
+    pub radius: f64,
+    /// Start bearing in radians counterclockwise from the positive X axis.
+    pub start: f64,
+    /// Signed sweep in radians, with positive values counterclockwise.
+    pub sweep: f64,
 }
 
-impl RoundExtent {
-    fn point_at(self, fraction: f64) -> Position {
+impl DimensionArc {
+    /// Position at a fraction of the directed sweep.
+    pub fn point_at(self, fraction: f64) -> Position {
         point_on_circle(self.center, self.radius, self.start + self.sweep * fraction)
+    }
+
+    pub(crate) fn extrema(self) -> impl Iterator<Item = Position> {
+        [self.point_at(0.0), self.point_at(1.0)].into_iter().chain(
+            [0.0, FRAC_PI_2, PI, -FRAC_PI_2]
+                .into_iter()
+                .filter(move |&angle| {
+                    angle_travel(self.start, self.sweep, angle) <= self.sweep.abs()
+                })
+                .map(move |angle| point_on_circle(self.center, self.radius, angle)),
+        )
     }
 
     fn touches(self, bounds: Bounds) -> bool {
@@ -403,6 +453,146 @@ impl RoundExtent {
             cross(y).is_some_and(|x| on_arc(x, y) || on_arc(-x, y))
         })
     }
+}
+
+#[derive(Clone, Copy)]
+enum AngularSource {
+    Sweep,
+    Directions {
+        anchors: [Option<[Position; 2]>; 2],
+        reach: [f64; 2],
+    },
+}
+
+fn angular(geometry: &Geometry, measure: AngularMeasure) -> Graphic {
+    let point = |index: usize| geometry.points[index].position;
+    let (curve, source) = match measure {
+        AngularMeasure::Sweep(index) => {
+            let arc = &geometry.arcs[index];
+            (
+                DimensionArc {
+                    center: point(arc.center),
+                    radius: arc.radius,
+                    start: arc.start_angle(geometry),
+                    sweep: arc.sweep,
+                },
+                AngularSource::Sweep,
+            )
+        }
+        AngularMeasure::Angle(angle) => {
+            let direction = |locus| match locus {
+                Locus::XAxis => (Position::new(1.0, 0.0), None),
+                Locus::YAxis => (Position::new(0.0, 1.0), None),
+                Locus::Line(index) => {
+                    let line = &geometry.lines[index];
+                    let segment = [point(line.start), point(line.end)];
+                    (segment[1].minus(segment[0]).unit(), Some(segment))
+                }
+                _ => unreachable!("an angle resolves to line directions"),
+            };
+            let (a, first) = direction(angle.from);
+            let (b, second) = direction(angle.to);
+            let cross = a.cross(b);
+            let dot = a.dot(b);
+            let sweep = if cross.abs() < 1e-9 {
+                if dot < 0.0 { -PI } else { 0.0 }
+            } else {
+                cross.atan2(dot)
+            };
+            let mut center = second
+                .or(first)
+                .map_or(Position::new(0.0, 0.0), |line| line[0]);
+            let span = [first, second]
+                .into_iter()
+                .flatten()
+                .map(|[from, to]| to.minus(from).norm())
+                .fold(0.0, f64::max);
+            if let (Some([from, _]), Some([to, _])) = (first, second)
+                && cross.abs() > 1e-9
+            {
+                let distance = to.minus(from).cross(b) / cross;
+                let intersection = from.plus(a.scaled(distance));
+                if distance.abs() <= 2.0 * span && intersection.minus(to).norm() <= 2.0 * span {
+                    center = intersection;
+                }
+            }
+            let forward_reach = |line: Option<[Position; 2]>, ray: Position| {
+                line.map_or(0.0, |line| {
+                    let [from, to] = line.map(|point| point.minus(center));
+                    if ray.cross(from).abs() <= 1e-8 * span && ray.dot(from) <= 1e-8 * span {
+                        ray.dot(to).max(0.0)
+                    } else {
+                        0.0
+                    }
+                })
+            };
+            (
+                DimensionArc {
+                    center,
+                    radius: 0.32 * span,
+                    start: a.y.atan2(a.x),
+                    sweep,
+                },
+                AngularSource::Directions {
+                    anchors: [first, second],
+                    reach: [forward_reach(first, a), forward_reach(second, b)],
+                },
+            )
+        }
+    };
+    Graphic::Angular { curve, source }
+}
+
+fn angular_layout(
+    mut arc: DimensionArc,
+    source: AngularSource,
+    height: f64,
+    size: (f64, f64),
+    shift: f64,
+) -> Layout {
+    let measured_radius = arc.radius;
+    let bearing = arc.start + 0.5 * arc.sweep;
+    let direction = point_on_circle(Position::new(0.0, 0.0), 1.0, bearing);
+    arc.radius = match source {
+        AngularSource::Sweep => measured_radius + 1.25 * height + shift,
+        AngularSource::Directions { .. } => measured_radius.max(2.5 * height) + shift,
+    };
+    let middle = arc.point_at(0.5);
+    if arc.sweep.abs() * arc.radius < 1.2 * height {
+        let mut layout = radial(middle, direction, height, size, 0.0);
+        let reach = match source {
+            AngularSource::Sweep => measured_radius,
+            AngularSource::Directions { reach, .. } => reach[0].min(reach[1]),
+        };
+        if reach < arc.radius {
+            layout.stroke(arc.center.plus(direction.scaled(reach)), middle);
+        }
+        return layout;
+    }
+    let label_clearance = 0.5 * (size.0 * direction.x.abs() + size.1 * direction.y.abs());
+    let mut layout = Layout::new(
+        middle.plus(direction.scaled(label_clearance + 0.35 * height)),
+        size,
+    );
+    layout.arc = Some(arc);
+    for (fraction, sign) in [(0.0, 1.0), (1.0, -1.0)] {
+        let tip = arc.point_at(fraction);
+        let ray = tip.minus(arc.center).unit();
+        let tangent = Position::new(-ray.y, ray.x).scaled(arc.sweep.signum() * sign);
+        layout.arrow(tip, tangent, height);
+        let reach = match source {
+            AngularSource::Sweep => measured_radius + 0.20 * height,
+            AngularSource::Directions { reach, .. } => reach[usize::from(sign < 0.0)],
+        };
+        let end = arc.radius + 0.27 * height;
+        if reach < end {
+            layout.stroke(
+                arc.center.plus(ray.scaled(reach)),
+                arc.center.plus(ray.scaled(end)),
+            );
+        }
+    }
+    layout
 }
 
 fn outline(obstacles: &mut Vec<[Position; 2]>, point: impl Fn(f64) -> Position) {
@@ -545,6 +735,7 @@ fn clip_interval([a, b]: [Position; 2], bounds: Bounds) -> Option<(f64, f64)> {
 }
 
 struct Layout {
+    arc: Option<DimensionArc>,
     strokes: Vec<[Position; 2]>,
     baseline: Option<[Position; 2]>,
     anchor: Position,
@@ -555,6 +746,7 @@ impl Layout {
     fn new(anchor: Position, size: (f64, f64)) -> Self {
         let half = Position::new(size.0 / 2.0, size.1 / 2.0);
         Self {
+            arc: None,
             strokes: Vec::new(),
             baseline: None,
             anchor,
@@ -861,15 +1053,15 @@ mod tests {
         assert!(drawings.is_empty());
         assert_eq!(hidden, 1);
 
-        let upper_left = RoundExtent {
+        let upper_left = DimensionArc {
             center: Position::new(0.0, 0.0),
             radius: 10.0,
-            start: std::f64::consts::FRAC_PI_2,
-            sweep: std::f64::consts::FRAC_PI_2 + 0.2,
+            start: FRAC_PI_2,
+            sweep: FRAC_PI_2 + 0.2,
         };
         assert!(upper_left.touches(bounds));
         assert!(
-            !RoundExtent {
+            !DimensionArc {
                 sweep: -upper_left.sweep,
                 ..upper_left
             }
@@ -895,6 +1087,93 @@ mod tests {
         );
         assert!(drawings.is_empty());
         assert_eq!(hidden, 0);
+    }
+
+    #[test]
+    fn angular_rows_keep_degrees_and_disambiguate_direction_names() {
+        let geometry = solve(
+            &parse(
+                "sketch angles
+    render
+        dimension angle right left
+        dimension angle left
+        dimension angle right
+        dimension angle Back
+        dimension angle x_axis y_axis
+    point O, R, D, B
+    line right = O -- R
+    line left = O -- D
+    line Back = O -- B
+    constrain
+        O = origin
+        R = (10, 0)
+        D = (0, -10)
+        B = (-10, 0)",
+            )
+            .unwrap(),
+        )
+        .geometry
+        .unwrap();
+        let drawings = dimension_drawings(&geometry, 0.5, |label| estimated_label(label, 0.5));
+        assert_eq!(
+            drawings
+                .iter()
+                .map(|drawing| drawing.label.as_str())
+                .collect::<Vec<_>>(),
+            ["90°", "90°", "0°", "180°", "-90°"]
+        );
+        assert!(drawings[2].arc.is_none());
+        let bounds = Bounds {
+            min: Position::new(-100.0, -100.0),
+            max: Position::new(100.0, 100.0),
+        };
+        let (drawings, hidden) = preview_dimension_drawings(
+            &geometry,
+            0.5,
+            DimensionViewport {
+                canvas: bounds,
+                labels: bounds,
+            },
+            |label| estimated_label(label, 0.5),
+        );
+        assert_eq!(hidden, 0);
+        assert_eq!(drawings.last().unwrap().label, "-90°");
+    }
+
+    #[test]
+    fn angular_rows_hold_major_sweeps_and_use_true_arcs_in_exports() {
+        let source = "sketch sweep
+    point A, B, O
+    arc Cap = A -- B around O
+    constrain
+        A = (10, 0)
+        B = (0, 10)
+        O = origin
+        Cap.sweep = 270
+    render
+        dimension Cap.sweep";
+        let geometry = solve(&parse(source).unwrap()).geometry.unwrap();
+        let drawings = dimension_drawings(&geometry, 0.5, |label| estimated_label(label, 0.5));
+        assert_eq!(drawings[0].label, "270°");
+        let curve = drawings[0].arc.unwrap();
+        assert!(curve.sweep < -PI);
+        assert!(curve.extrema().any(|point| point.x < -10.0));
+        let svg = crate::render_svg(&geometry);
+        assert_eq!(svg.matches("<path ").count(), 2);
+        assert!(svg.contains(">270°</text>"));
+        let dxf = crate::render_dxf(&geometry);
+        assert!(dxf.contains("0\nARC\n100\nAcDbEntity\n8\nDIMENSIONS"));
+        assert!(dxf.contains("270%%d"));
+        let opposite = source
+            .replace("B = (0, 10)", "B = (0, -10)")
+            .replace("Cap.sweep = 270", "Cap.sweep = -270");
+        let geometry = solve(&parse(&opposite).unwrap()).geometry.unwrap();
+        let drawings = dimension_drawings(&geometry, 0.5, |label| estimated_label(label, 0.5));
+        assert_eq!(drawings[0].label, "-270°");
+        assert!(drawings[0].arc.unwrap().sweep > PI);
+        let error = parse(&source.replace("dimension Cap.sweep", "dimension Cap.sweep above"))
+            .expect_err("explicit sweep placement");
+        assert!(error.message.contains("automatic placement"));
     }
 
     #[test]

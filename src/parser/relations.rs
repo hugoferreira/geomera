@@ -1,6 +1,6 @@
 //! Resolve constraint operands and lower source forms into the typed IR.
 use super::{Entity, syntax};
-use crate::dimensions::{DimensionAnnotation, DimensionSide};
+use crate::dimensions::{AngularMeasure, DimensionAnnotation, DimensionMeasure, DimensionSide};
 use crate::syntax::{
     Keyword as K, Property, Symbol as S, Token,
     Token::{Punct, Word},
@@ -234,16 +234,41 @@ impl OperandReader<'_> {
         &self,
         tokens: &[Token<'_>],
     ) -> Result<DimensionAnnotation, Diagnostic> {
-        let arity =
-            match tokens {
-                [Word(K::Length), _, ..] => 2,
-                [Word(K::Distance), _, _, Word(K::Along), _, ..] => 5,
-                [Word(K::Distance), _, _, ..] => 3,
-                [token, ..] if Property::circle_size(token.text()).is_some() => 1,
-                _ => return Err(self.error(
-                    "expected a line length, a distance between two points, a radius or a diameter",
-                )),
-            };
+        let angular = match tokens {
+            [Word(K::Angle), _, _, Word(K::At), _] => {
+                return Err(
+                    self.error("contact angles do not have graphical dimension notation yet")
+                );
+            }
+            [Word(K::Angle), ..] => Some(AngularMeasure::Angle(self.angle(tokens)?)),
+            [token, suffix @ ..]
+                if let Some((name, Property::Sweep)) = Property::split(token.text()) =>
+            {
+                if !suffix.is_empty() {
+                    return Err(self.error("arc sweep annotations use automatic placement"));
+                }
+                Some(AngularMeasure::Sweep(self.arc(name)?))
+            }
+            _ => None,
+        };
+        if let Some(angular) = angular {
+            return Ok(DimensionAnnotation {
+                measure: DimensionMeasure::Angular(angular),
+                side: DimensionSide::Auto,
+                source_line: self.line,
+            });
+        }
+        let arity = match tokens {
+            [Word(K::Length), _, ..] => 2,
+            [Word(K::Distance), _, _, Word(K::Along), _, ..] => 5,
+            [Word(K::Distance), _, _, ..] => 3,
+            [token, ..] if Property::circle_size(token.text()).is_some() => 1,
+            _ => {
+                return Err(
+                    self.error("expected a length, distance, radius, diameter, angle or arc sweep")
+                );
+            }
+        };
         let (operand, suffix) = tokens.split_at(arity);
         let measure = self.measure(operand)?;
         let side = match suffix {
@@ -278,7 +303,7 @@ impl OperandReader<'_> {
             }
         }
         Ok(DimensionAnnotation {
-            measure,
+            measure: DimensionMeasure::Linear(measure),
             side,
             source_line: self.line,
         })
