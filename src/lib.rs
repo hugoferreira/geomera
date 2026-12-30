@@ -1,5 +1,6 @@
 //! Parse, solve, inspect and render a Geomera sketch.
 mod arc_geometry;
+mod dimensions;
 mod export;
 mod parser;
 mod planar;
@@ -13,6 +14,7 @@ mod topology;
 use serde::Serialize;
 use std::fmt;
 
+pub use dimensions::{DimensionDrawing, dimension_drawings};
 pub use export::{dimensions, render_dxf, render_svg, view_bounds, visible_isolated_point};
 pub use parser::{parse, parse_with_source_map};
 pub use solver::solve;

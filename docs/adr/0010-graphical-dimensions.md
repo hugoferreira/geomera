@@ -4,7 +4,9 @@
 
 Proposed.
 
-Implementation pending.
+Automatic linear dimensions and radial leaders use shared layout in the
+editor, SVG, and DXF. Explicit rows, angular graphics, and viewport-aware
+overflow handling remain pending.
 
 ## Context
 
@@ -132,9 +134,10 @@ nested or a drawing is crowded.
 
 ## Verification
 
-The rounded slot currently has coincident text anchors at 2.52 logical
-points per millimeter. Use that case to reproduce the reported overlap.
-Implementation checks are pending.
+The original rounded slot layout had coincident text anchors at 2.52
+logical points per millimeter. The shared layout tests now check that
+scale and two others, along with separate lanes for overlapping spans,
+outside labels for short spans, and clearance from nearby geometry.
 
 - Render the rounded slot with automatic dimensions and with the proposed
   list at several zoom levels. At the coincident-anchor scale, use a

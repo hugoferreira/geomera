@@ -22,10 +22,13 @@ fn solves_all_sampled_bracket_branches_with_a_hole() {
         assert_eq!(geometry.profiles.len(), 1);
         assert_eq!(geometry.profiles[0].holes.len(), 1);
         let svg = render_svg(geometry);
-        assert_eq!(svg.matches("<line ").count(), 4);
+        assert_eq!(svg.matches("<line id=").count(), 4);
         assert!(svg.contains("Ø10 mm"));
         let dxf = render_dxf(geometry);
-        assert_eq!(dxf.matches("\nLINE\n").count(), 4);
+        assert_eq!(
+            dxf.matches("\nLINE\n100\nAcDbEntity\n8\nSKETCH\n").count(),
+            4
+        );
         assert_eq!(dxf.matches("\nCIRCLE\n").count(), 1);
     }
 }

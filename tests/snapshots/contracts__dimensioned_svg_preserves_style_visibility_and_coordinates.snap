@@ -2,14 +2,26 @@
 source: tests/contracts.rs
 expression: render_svg(&report.geometry.unwrap())
 ---
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1.76 -5.76 11.52 7.52" role="img">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-0.64 -4.803999999999999 9.28 5.934" role="img">
 <title>drawing</title>
 <g fill="none" stroke="#164454" stroke-width="0.024">
 <line id="AB" x1="0" y1="-0" x2="8" y2="-0" stroke-dasharray="0.12 0.096"/>
 <circle id="H" cx="4" cy="-3" r="1"/>
 </g>
 <g fill="#355d70" font-family="sans-serif" font-size="0.28" text-anchor="middle" dominant-baseline="central">
-<text x="4" y="0.29400000000000004">8 cm</text>
-<text x="4" y="-4.28">Ø2 cm</text>
+<line x1="0" y1="0.05600000000000001" x2="0" y2="0.42560000000000003" stroke="#355d70" stroke-width="0.015600000000000001"/>
+<line x1="8" y1="0.05600000000000001" x2="8" y2="0.42560000000000003" stroke="#355d70" stroke-width="0.015600000000000001"/>
+<line x1="0" y1="0.35000000000000003" x2="3.5856" y2="0.35000000000000003" stroke="#355d70" stroke-width="0.015600000000000001"/>
+<line x1="4.4144" y1="0.35000000000000003" x2="8" y2="0.35000000000000003" stroke="#355d70" stroke-width="0.015600000000000001"/>
+<line x1="0" y1="0.35000000000000003" x2="0.13440000000000002" y2="0.29400000000000004" stroke="#355d70" stroke-width="0.015600000000000001"/>
+<line x1="0" y1="0.35000000000000003" x2="0.13440000000000002" y2="0.406" stroke="#355d70" stroke-width="0.015600000000000001"/>
+<line x1="8" y1="0.35000000000000003" x2="7.8656" y2="0.406" stroke="#355d70" stroke-width="0.015600000000000001"/>
+<line x1="8" y1="0.35000000000000003" x2="7.8656" y2="0.29400000000000004" stroke="#355d70" stroke-width="0.015600000000000001"/>
+<text x="4" y="0.35000000000000003">8 cm</text>
+<line x1="4.6" y1="-3.8" x2="4.768" y2="-4.024" stroke="#355d70" stroke-width="0.015600000000000001"/>
+<line x1="4.768" y1="-4.024" x2="4.9079999999999995" y2="-4.024" stroke="#355d70" stroke-width="0.015600000000000001"/>
+<line x1="4.6" y1="-3.8" x2="4.635839999999999" y2="-3.9411199999999997" stroke="#355d70" stroke-width="0.015600000000000001"/>
+<line x1="4.6" y1="-3.8" x2="4.72544" y2="-3.87392" stroke="#355d70" stroke-width="0.015600000000000001"/>
+<text x="5.413399999999999" y="-4.024">Ø2 cm</text>
 </g>
 </svg>

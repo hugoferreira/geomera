@@ -1,5 +1,6 @@
 use super::*;
 use crate::arc_geometry::{angle_travel, point_on_circle};
+use crate::dimensions::estimated_label;
 use std::f64::consts::FRAC_PI_2;
 use std::fmt::Write as _;
 
@@ -80,18 +81,24 @@ fn visible_arcs(geometry: &Geometry) -> impl Iterator<Item = &SolvedArc> {
 }
 
 pub fn render_svg(geometry: &Geometry) -> String {
-    let bounds = view_bounds(geometry);
+    let mut bounds = view_bounds(geometry);
     let span = bounds.max.minus(bounds.min);
     let size = span.x.max(span.y).max(1e-6);
-    let margin = size
-        * if geometry.render.dimensions {
-            0.22
-        } else {
-            0.08
-        };
+    let margin = size * 0.08;
     let stroke = size * 0.003;
     let dash_pattern = format!(" stroke-dasharray=\"{} {}\"", stroke * 5.0, stroke * 4.0);
     let font = size * 0.035;
+    let drawings = dimension_drawings(geometry, font, |label| estimated_label(label, font));
+    for dimension in &drawings {
+        let points = dimension.strokes.iter().flatten().copied();
+        for point in points.chain([dimension.label_bounds.min, dimension.label_bounds.max]) {
+            bounds.min.x = bounds.min.x.min(point.x);
+            bounds.min.y = bounds.min.y.min(point.y);
+            bounds.max.x = bounds.max.x.max(point.x);
+            bounds.max.y = bounds.max.y.max(point.y);
+        }
+    }
+    let span = bounds.max.minus(bounds.min);
     let mut svg = format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{} {} {} {}\" role=\"img\">\n<title>{}</title>\n",
         bounds.min.x - margin,
@@ -187,15 +194,23 @@ pub fn render_svg(geometry: &Geometry) -> String {
         }
         svg.push_str("</g>\n");
     }
-    if geometry.render.dimensions {
+    if !drawings.is_empty() {
         writeln!(svg, "<g fill=\"#355d70\" font-family=\"sans-serif\" font-size=\"{font}\" text-anchor=\"middle\" dominant-baseline=\"central\">").unwrap();
-        for (position, label) in dimensions(geometry, font) {
+        for dimension in drawings {
+            for [a, b] in dimension.strokes {
+                writeln!(
+                    svg,
+                    "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"#355d70\" stroke-width=\"{}\"/>",
+                    a.x, -a.y, b.x, -b.y, stroke * 0.65
+                )
+                .unwrap();
+            }
             writeln!(
                 svg,
                 "<text x=\"{}\" y=\"{}\">{}</text>",
-                position.x,
-                -position.y,
-                xml(&label)
+                dimension.anchor.x,
+                -dimension.anchor.y,
+                xml(&dimension.label)
             )
             .unwrap();
         }
@@ -214,65 +229,12 @@ fn xml(text: &str) -> String {
 
 /// Place dimension labels using the requested text height in sketch units.
 pub fn dimensions(geometry: &Geometry, text_height: f64) -> Vec<(Position, String)> {
-    if !geometry.render.dimensions {
-        return Vec::new();
-    }
-    let mut labels = Vec::new();
-    for line in geometry
-        .lines
-        .iter()
-        .filter(|line| geometry.render.construction || !line.construction)
-    {
-        let a = geometry.points[line.start].position;
-        let b = geometry.points[line.end].position;
-        let edge = b.minus(a);
-        let length = edge.norm();
-        let mid = a.midpoint(b);
-        let text = format!("{} {}", dimension_number(length), geometry.units);
-        let normal = Position::new(edge.y / length, -edge.x / length);
-        labels.push((offset_label(mid, normal, &text, text_height), text));
-    }
-    for circle in geometry
-        .circles
-        .iter()
-        .filter(|circle| geometry.render.construction || !circle.construction)
-    {
-        labels.push((
-            Position::new(
-                circle.center.x,
-                circle.center.y + circle.radius + text_height,
-            ),
-            format!(
-                "Ø{} {}",
-                dimension_number(2.0 * circle.radius),
-                geometry.units
-            ),
-        ));
-    }
-    for arc in visible_arcs(geometry) {
-        let mid = arc.point_at(geometry, 0.5);
-        let (y, x) = (arc.start_angle(geometry) + arc.sweep * 0.5).sin_cos();
-        let text = format!("R{} {}", dimension_number(arc.radius), geometry.units);
-        let label = offset_label(mid, Position::new(x, y), &text, text_height);
-        labels.push((label, text));
-    }
-    labels
-}
-
-fn offset_label(mid: Position, normal: Position, text: &str, text_height: f64) -> Position {
-    let width = text.chars().count() as f64 * 0.65 * text_height;
-    let offset = 0.5 * (normal.x.abs() * width + normal.y.abs() * text_height) + 0.55 * text_height;
-    Position::new(mid.x + offset * normal.x, mid.y + offset * normal.y)
-}
-
-fn dimension_number(value: f64) -> String {
-    if value < 0.001 {
-        return format!("{value:.3e}");
-    }
-    format!("{value:.3}")
-        .trim_end_matches('0')
-        .trim_end_matches('.')
-        .into()
+    dimension_drawings(geometry, text_height, |label| {
+        estimated_label(label, text_height)
+    })
+    .into_iter()
+    .map(|dimension| (dimension.anchor, dimension.label))
+    .collect()
 }
 
 pub fn render_dxf(geometry: &Geometry) -> String {
@@ -391,16 +353,31 @@ pub fn render_dxf(geometry: &Geometry) -> String {
         coordinates(&mut dxf, geometry.points[index].position, 10);
     }
     let height = span.x.max(span.y).max(1e-6) * 0.028;
-    for (position, label) in dimensions(geometry, height) {
+    for dimension in dimension_drawings(geometry, height, |label| estimated_label(label, height)) {
+        for [a, b] in dimension.strokes {
+            dxf.push_str(&entity(
+                "LINE",
+                "AcDbLine",
+                "DIMENSIONS",
+                LineStyle::Default,
+            ));
+            coordinates(&mut dxf, a, 10);
+            coordinates(&mut dxf, b, 11);
+        }
         dxf.push_str(&entity(
             "TEXT",
             "AcDbText",
             "DIMENSIONS",
             LineStyle::Default,
         ));
-        coordinates(&mut dxf, position, 10);
-        writeln!(dxf, "40\n{height}\n1\n{}\n72\n1", label.replace('Ø', "%%c")).unwrap();
-        coordinates(&mut dxf, position, 11);
+        coordinates(&mut dxf, dimension.anchor, 10);
+        writeln!(
+            dxf,
+            "40\n{height}\n1\n{}\n72\n1",
+            dimension.label.replace('Ø', "%%c")
+        )
+        .unwrap();
+        coordinates(&mut dxf, dimension.anchor, 11);
         dxf.push_str("100\nAcDbText\n73\n2\n");
     }
     dxf.push_str("0\nENDSEC\n0\nEOF\n");

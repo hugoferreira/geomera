@@ -352,12 +352,28 @@ fn draw_geometry(painter: &Painter, geometry: &Geometry, transform: &Transform, 
         }
     }
     let dimension = tokens.color("gold.9").unwrap_or(tokens.text.strong);
-    for (anchor, label) in geomera::dimensions(geometry, 12.0 / transform.scale) {
+    let layout = geomera::dimension_drawings(geometry, 12.0 / transform.scale, |label| {
+        let galley = painter.layout_no_wrap(label.into(), FontId::monospace(12.0), dimension);
+        let size = galley.size() + Vec2::new(8.0, 4.0);
+        (
+            f64::from(size.x) / transform.scale,
+            f64::from(size.y) / transform.scale,
+        )
+    });
+    for drawing in &layout {
+        for stroke in &drawing.strokes {
+            painter.line_segment(
+                stroke.map(|point| transform.to_screen(point)),
+                Stroke::new(1.0, dimension),
+            );
+        }
+    }
+    for drawing in layout {
         draw_label(
             painter,
-            transform.to_screen(anchor),
+            transform.to_screen(drawing.anchor),
             Align2::CENTER_CENTER,
-            &label,
+            &drawing.label,
             dimension,
             tokens.surface.sunken,
         );

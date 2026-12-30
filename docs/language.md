@@ -224,7 +224,7 @@ Both render options default to `off`.
 
 | Entry within `render` | Effect |
 | --- | --- |
-| `dimensions on` | Show computed line lengths, arc radii, and circle diameters. |
+| `dimensions on` | Show line lengths with dimension lines and arrowheads, and show arc radii and circle diameters with leaders. |
 | `construction on` | Show construction entities. A visible line or arc uses its endpoints even when those points are construction geometry. |
 
 See [topology](solver.md#topology) for how connected curves and nested

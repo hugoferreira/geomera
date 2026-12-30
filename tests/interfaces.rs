@@ -146,6 +146,7 @@ fn rounded_slot_exports_native_arcs_and_a_closed_cad_path() {
     let dxf = String::from_utf8(dxf.stdout).unwrap();
     assert_eq!(dxf.matches("\n0\nARC\n").count(), 2);
     assert_eq!(dxf.matches("\n100\nAcDbArc\n50\n").count(), 2);
+    assert!(dxf.contains("\n0\nLINE\n100\nAcDbEntity\n8\nDIMENSIONS\n"));
 
     let request = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
         "name": "export_sketch", "arguments": {"source": source, "format": "cad-json"}
