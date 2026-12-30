@@ -1,7 +1,7 @@
 use egui_pop_editors::buffer::Buffer;
 use egui_pop_editors::highlight::{Highlighter, Kind, Run, Runs};
 use smallvec::SmallVec;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -22,6 +22,9 @@ pub(super) struct SketchHighlighter {
     recent: Generation,
     previous: Generation,
     rows: Box<[Option<CachedLine>]>,
+    declarations: Vec<(usize, Arc<str>)>,
+    point_names: HashSet<Arc<str>>,
+    first_edited: Option<usize>,
 }
 
 impl Default for SketchHighlighter {
@@ -30,11 +33,67 @@ impl Default for SketchHighlighter {
             recent: Generation::default(),
             previous: Generation::default(),
             rows: vec![None; ROW_SLOTS].into_boxed_slice(),
+            declarations: Vec::new(),
+            point_names: HashSet::new(),
+            first_edited: Some(0),
         }
     }
 }
 
 impl SketchHighlighter {
+    fn update_point_names(&mut self, buffer: &Buffer) {
+        let Some(first) = self.first_edited.take() else {
+            return;
+        };
+        let old_len = self.declarations.len();
+        let retained = self.declarations.partition_point(|(row, _)| *row < first);
+        self.declarations.truncate(retained);
+        for (row, line) in buffer.lines().iter().enumerate().skip(first) {
+            for name in geomera::source_point_names(line) {
+                let name = self
+                    .point_names
+                    .get(name)
+                    .cloned()
+                    .unwrap_or_else(|| Arc::from(name));
+                self.declarations.push((row, name));
+            }
+        }
+        if retained == old_len && retained == self.declarations.len() {
+            return;
+        }
+        let points: HashSet<_> = self
+            .declarations
+            .iter()
+            .map(|(_, name)| Arc::clone(name))
+            .collect();
+        if points != self.point_names {
+            let changed: HashSet<_> = points
+                .symmetric_difference(&self.point_names)
+                .map(AsRef::as_ref)
+                .collect();
+            let affected = |line: &str| {
+                line.split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_')
+                    .any(|word| changed.contains(word))
+            };
+            for generation in [&mut self.recent, &mut self.previous] {
+                generation.lines.retain(|line, _| {
+                    if affected(line) {
+                        generation.text_bytes -= line.len();
+                        false
+                    } else {
+                        true
+                    }
+                });
+            }
+            for row in self.rows.iter_mut() {
+                if row.as_ref().is_some_and(|(line, _)| affected(line)) {
+                    *row = None;
+                }
+            }
+            self.point_names = points;
+        }
+    }
+
     fn runs(&mut self, index: usize, line: &str) -> Runs {
         let slot = index % ROW_SLOTS;
         if let Some((text, runs)) = &self.rows[slot]
@@ -51,7 +110,7 @@ impl SketchHighlighter {
             self.rows[slot] = Some((Arc::clone(text), Arc::clone(runs)));
             return Arc::clone(runs);
         }
-        let runs = highlight_line(line);
+        let runs = highlight_line(line, &self.point_names);
         if line.len() <= MAX_LINE_BYTES {
             if self.recent.lines.len() == GENERATION_LINES
                 || self.recent.text_bytes + line.len() > GENERATION_TEXT_BYTES
@@ -79,54 +138,121 @@ impl Highlighter for SketchHighlighter {
         "Geomera".into()
     }
 
-    // Highlighting is line-local. Edits, folding, and row shifts leave every
-    // entry with identical text valid.
-    fn edited(&mut self, _: usize) {}
+    fn edited(&mut self, first: usize) {
+        self.first_edited = Some(
+            self.first_edited
+                .map_or(first, |earlier| earlier.min(first)),
+        );
+    }
 
     fn highlight(&mut self, buffer: &Buffer, lines: Range<usize>, _: usize) -> Vec<Option<Runs>> {
+        self.update_point_names(buffer);
         lines
             .map(|index| Some(self.runs(index, buffer.line(index))))
             .collect()
     }
 }
 
-fn highlight_line(line: &str) -> Runs {
-    let runs: SmallVec<[Run; 16]> = geomera::source_highlights(line)
-        .map(|span| match span {
-            geomera::SourceHighlight::Keyword(bytes) => Run {
-                bytes,
-                kind: Kind::Keyword,
-            },
-            geomera::SourceHighlight::Comment(bytes) => Run {
-                bytes,
-                kind: Kind::Comment,
-            },
-            geomera::SourceHighlight::Declaration(bytes) => Run {
-                bytes,
-                kind: Kind::Type,
-            },
-            geomera::SourceHighlight::Number(bytes) => Run {
-                bytes,
-                kind: Kind::Number,
-            },
-            geomera::SourceHighlight::Property(bytes) => Run {
-                bytes,
-                kind: Kind::Function,
-            },
-            geomera::SourceHighlight::Operator(bytes) => Run {
-                bytes,
-                kind: Kind::Operator,
-            },
-        })
-        .collect();
+fn highlight_line(line: &str, points: &HashSet<Arc<str>>) -> Runs {
+    let runs: SmallVec<[Run; 16]> =
+        geomera::source_highlights_with_points(line, |name| points.contains(name))
+            .map(|span| match span {
+                geomera::SourceHighlight::Keyword(bytes) => Run {
+                    bytes,
+                    kind: Kind::Keyword,
+                },
+                geomera::SourceHighlight::Comment(bytes) => Run {
+                    bytes,
+                    kind: Kind::Comment,
+                },
+                geomera::SourceHighlight::Declaration(bytes) => Run {
+                    bytes,
+                    kind: Kind::Type,
+                },
+                geomera::SourceHighlight::Point(bytes) => Run {
+                    bytes,
+                    kind: Kind::Constant,
+                },
+                geomera::SourceHighlight::Number(bytes) => Run {
+                    bytes,
+                    kind: Kind::Number,
+                },
+                geomera::SourceHighlight::Property(bytes) => Run {
+                    bytes,
+                    kind: Kind::Function,
+                },
+                geomera::SourceHighlight::Operator(bytes) => Run {
+                    bytes,
+                    kind: Kind::Operator,
+                },
+            })
+            .collect();
     Arc::from(runs.as_slice())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eframe::egui::{Color32, Context};
+    use egui_pop_core::theme;
     use egui_pop_editors::buffer::{Change, Pos};
+    use egui_pop_editors::tokens::EditorTokens;
     use std::sync::Arc;
+
+    #[test]
+    fn point_declarations_and_references_use_one_dark_yellow() {
+        let mut highlighter = SketchHighlighter::default();
+        let buffer = Buffer::from_text(
+            "sketch example\n    line Edge = A -- Cut\n    point A, B\n    construction point Cut = intersection(Edge, Guide.support)\n    constrain\n        Cut.x = 5 # Cut",
+        );
+        let runs = highlighter.highlight(&buffer, 0..buffer.line_count(), 500);
+        let points = |index: usize| {
+            runs[index]
+                .as_ref()
+                .unwrap()
+                .iter()
+                .filter(|run| run.kind == Kind::Constant)
+                .map(|run| &buffer.line(index)[run.bytes.clone()])
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(points(1), ["A", "Cut"]);
+        assert_eq!(points(2), ["A", "B"]);
+        assert_eq!(points(3), ["Cut"]);
+        assert_eq!(points(5), ["Cut"]);
+
+        let ctx = Context::default();
+        theme::install(&ctx, &crate::editor_theme());
+        let colors = EditorTokens::of(&ctx);
+        assert_eq!(
+            colors.kind(Kind::Constant),
+            Color32::from_rgb(0xe5, 0xc0, 0x7b)
+        );
+        assert_ne!(colors.kind(Kind::Type), colors.kind(Kind::Constant));
+    }
+
+    #[test]
+    fn editing_a_point_declaration_recolors_earlier_references() {
+        let mut highlighter = SketchHighlighter::default();
+        let mut buffer =
+            Buffer::from_text("sketch example\n    line Edge = A -- B\n    point A, B");
+        let before = highlighter.highlight(&buffer, 0..3, 500);
+        buffer.apply(&Change::new(Pos::new(2, 10), Pos::new(2, 11), "C"));
+        highlighter.edited(2);
+        let after = highlighter.highlight(&buffer, 0..3, 500);
+        let count = |runs: &Option<Runs>| {
+            runs.as_ref()
+                .unwrap()
+                .iter()
+                .filter(|run| run.kind == Kind::Constant)
+                .count()
+        };
+        assert_eq!(count(&before[1]), 2);
+        assert_eq!(count(&after[1]), 1);
+        assert!(Arc::ptr_eq(
+            before[0].as_ref().unwrap(),
+            after[0].as_ref().unwrap()
+        ));
+    }
 
     #[test]
     fn changing_and_shifting_rows_reuses_runs_for_identical_text() {

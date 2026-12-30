@@ -510,6 +510,7 @@ fn line_tokens(line: &str) -> (LineTokens<'_>, TokenSpans) {
 pub enum SourceHighlight {
     Keyword(Range<usize>),
     Declaration(Range<usize>),
+    Point(Range<usize>),
     Number(Range<usize>),
     Property(Range<usize>),
     Operator(Range<usize>),
@@ -625,6 +626,45 @@ pub fn source_keyword_help(line: &str, byte: usize) -> Option<SourceKeywordHelp>
 
 /// Highlight statement keywords without treating keyword-named operands as reserved.
 pub fn source_highlights(line: &str) -> impl Iterator<Item = SourceHighlight> {
+    source_highlights_with_points(line, |_| false)
+}
+
+/// Point names declared on a source line, including unfinished intersection declarations.
+pub fn source_point_names(line: &str) -> impl Iterator<Item = &str> {
+    use Token::{Punct, Word};
+    let mut tokens = tokens(line.split('#').next().unwrap_or_default()).map(|(token, _)| token);
+    let head = match tokens.next() {
+        Some(Word(Keyword::Construction)) => tokens.next(),
+        head => head,
+    };
+    let first = (head == Some(Word(Keyword::Point)))
+        .then(|| tokens.next())
+        .flatten();
+    first
+        .filter(|token| !matches!(token, Punct(_)))
+        .map(|token| token.text())
+        .into_iter()
+        .chain(
+            std::iter::from_fn(move || {
+                first?;
+                if tokens.next() == Some(Punct(Symbol::Comma)) {
+                    tokens
+                        .next()
+                        .filter(|token| !matches!(token, Punct(_)))
+                        .map(|token| token.text())
+                } else {
+                    None
+                }
+            })
+            .fuse(),
+        )
+}
+
+/// Highlight source using the point names collected from the sketch declarations.
+pub fn source_highlights_with_points<'a>(
+    line: &'a str,
+    is_point: impl Fn(&str) -> bool + 'a,
+) -> impl Iterator<Item = SourceHighlight> + 'a {
     use Keyword as K;
     let (code, comment) = line
         .split_once('#')
@@ -637,7 +677,11 @@ pub fn source_highlights(line: &str) -> impl Iterator<Item = SourceHighlight> {
     );
     let operation = parts.get(head).copied();
     let assignment = matches!(parts.get(head + 1), Some(Token::Punct(Symbol::Equal)));
-    let declares_many = !assignment && matches!(operation, Some(Token::Word(K::Point | K::Circle)));
+    let declares_points = !assignment && operation == Some(Token::Word(K::Point));
+    let derived_point =
+        declares_points && parts.get(head + 2) == Some(&Token::Punct(Symbol::Equal));
+    let declares_many = declares_points && !derived_point
+        || !assignment && operation == Some(Token::Word(K::Circle));
     let declares_one = !assignment
         && matches!(
             operation,
@@ -647,10 +691,16 @@ pub fn source_highlights(line: &str) -> impl Iterator<Item = SourceHighlight> {
         .into_iter()
         .zip(spans)
         .enumerate()
-        .filter_map(move |(index, (token, bytes))| {
+        .flat_map(move |(index, (token, bytes))| {
             let spelling = token.text();
-            if keywords.contains(&index) {
+            let mut point_receiver = None;
+            let highlight = if keywords.contains(&index) {
                 Some(SourceHighlight::Keyword(bytes))
+            } else if declares_points
+                && (index == head + 1 || declares_many && index > head)
+                && !matches!(token, Token::Punct(_))
+            {
+                Some(SourceHighlight::Point(bytes))
             } else if (declares_many && index > head || declares_one && index == head + 1)
                 && !matches!(token, Token::Punct(_))
             {
@@ -664,12 +714,20 @@ pub fn source_highlights(line: &str) -> impl Iterator<Item = SourceHighlight> {
             {
                 Some(SourceHighlight::Number(bytes))
             } else if let Some((name, _)) = Property::split(spelling) {
+                if is_point(name) {
+                    point_receiver = Some(SourceHighlight::Point(
+                        bytes.start..bytes.start + name.len(),
+                    ));
+                }
                 Some(SourceHighlight::Property(
                     bytes.start + name.len() + 1..bytes.end,
                 ))
+            } else if is_point(spelling) {
+                Some(SourceHighlight::Point(bytes))
             } else {
                 None
-            }
+            };
+            point_receiver.into_iter().chain(highlight)
         })
         .chain(comment.map(|start| SourceHighlight::Comment(start..line.len())))
 }

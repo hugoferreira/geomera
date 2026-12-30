@@ -48,10 +48,14 @@ struct Editor {
     workspace: workspace::Workspace,
 }
 
+fn editor_theme() -> ThemeSpec {
+    ThemeSpec::new("one-dark-pro").override_token("syntax.constant", "{gold.11}".into())
+}
+
 impl Editor {
     fn new(source: String, path: Option<PathBuf>, ctx: &egui::Context) -> Self {
         ctx.set_theme(egui::Theme::Dark);
-        theme::install(ctx, &ThemeSpec::new("one-dark-pro"));
+        theme::install(ctx, &editor_theme());
         let editor = source_editor::document(&source, ctx);
         Self {
             saved_revision: editor.version(),
