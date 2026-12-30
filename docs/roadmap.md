@@ -4,8 +4,8 @@
    singular configurations, inequalities, repeated constraints, and known
    branch counts. Use it to measure accuracy, diagnostics, and latency.
 2. Evaluate a general-purpose or CAD-specific solver against that corpus.
-   Extend the language and topology once the tests cover arcs, tangency,
-   and common CAD sketch relations.
+   Extend the planar language and topology in the order proposed by
+   [ADR 0006](adr/0006-planar-sketch-constraint-coverage.md).
 3. Validate a first CAD adapter by importing the bracket, editing a dimension
    in the destination application, and checking its behavior after re-solving.
 4. Explore Markdown embedding using the same source and SVG output. Add

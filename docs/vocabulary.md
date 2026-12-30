@@ -15,3 +15,8 @@
 | Profile | A region specified by an outer boundary and its immediate holes. | `Profile` in [the library](../src/lib.rs) |
 | Hole | A boundary nested directly inside a profile's outer boundary. | [Topology](solver.md#topology) |
 | CAD sketch JSON | Geomera's versioned export of the typed IR and selected solved geometry. | [Export formats](usage.md#export-a-sketch) |
+| Coincidence | A proposed constraint that requires two point references to have the same position. | [ADR 0006](adr/0006-planar-sketch-constraint-coverage.md#points-lines-and-circles) |
+| Incidence | A proposed constraint that requires a point to lie on a specified axis, line, or curve. | [ADR 0006](adr/0006-planar-sketch-constraint-coverage.md#points-lines-and-circles) |
+| Driving dimension | A prescribed value or expression that supplies the target of a dimensional constraint. | [ADR 0006](adr/0006-planar-sketch-constraint-coverage.md#constraint-modes-and-geomera-extensions) |
+| Reference dimension | A proposed measurement of solved geometry that contributes no solver residual. | [ADR 0006](adr/0006-planar-sketch-constraint-coverage.md#constraint-modes-and-geomera-extensions) |
+| Branch condition | A proposed hard constraint that excludes otherwise feasible configurations using a geometric condition. | [ADR 0006](adr/0006-planar-sketch-constraint-coverage.md#constraint-modes-and-geomera-extensions) |

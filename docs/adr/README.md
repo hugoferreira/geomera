@@ -7,6 +7,7 @@
 | [0003 Profile topology and CAD exchange](0003-profile-topology-and-cad-exchange.md) | Accepted |
 | [0004 Local MCP and editor interfaces](0004-local-mcp-and-editor-interfaces.md) | Accepted |
 | [0005 egui-pop source editor](0005-egui-pop-source-editor.md) | Accepted |
+| [0006 Planar sketch constraint coverage](0006-planar-sketch-constraint-coverage.md) | Proposed |
 
 Use the [record template](template.md) and [Geomera vocabulary](../vocabulary.md)
 for new decisions.
