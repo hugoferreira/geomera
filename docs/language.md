@@ -104,6 +104,33 @@ With one direction, the first direction is the sketch's positive X axis.
 | `gap AB H right = 3` | Set the clearance between the supporting line and the circle. The optional side limits the circle center to that half-plane. Zero is contact and negative clearance crosses the line. |
 | `gap H J external = 3` or `gap H J internal = 3` | Set the boundary clearance in the selected configuration. External clearance is center distance minus both radii. Internal clearance is the first radius minus the second radius and the center distance. |
 
+### Fixed entities and rigid groups
+
+Use `fix AB = (0, 0) -- (5, 0)` to fix both endpoints in declaration order,
+or `fix H = (2, 3) radius 1` to fix a circle's center and radius. A point
+already accepts `A = (0, 0)`.
+
+Use a `rigid` block inside `constrain` to describe a shape in its own
+reference pose. The group moves and rotates as one shape, preserving point
+distances and handedness. For a line, give its two
+points or endpoint references. For a whole circle, give its center and
+radius or diameter.
+
+```geomera
+    constrain
+        rigid
+            A = (0, 0)
+            B = (20, 0)
+            H.center = (10, 5)
+            H.radius = 2
+        A = origin
+        angle AB = 30
+```
+
+The assignments inside `rigid` describe only the reference pose. `A = origin`
+and `angle AB = 30` outside the block place it on the sketch plane.
+See the complete [rigid bracket example](../examples/rigid-bracket.geom).
+
 ## Soft constraints
 
 Prefix any constraint with `prefer` to make it soft. For example, adding

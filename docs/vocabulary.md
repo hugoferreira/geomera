@@ -8,7 +8,7 @@
 | Entity | A declared point, line, or circle. A line is the finite segment between two named points. | [Sketch language](language.md#entities) |
 | Line style | The presentation of a segment's stroke, independent of its constraint, profile, and construction behavior. | `LineStyle` in [the library](../src/lib.rs) |
 | Construction geometry | An entity marked as a reference. It participates in solving. Construction lines and circles do not contribute boundaries. | [Sketch language](language.md#entities) |
-| Hard constraint | An equality or lower bound a feasible solution must satisfy within solver tolerance. | [Hard constraints](language.md#hard-constraints) |
+| Hard constraint | A geometric requirement a feasible solution must satisfy within solver tolerance. | [Hard constraints](language.md#hard-constraints) |
 | Soft constraint | A preference used to choose among feasible configurations without changing the feasibility test. | [Soft constraints](language.md#soft-constraints) |
 | Degrees of freedom | An estimate of the number of independent local coordinates after applying hard equalities. | [Solver diagnostics](solver.md#diagnostics) |
 | Solution branch | A distinct sampled feasible configuration with zero estimated local degrees of freedom. | [Solver search](solver.md#search) |
@@ -22,4 +22,6 @@
 | Supporting line | The infinite line through a segment's endpoints. | [Sketch language](language.md#placement-and-connectivity) |
 | Driving dimension | A prescribed value or expression that supplies the target of a dimensional constraint. | [ADR 0006](adr/0006-planar-sketch-constraint-coverage.md#constraint-modes-and-geomera-extensions) |
 | Reference dimension | A proposed measurement of solved geometry that contributes no solver residual. | [ADR 0006](adr/0006-planar-sketch-constraint-coverage.md#constraint-modes-and-geomera-extensions) |
-| Branch condition | A proposed hard constraint that excludes otherwise feasible configurations using a geometric condition. | [ADR 0006](adr/0006-planar-sketch-constraint-coverage.md#constraint-modes-and-geomera-extensions) |
+| Branch condition | A condition that restricts a relation to a valid geometric configuration, such as internal circle tangency. | [Contact and clearance](language.md#contact-and-clearance) |
+| Rigid group | Point references and optional circle sizes whose shape is preserved as the group moves and rotates. | [Fixed entities and rigid groups](language.md#fixed-entities-and-rigid-groups) |
+| Reference pose | The point coordinates and circle sizes that describe a rigid group's shape in source. | [Fixed entities and rigid groups](language.md#fixed-entities-and-rigid-groups) |

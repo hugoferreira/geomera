@@ -47,6 +47,15 @@ fn highlight_line(line: &str) -> Runs {
                 | "parallel"
                 | "perpendicular"
                 | "length"
+                | "distance"
+                | "angle"
+                | "on"
+                | "collinear"
+                | "symmetric"
+                | "tangent"
+                | "gap"
+                | "fix"
+                | "rigid"
                 | "dimensions"
         ) {
             runs.push(Run {

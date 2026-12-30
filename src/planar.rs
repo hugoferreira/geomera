@@ -2,7 +2,7 @@
 use super::*;
 use std::cell::RefCell;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(tag = "kind", content = "index", rename_all = "snake_case")]
 pub(super) enum PointRef {
     Point(usize),
@@ -117,10 +117,84 @@ pub(super) enum Gap {
     },
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub(super) struct Pose {
+    pub points: Vec<(PointRef, Position)>,
+    pub radii: Vec<(usize, f64)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub(super) struct RigidPose {
+    pub pose: Pose,
+    anchor: Option<usize>,
+}
+
+impl RigidPose {
+    pub(super) fn new(pose: Pose) -> Self {
+        let reference = pose.points[0].1;
+        let anchor = pose
+            .points
+            .iter()
+            .enumerate()
+            .skip(1)
+            .max_by(|(_, a), (_, b)| {
+                a.1.minus(reference)
+                    .norm()
+                    .total_cmp(&b.1.minus(reference).norm())
+            })
+            .filter(|(_, point)| point.1 != reference)
+            .map(|(index, _)| index);
+        Self { pose, anchor }
+    }
+
+    fn residual(&self, state: &Evaluation<'_>) -> Vec<f64> {
+        let (start_ref, start_target) = self.pose.points[0];
+        let start = state.point(start_ref);
+        let mut rows = state.radii_residual(&self.pose);
+        if let Some(anchor) = self.anchor {
+            let (end_ref, end_target) = self.pose.points[anchor];
+            let actual_edge = state.point(end_ref).minus(start);
+            let target_edge = end_target.minus(start_target);
+            let actual_axis = actual_edge.unit();
+            let target_axis = target_edge.unit();
+            rows.push(actual_edge.norm() - target_edge.norm() / state.scale);
+            for (index, &(reference, target)) in self.pose.points.iter().enumerate().skip(1) {
+                if index == anchor {
+                    continue;
+                }
+                let actual = state.point(reference).minus(start);
+                let expected = target.minus(start_target).scaled(1.0 / state.scale);
+                rows.extend([
+                    actual_axis.dot(actual) - target_axis.dot(expected),
+                    actual_axis.cross(actual) - target_axis.cross(expected),
+                ]);
+            }
+        } else {
+            for &(reference, _) in self.pose.points.iter().skip(1) {
+                let delta = state.point(reference).minus(start);
+                rows.extend([delta.x, delta.y]);
+            }
+        }
+        rows
+    }
+
+    fn valid(&self, state: &Evaluation<'_>) -> bool {
+        self.anchor.is_none_or(|anchor| {
+            state
+                .point(self.pose.points[0].0)
+                .minus(state.point(self.pose.points[anchor].0))
+                .norm()
+                > 0.0
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", content = "operands", rename_all = "snake_case")]
 pub(super) enum Planar {
     FixPoint(PointRef, Position),
+    Fixed(Pose),
+    Rigid(RigidPose),
     Coincident(PointRef, PointRef),
     Midpoint(PointRef, PointRef, PointRef),
     On(PointRef, Locus),
@@ -199,6 +273,7 @@ impl Planar {
                         * state.scale
                         > 1e-9
             }
+            Self::Rigid(ref pose) => pose.valid(state),
             _ => true,
         }
     }
@@ -277,6 +352,17 @@ impl Planar {
                 contact,
                 bounded,
             } => state.tangent(*pair, *contact, *bounded),
+            Self::Fixed(pose) => {
+                let mut rows = state.radii_residual(pose);
+                for &(reference, target) in &pose.points {
+                    let delta = state
+                        .point(reference)
+                        .minus(target.scaled(1.0 / state.scale));
+                    rows.extend([delta.x, delta.y]);
+                }
+                rows
+            }
+            Self::Rigid(pose) => pose.residual(state),
             Self::FixPoint(p, target) => pair(point(*p).minus(target.scaled(1.0 / state.scale))),
             Self::Coincident(a, b) => pair(point(*a).minus(point(*b))),
             Self::Midpoint(p, a, b) => pair(point(*p).minus(point(*a).midpoint(point(*b)))),
@@ -337,6 +423,13 @@ impl Evaluation<'_> {
 
     fn radius(&self, circle: usize) -> f64 {
         (self.read)(self.sketch.circle_offset(circle) + 2)
+    }
+
+    fn radii_residual(&self, pose: &Pose) -> Vec<f64> {
+        pose.radii
+            .iter()
+            .map(|&(circle, radius)| self.radius(circle) - radius / self.scale)
+            .collect()
     }
 
     fn endpoints(&self, line: usize) -> (Position, Position) {

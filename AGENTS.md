@@ -4,6 +4,8 @@ Geomera is a Rust library and set of interfaces for constraint-based 2D sketches
 
 - Use the terms in [the vocabulary](docs/vocabulary.md) in code, documentation,
   and user-facing text. Define new domain terms there in the same change.
+- Follow the [sketch language design principles](docs/language.md#design-principles)
+  when changing source syntax.
 - Read [library instructions](src/AGENTS.md) for parsing, solving, topology,
   and exports.
 - Read [CLI and MCP instructions](src/bin/geomera/AGENTS.md) for commands and

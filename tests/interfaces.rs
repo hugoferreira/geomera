@@ -67,6 +67,29 @@ fn cli_projects_success_and_failure_at_the_process_boundary() {
 }
 
 #[test]
+fn cad_json_exports_planar_relations_and_profile_vertex_aliases() {
+    let source = include_str!("../examples/rigid-bracket.geom")
+        .replace("point A, B, C, D", "point A, B, C, D, E")
+        .replace("line DA = D -- A", "line DA = D -- E")
+        .replace("        A = origin", "        E = A\n        A = origin");
+    let output = run(&["export", "-", "--format", "cad-json"], &source);
+    assert!(output.status.success());
+    let artifact: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(artifact["schema_version"], 1);
+    assert_eq!(artifact["sketch"]["constraints"][0]["kind"], "planar");
+    assert_eq!(
+        artifact["sketch"]["constraints"][0]["operands"]["kind"],
+        "rigid"
+    );
+    assert_eq!(artifact["geometry"]["lines"][3]["end"], 4);
+    assert_eq!(
+        artifact["geometry"]["point_vertices"],
+        json!([0, 1, 2, 3, 0])
+    );
+    assert_eq!(artifact["geometry"]["profiles"][0]["holes"][0]["circle"], 0);
+}
+
+#[test]
 fn mcp_initializes_lists_tools_and_calls_them_over_stdio() {
     let input = [
         json!({"jsonrpc": "2.0", "id": "init", "method": "initialize", "params": {

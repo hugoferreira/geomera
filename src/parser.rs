@@ -1,9 +1,9 @@
 use super::*;
 use planar::{
-    Angle, AngleTarget, Axis, CircleBranch, Gap, Locus, Measure, MeasureTarget, PointRef, Side,
-    Symmetry,
+    Angle, AngleTarget, Axis, CircleBranch, Gap, Locus, Measure, MeasureTarget, PointRef, Pose,
+    RigidPose, Side, Symmetry,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const MAX_SOURCE_BYTES: usize = 64 * 1024;
 const MAX_PARAMETERS: usize = 96;
@@ -21,6 +21,15 @@ enum Entity {
 enum Block {
     Constraints,
     Render,
+}
+
+enum PendingConstraint<'a> {
+    Statement(Vec<&'a str>),
+    Rigid {
+        soft: bool,
+        indent: Option<usize>,
+        members: Vec<(usize, Vec<&'a str>)>,
+    },
 }
 
 pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
@@ -70,6 +79,33 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
         let body_indent = *body_indent.get_or_insert(indent);
         let tokens = tokenize(content);
         if indent != body_indent {
+            if matches!(block, Some(Block::Constraints))
+                && block_indent.is_some_and(|base| indent > base)
+            {
+                let Some((
+                    _,
+                    PendingConstraint::Rigid {
+                        indent: member_indent,
+                        members,
+                        ..
+                    },
+                )) = pending_constraints.last_mut()
+                else {
+                    return Err(syntax(line, "unexpected indentation"));
+                };
+                if indent != *member_indent.get_or_insert(indent) {
+                    return Err(syntax(line, "inconsistent rigid group indentation"));
+                }
+                if members.len() == MAX_PARAMETERS {
+                    return Err(diagnostic(
+                        "sketch_limit",
+                        Some(line),
+                        "too many rigid group members",
+                    ));
+                }
+                members.push((line, tokens));
+                continue;
+            }
             if indent < body_indent || indent != *block_indent.get_or_insert(indent) {
                 return Err(syntax(line, "unexpected indentation"));
             }
@@ -82,7 +118,15 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
                             "at most 192 constraints are supported",
                         ));
                     }
-                    pending_constraints.push((line, tokens));
+                    let constraint = match tokens.as_slice() {
+                        ["rigid"] | ["prefer", "rigid"] => PendingConstraint::Rigid {
+                            soft: tokens.len() == 2,
+                            indent: None,
+                            members: Vec::new(),
+                        },
+                        _ => PendingConstraint::Statement(tokens),
+                    };
+                    pending_constraints.push((line, constraint));
                 }
                 Some(Block::Render) => {
                     let [option, value] = tokens.as_slice() else {
@@ -205,17 +249,19 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
             style,
         });
     }
-    for (line, tokens) in pending_constraints {
-        let (soft, tokens) = match tokens.as_slice() {
-            ["prefer", rest @ ..] => (true, rest),
-            tokens => (false, tokens),
-        };
-        let relation = OperandReader {
+    for (line, pending) in pending_constraints {
+        let reader = OperandReader {
             entities: &entities,
             sketch: &sketch,
             line,
-        }
-        .relation(tokens)?;
+        };
+        let (soft, relation) = match pending {
+            PendingConstraint::Statement(tokens) => match tokens.as_slice() {
+                ["prefer", rest @ ..] => (true, reader.relation(rest)?),
+                _ => (false, reader.relation(&tokens)?),
+            },
+            PendingConstraint::Rigid { soft, members, .. } => (soft, reader.rigid(&members)?),
+        };
         sketch.constraints.push(Constraint {
             line,
             soft,
@@ -577,6 +623,96 @@ impl OperandReader<'_> {
         })
     }
 
+    fn position(&self, x: &str, y: &str) -> Result<Position, Diagnostic> {
+        Ok(Position::new(self.number(x)?, self.number(y)?))
+    }
+
+    fn fixed(&self, name: &str, values: &[&str]) -> Result<Planar, Diagnostic> {
+        let mut pose = Pose::default();
+        match values {
+            ["(", x, ",", y, ")", "--", "(", u, ",", v, ")"] => {
+                let line = &self.sketch.lines[self.segment(name)?];
+                let a = self.position(x, y)?;
+                let b = self.position(u, v)?;
+                if b.minus(a).norm() <= 1e-9 {
+                    return Err(self.error("a fixed line must have distinct endpoints"));
+                }
+                pose.points = vec![
+                    (PointRef::Point(line.start), a),
+                    (PointRef::Point(line.end), b),
+                ];
+            }
+            ["(", x, ",", y, ")", "radius", radius] => {
+                let circle = self.circle(name)?;
+                pose.points
+                    .push((PointRef::Center(circle), self.position(x, y)?));
+                pose.radii.push((circle, self.dimension(radius)?));
+            }
+            _ => {
+                return Err(self.error("expected two line endpoints or a circle center and radius"));
+            }
+        }
+        Ok(Planar::Fixed(pose))
+    }
+
+    fn rigid(&self, members: &[(usize, Vec<&str>)]) -> Result<Relation, Diagnostic> {
+        let mut pose = Pose::default();
+        let mut points = HashSet::new();
+        let mut radii = HashMap::new();
+        for (line, member) in members {
+            let reader = Self {
+                line: *line,
+                ..*self
+            };
+            match member.as_slice() {
+                [name, "=", "(", x, ",", y, ")"] => {
+                    let point = reader.point_ref(name)?;
+                    if point == PointRef::Origin {
+                        return Err(reader.error(
+                            "a rigid group member must be a declared point, endpoint or center",
+                        ));
+                    }
+                    if !points.insert(point) {
+                        return Err(reader.error(format!("duplicate rigid group point '{name}'")));
+                    }
+                    pose.points.push((point, reader.position(x, y)?));
+                }
+                [property, "=", value]
+                    if property.ends_with(".radius") || property.ends_with(".diameter") =>
+                {
+                    let (name, kind) = property.rsplit_once('.').unwrap();
+                    let circle = reader.circle(name)?;
+                    if radii.insert(circle, *line).is_some() {
+                        return Err(
+                            reader.error(format!("duplicate rigid group size for '{name}'"))
+                        );
+                    }
+                    let size = reader.dimension(value)?;
+                    pose.radii
+                        .push((circle, if kind == "diameter" { size / 2.0 } else { size }));
+                }
+                _ => {
+                    return Err(
+                        reader.error("expected a point assignment or circle size in a rigid group")
+                    );
+                }
+            }
+        }
+        if pose.points.is_empty() {
+            return Err(self.error("a rigid group needs at least one reference point"));
+        }
+        for &(circle, _) in &pose.radii {
+            if !points.contains(&PointRef::Center(circle)) {
+                let name = &self.sketch.circles[circle].name;
+                return Err(syntax(
+                    radii[&circle],
+                    format!("a rigid group must give '{name}.center' as well as its size"),
+                ));
+            }
+        }
+        Ok(Relation::Planar(Planar::Rigid(RigidPose::new(pose))))
+    }
+
     fn relation(&self, tokens: &[&str]) -> Result<Relation, Diagnostic> {
         if let Some(equal) = tokens.iter().position(|token| *token == "=") {
             let (lhs, rhs) = (&tokens[..equal], &tokens[equal + 1..]);
@@ -640,6 +776,7 @@ impl OperandReader<'_> {
                 }
                 (a, b) => Planar::Coincident(a, b),
             },
+            ["fix", name, "=", values @ ..] => self.fixed(name, values)?,
             ["tangent", operands @ ..] if !operands.starts_with(&["="]) => {
                 self.tangent(operands)?
             }

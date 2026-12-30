@@ -5,13 +5,16 @@
 Proposed. The inventory is descriptive. New relations and their sequencing
 are proposals.
 
-Implementation progress includes [placement and connectivity](../language.md#placement-and-connectivity)
+The first milestone implements [placement and connectivity](../language.md#placement-and-connectivity)
 for points, lines, and circles. Explicit hard coincidence joins endpoint
 classes for topology. Original endpoint and entity indices remain in the
 typed IR and solved lines. [Dimensions and angles](../language.md#dimensions-and-angles)
 share typed measurement operands, and angular comparisons preserve direction.
 [Contact and clearance](../language.md#contact-and-clearance) distinguish bounded
 contact, signed offsets, and internal and external circle branches.
+[Fixed entities and rigid groups](../language.md#fixed-entities-and-rigid-groups)
+reuse coordinates and circle dimensions to describe an absolute or reference pose.
+Circular arcs and the later constraint modes remain open.
 
 ## Context
 
@@ -138,7 +141,10 @@ Observed baseline is the relation inventory in the parser and solver, with
 regression coverage in [sketch tests](../../tests/sketch.rs) and the
 [CLI and MCP process tests](../../tests/interfaces.rs).
 
-For each proposed milestone, exercise valid operands, invalid operand pairs,
+[Planar tests](../../tests/planar.rs) exercise the first milestone, including
+coincidence topology, signed distances and bearings, both tangency branches,
+fixed entities, and rigid pose preservation. For later milestones, exercise
+valid operands, invalid operand pairs,
 independent residuals, local degrees of freedom, and conflicting constraints.
 Test both feasible solutions of branch-sensitive relations, including
 internal/external circle tangency and positive/negative signed offsets.

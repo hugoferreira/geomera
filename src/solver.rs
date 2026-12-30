@@ -1,4 +1,5 @@
 use super::*;
+use planar::PointRef;
 
 const FEASIBILITY: f64 = 1e-9;
 
@@ -275,6 +276,26 @@ fn squared_norm(values: &[f64]) -> f64 {
     values.iter().map(|value| value * value).sum()
 }
 
+impl Relation {
+    fn point_locks(&self) -> Vec<(PointRef, Position)> {
+        match self {
+            Self::Fix(index, position) => vec![(PointRef::Point(*index), *position)],
+            Self::Planar(Planar::FixPoint(point, position)) => vec![(*point, *position)],
+            Self::Planar(Planar::Fixed(pose)) => pose.points.clone(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn radius_locks(&self) -> Vec<(usize, f64)> {
+        match self {
+            Self::Diameter(index, diameter) => vec![(*index, diameter / 2.0)],
+            Self::Planar(Planar::Fixed(pose)) => pose.radii.clone(),
+            Self::Planar(Planar::Rigid(group)) => group.pose.radii.clone(),
+            _ => Vec::new(),
+        }
+    }
+}
+
 fn seed(graph: &Graph<'_>, attempt: usize) -> Vec<f64> {
     let sketch = graph.sketch;
     let mut x = Vec::with_capacity(sketch.circle_offset(sketch.circles.len()));
@@ -295,26 +316,32 @@ fn seed(graph: &Graph<'_>, attempt: usize) -> Vec<f64> {
             0.25,
         ]);
     }
-    for constraint in sketch
+    let hard = sketch
         .constraints
         .iter()
-        .filter(|constraint| !constraint.soft)
-    {
-        match constraint.relation {
-            Relation::Fix(p, target) => {
-                x[2 * p] = target.x / graph.scale;
-                x[2 * p + 1] = target.y / graph.scale;
-            }
-            Relation::Planar(Planar::FixPoint(point, target)) => {
+        .filter(|constraint| !constraint.soft);
+    for constraint in hard.clone() {
+        if let Relation::Planar(Planar::Rigid(group)) = &constraint.relation {
+            let reference = group.pose.points[0].1;
+            let (sin, cos) = (attempt as f64 * std::f64::consts::FRAC_PI_4).sin_cos();
+            for &(point, target) in &group.pose.points {
                 if let Some(offset) = point.offset(sketch) {
-                    x[offset] = target.x / graph.scale;
-                    x[offset + 1] = target.y / graph.scale;
+                    let delta = target.minus(reference);
+                    x[offset] = (reference.x + delta.x * cos - delta.y * sin) / graph.scale;
+                    x[offset + 1] = (reference.y + delta.x * sin + delta.y * cos) / graph.scale;
                 }
             }
-            Relation::Diameter(c, size) => {
-                x[sketch.circle_offset(c) + 2] = size / graph.scale / 2.0
+        }
+    }
+    for constraint in hard {
+        for (point, target) in constraint.relation.point_locks() {
+            if let Some(offset) = point.offset(sketch) {
+                x[offset] = target.x / graph.scale;
+                x[offset + 1] = target.y / graph.scale;
             }
-            _ => {}
+        }
+        for (circle, radius) in constraint.relation.radius_locks() {
+            x[sketch.circle_offset(circle) + 2] = radius / graph.scale;
         }
     }
     x
@@ -449,21 +476,17 @@ fn contradiction(sketch: &Sketch) -> Option<Diagnostic> {
             ));
         }
     }
-    let origin = planar::PointRef::Origin.slot(sketch);
+    let origin = PointRef::Origin.slot(sketch);
     let mut fixed = vec![None; vertices.len()];
     fixed[vertices[origin]] = Some((Position::new(0.0, 0.0), None));
+    let mut radii = vec![None; sketch.circles.len()];
     let mut earlier: Vec<&Constraint> = Vec::new();
     for current in sketch
         .constraints
         .iter()
         .filter(|constraint| !constraint.soft)
     {
-        let anchor = match current.relation {
-            Relation::Fix(point, position) => Some((planar::PointRef::Point(point), position)),
-            Relation::Planar(Planar::FixPoint(point, position)) => Some((point, position)),
-            _ => None,
-        };
-        if let Some((point, position)) = anchor {
+        for (point, position) in current.relation.point_locks() {
             let index = vertices[point.slot(sketch)];
             if let Some((earlier_position, earlier_line)) = fixed[index]
                 && position != earlier_position
@@ -476,10 +499,22 @@ fn contradiction(sketch: &Sketch) -> Option<Diagnostic> {
             }
             fixed[index] = Some((position, Some(current.line)));
         }
+        for (circle, radius) in current.relation.radius_locks() {
+            if let Some((earlier_radius, earlier_line)) = radii[circle]
+                && radius != earlier_radius
+            {
+                return Some(diagnostic(
+                    "inconsistent",
+                    Some(current.line),
+                    format!("constraint conflicts with line {earlier_line}"),
+                ));
+            }
+            radii[circle] = Some((radius, current.line));
+        }
         for previous in &earlier {
             use Relation::*;
             let conflicts = match (&previous.relation, &current.relation) {
-                (Length(a, p), Length(b, q)) | (Diameter(a, p), Diameter(b, q)) => a == b && p != q,
+                (Length(a, p), Length(b, q)) => a == b && p != q,
                 (Length(a, p), MinLength(b, q)) | (MinLength(b, q), Length(a, p)) => {
                     a == b && p < q
                 }

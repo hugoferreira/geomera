@@ -407,3 +407,81 @@ fn gaps_and_angles_have_explicit_geometry() {
     let opposite = line_gap.replace("right=3", "left=-5");
     assert!(!solve_body(&opposite).status.is_feasible());
 }
+
+#[test]
+fn fixed_entities_can_share_a_contact_constraint() {
+    let source = r"sketch fixture
+    point A,B,P
+    construction line AB=A--B
+    circle H
+    constrain
+        fix AB = (1,-3) -- (1,5)
+        fix H = (3,1) radius 2
+        tangent AB H right at P
+";
+    let report = solve_body(source);
+    assert_eq!(
+        report.status,
+        SolveStatus::Solved,
+        "{:?}",
+        report.diagnostics
+    );
+    let geometry = report.geometry.unwrap();
+    near(geometry.points[2].position.x, 1.0);
+    near(geometry.points[2].position.y, 1.0);
+    near(geometry.circles[0].radius, 2.0);
+    let conflict = format!("{source}        H.diameter=5\n");
+    assert_eq!(solve_body(&conflict).status, SolveStatus::Inconsistent);
+}
+
+#[test]
+fn rigid_group_rotates_without_distorting_or_reflecting_the_shape() {
+    let source = include_str!("../examples/rigid-bracket.geom");
+    let floating = source.replace("        A = origin\n        angle AB = 30\n", "");
+    assert_eq!(solve_body(&floating).degrees_of_freedom, Some(3));
+    let moved = source.replace("A = origin", "A = (3, -2)");
+    let report = solve_body(&moved);
+    assert_eq!(
+        report.status,
+        SolveStatus::Solved,
+        "{:?}",
+        report.diagnostics
+    );
+    let geometry = report.geometry.unwrap();
+    let cos = 30_f64.to_radians().cos();
+    near(geometry.points[1].position.x, 3.0 + 20.0 * cos);
+    near(geometry.points[1].position.y, 8.0);
+    near(geometry.points[3].position.x, -2.0);
+    near(geometry.points[3].position.y, -2.0 + 10.0 * cos);
+    near(geometry.circles[0].center.x, 0.5 + 10.0 * cos);
+    near(geometry.circles[0].radius, 2.0);
+    assert_eq!(geometry.profiles[0].holes.len(), 1);
+}
+
+#[test]
+fn rigid_groups_validate_members_and_report_their_source_lines() {
+    let duplicate = r"sketch duplicate
+    point A,B
+    line AB=A--B
+    constrain
+        rigid
+            A=(0,0)
+            AB.start=(1,0)
+";
+    let diagnostic = parse(duplicate).unwrap_err();
+    assert_eq!(diagnostic.line, Some(7));
+    assert!(diagnostic.message.contains("duplicate rigid group point"));
+
+    let empty = "sketch empty\n    point A\n    constrain\n        rigid\n        A=origin\n";
+    assert!(
+        parse(empty)
+            .unwrap_err()
+            .message
+            .contains("reference point")
+    );
+
+    let missing_center = "sketch incomplete\n    point A\n    circle H\n    constrain\n        rigid\n            A=(0,0)\n            H.radius=2\n";
+    let diagnostic = parse(missing_center).unwrap_err();
+    assert_eq!(diagnostic.line, Some(7));
+    assert!(diagnostic.message.contains("H.center"));
+}
