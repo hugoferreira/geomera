@@ -1,3 +1,5 @@
+pub(crate) mod hatching;
+
 use super::*;
 use crate::arc_geometry::{angle_travel, point_on_circle};
 use std::f64::consts::{FRAC_PI_2, TAU};
@@ -292,20 +294,20 @@ impl Round {
         travel <= self.sweep.abs() + angular || travel >= TAU - angular
     }
 
-    fn crossings(self, point: Position) -> usize {
+    fn crossings(self, y: f64) -> impl Iterator<Item = f64> {
         let sweep = self.sweep.abs();
         let mut cuts = [0.0, sweep, sweep, sweep];
         for (slot, angle) in cuts[2..].iter_mut().zip([FRAC_PI_2, -FRAC_PI_2]) {
             *slot = angle_travel(self.start, self.sweep, angle).min(sweep);
         }
         cuts.sort_by(f64::total_cmp);
-        let vertical = point.y - self.center.y;
+        let vertical = y - self.center.y;
         let radial_x = ((self.radius - vertical.abs()) * (self.radius + vertical.abs()))
             .max(0.0)
             .sqrt();
-        cuts.windows(2)
-            .filter(|pair| {
-                let [lo, hi] = [pair[0], pair[1]];
+        cuts.into_iter()
+            .zip(cuts.into_iter().skip(1))
+            .filter_map(move |(lo, hi)| {
                 let a = if lo == 0.0 {
                     self.endpoints[0]
                 } else {
@@ -317,11 +319,9 @@ impl Round {
                     self.at(hi)
                 };
                 let middle = self.start + ((lo + hi) * 0.5) * self.sweep.signum();
-                lo < hi
-                    && (a.y > point.y) != (b.y > point.y)
-                    && point.x < self.center.x + radial_x.copysign(middle.cos())
+                (lo < hi && (a.y > y) != (b.y > y))
+                    .then_some(self.center.x + radial_x.copysign(middle.cos()))
             })
-            .count()
     }
 }
 
@@ -359,7 +359,7 @@ fn inside(boundary: &[Curve], point: Position) -> bool {
                 (a.y > point.y) != (b.y > point.y)
                     && point.x < a.x + (b.x - a.x) * (point.y - a.y) / (b.y - a.y),
             ),
-            Curve::Round(round) => round.crossings(point),
+            Curve::Round(round) => round.crossings(point.y).filter(|&x| point.x < x).count(),
         })
         .sum();
     crossings % 2 == 1

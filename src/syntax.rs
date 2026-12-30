@@ -37,6 +37,8 @@ spellings!(Keyword {
     Render => "render",
     Dimension => "dimension",
     Dimensions => "dimensions",
+    Hatch => "hatch",
+    Spacing => "spacing",
     On => "on",
     Off => "off",
     Prefer => "prefer",

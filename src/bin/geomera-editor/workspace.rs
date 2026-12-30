@@ -281,6 +281,7 @@ impl Editor {
             .current_report()
             .map_or(0, |report| report.alternatives.len() + 1);
         if branch_count > 1 {
+            let previous = self.branch;
             ui.add_enabled_ui(!self.busy(), |ui| {
                 egui::ComboBox::from_id_salt("branch")
                     .width(96.0)
@@ -295,6 +296,9 @@ impl Editor {
                         }
                     });
             });
+            if previous != self.branch {
+                self.update_source_diagnostics();
+            }
         }
     }
 
@@ -302,14 +306,14 @@ impl Editor {
         usize::from(self.file_error.is_some()) + self.preview_diagnostics().len()
     }
 
-    fn preview_diagnostics(&self) -> &[Diagnostic] {
+    fn preview_diagnostics(&self) -> Vec<&Diagnostic> {
         if self.busy() {
-            return &[];
+            return Vec::new();
         }
         match &self.preview {
-            Some((_, Ok((report, _)))) => &report.diagnostics,
-            Some((_, Err(problem))) => std::slice::from_ref(problem),
-            None => &[],
+            Some((_, Ok((report, _)))) => report.diagnostics_for_branch(self.branch).collect(),
+            Some((_, Err(problem))) => vec![problem],
+            None => Vec::new(),
         }
     }
 

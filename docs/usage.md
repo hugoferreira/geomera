@@ -109,6 +109,10 @@ When dimensions do not fit in the preview, the canvas counts the hidden
 annotations. Automatic linear dimensions can move to the other side of
 their span. Explicit sides stay fixed. Exports use drawing-space layout.
 
+[Section hatching](language.md#section-hatching) appears behind the profile
+outlines. The preview omits hatching when its spacing falls below three
+logical points. SVG and DXF use the spacing in the sketch source.
+
 ## MCP server
 
 Build `geomera` and configure your MCP client to start it with `mcp` as the
@@ -129,6 +133,10 @@ only argument. A typical stdio configuration looks like this.
 | --- | --- | --- |
 | `solve_sketch` | `source` string | Versioned solve JSON as text content. |
 | `export_sketch` | `source` string, `format` (`svg`, `dxf`, `cad-json`), optional `branch` integer | The requested artifact as text content. |
+
+When hatch diagnostics apply to the selected branch, `export_sketch`
+returns them as a second text item in JSON. The artifact stays in the
+first text item.
 
 Both tools accept source directly and make no filesystem or network calls.
 Sketch errors set `isError` and return JSON diagnostics. The server uses

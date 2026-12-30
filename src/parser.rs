@@ -92,12 +92,14 @@ fn parse_sketch(
         constraints: Vec::new(),
         render: RenderOptions::default(),
         dimension_annotations: Vec::new(),
+        hatch_annotations: Vec::new(),
     };
     let mut entities = HashMap::new();
     let mut pending_lines = Vec::new();
     let mut pending_arcs = Vec::new();
     let mut pending_constraints = Vec::new();
     let mut pending_dimensions = Vec::new();
+    let mut pending_hatches = Vec::new();
     let mut dimension_visibility = None;
     let mut body_indent = None;
     let mut block = None;
@@ -145,6 +147,15 @@ fn parse_sketch(
                             ));
                         }
                         pending_dimensions.push((line, tokens));
+                    } else if matches!(tokens.first(), Some(Word(K::Hatch))) {
+                        if pending_hatches.len() == MAX_DECLARATIONS {
+                            return Err(diagnostic(
+                                "sketch_limit",
+                                Some(line),
+                                "at most 192 hatch annotations are supported",
+                            ));
+                        }
+                        pending_hatches.push((line, tokens));
                     } else {
                         parse_render_option(
                             &mut sketch.render,
@@ -414,6 +425,15 @@ fn parse_sketch(
         };
         let dimension = reader.dimension_annotation(&tokens[1..])?;
         sketch.dimension_annotations.push(dimension);
+    }
+    for (line, tokens) in pending_hatches {
+        let reader = OperandReader {
+            entities: &entities,
+            sketch: &sketch,
+            line,
+        };
+        let hatch = reader.hatch_annotation(&tokens[1..])?;
+        sketch.hatch_annotations.push(hatch);
     }
     sketch.render.dimensions =
         dimension_visibility.unwrap_or(!sketch.dimension_annotations.is_empty());

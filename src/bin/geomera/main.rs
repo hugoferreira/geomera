@@ -88,11 +88,7 @@ fn artifact(
     format: Format,
     branch: usize,
 ) -> Result<String, Diagnostic> {
-    let geometry = match branch {
-        0 => report.geometry.as_ref(),
-        n => report.alternatives.get(n - 1),
-    }
-    .ok_or_else(|| Diagnostic {
+    let geometry = report.branch_geometry(branch).ok_or_else(|| Diagnostic {
         code: if report.status.is_feasible() {
             "branch_unavailable"
         } else {
@@ -180,17 +176,17 @@ fn execute(command: Command, mut stdout: impl Write, mut stderr: impl Write) -> 
             } else {
                 writeln!(stderr, "{summary}")?;
             }
-            write_diagnostics(&mut stderr, input, &report)?;
+            write_diagnostics(&mut stderr, input, &report, 0)?;
         }
         Command::Export { format, branch, .. } => {
             match artifact(&sketch, &report, format, branch) {
                 Ok(output) => {
                     stdout.write_all(output.as_bytes())?;
-                    write_diagnostics(&mut stderr, input, &report)?;
+                    write_diagnostics(&mut stderr, input, &report, branch)?;
                 }
                 Err(error) => {
                     writeln!(stderr, "{input}: {error}")?;
-                    write_diagnostics(&mut stderr, input, &report)?;
+                    write_diagnostics(&mut stderr, input, &report, branch)?;
                     return Ok(if error.code == "serialization_error" {
                         1
                     } else {
@@ -204,8 +200,13 @@ fn execute(command: Command, mut stdout: impl Write, mut stderr: impl Write) -> 
     Ok(status)
 }
 
-fn write_diagnostics(stderr: &mut impl Write, input: &str, report: &SolveReport) -> io::Result<()> {
-    for diagnostic in &report.diagnostics {
+fn write_diagnostics(
+    stderr: &mut impl Write,
+    input: &str,
+    report: &SolveReport,
+    branch: usize,
+) -> io::Result<()> {
+    for diagnostic in report.diagnostics_for_branch(branch) {
         writeln!(stderr, "{input}: {diagnostic}")?;
     }
     Ok(())

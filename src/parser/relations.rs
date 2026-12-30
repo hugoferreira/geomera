@@ -5,6 +5,7 @@ use crate::syntax::{
     Keyword as K, Property, Symbol as S, Token,
     Token::{Punct, Word},
 };
+use crate::topology::hatching::{HatchAnnotation, HatchBoundary};
 use crate::{Diagnostic, Planar, Position, Relation, Sketch, planar};
 use planar::{
     Angle, AngleTarget, Axis, CircleBranch, Gap, Locus, Measure, MeasureTarget, PointRef, Pose,
@@ -227,6 +228,60 @@ impl OperandReader<'_> {
                 }
             }
             _ => return Err(self.error("expected a length, distance, radius or diameter")),
+        })
+    }
+
+    pub(super) fn hatch_annotation(
+        &self,
+        tokens: &[Token<'_>],
+    ) -> Result<HatchAnnotation, Diagnostic> {
+        let [selector, settings @ ..] = tokens else {
+            return Err(self.error("expected a curve on the outer boundary after 'hatch'"));
+        };
+        let boundary = match self.entities.get(selector.text()) {
+            Some(Entity::Line(index)) => HatchBoundary::Line(*index),
+            Some(Entity::Arc(index)) => HatchBoundary::Arc(*index),
+            Some(Entity::Circle(index)) => HatchBoundary::Circle(*index),
+            _ => {
+                return Err(self.error(format!(
+                    "expected a declared line, arc or circle for hatching, got '{}'",
+                    selector.text()
+                )));
+            }
+        };
+        let (mut angle, mut spacing) = (None, None);
+        let mut settings = settings;
+        while let [key, rest @ ..] = settings {
+            let setting = match key {
+                Word(K::Angle) => &mut angle,
+                Word(K::Spacing) => &mut spacing,
+                _ => return Err(self.error("expected an optional hatch angle or spacing")),
+            };
+            if setting.is_some() {
+                return Err(self.error(format!("duplicate hatch {}", key.text())));
+            }
+            let (sign, value, remaining) = match rest {
+                [Punct(S::Subtract), value, remaining @ ..] => (-1.0, value, remaining),
+                [Punct(S::Add), value, remaining @ ..] | [value, remaining @ ..] => {
+                    (1.0, value, remaining)
+                }
+                [] => return Err(self.error(format!("expected a number after '{}'", key.text()))),
+            };
+            if value.text().starts_with(['+', '-']) {
+                return Err(self.error(format!("expected a single sign for hatch {}", key.text())));
+            }
+            let number = sign * self.number(value.text())?;
+            if matches!(key, Word(K::Spacing)) && number <= 0.0 {
+                return Err(self.error("hatch spacing must be positive"));
+            }
+            *setting = Some(number);
+            settings = remaining;
+        }
+        Ok(HatchAnnotation {
+            source_line: self.line,
+            boundary,
+            angle,
+            spacing,
         })
     }
 

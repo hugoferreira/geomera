@@ -23,6 +23,8 @@ pub use parser::{parse, parse_with_source_map};
 pub use solver::solve;
 pub use source_map::{SourceEntity, SourceMap, SourceSpan};
 pub use syntax::{SourceHighlight, source_highlights};
+use topology::hatching::HatchAnnotation;
+pub use topology::hatching::{HatchRegion, hatch_strokes};
 
 pub const BRACKET: &str = include_str!("../examples/bracket.geom");
 
@@ -137,6 +139,8 @@ pub struct Sketch {
     render: RenderOptions,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     dimension_annotations: Vec<DimensionAnnotation>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    hatch_annotations: Vec<HatchAnnotation>,
 }
 
 impl Sketch {
@@ -350,6 +354,10 @@ pub struct Geometry {
     pub render: RenderOptions,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub dimension_annotations: Vec<DimensionAnnotation>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hatch_regions: Vec<HatchRegion>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hatch_diagnostics: Vec<Diagnostic>,
 }
 
 /// A feasible candidate selected by the solver, with other sampled branches when available.
@@ -361,6 +369,35 @@ pub struct SolveReport {
     pub diagnostics: Vec<Diagnostic>,
     pub geometry: Option<Geometry>,
     pub alternatives: Vec<Geometry>,
+}
+
+impl SolveReport {
+    /// Look up the selected geometry at branch zero or a numbered alternative.
+    pub fn branch_geometry(&self, branch: usize) -> Option<&Geometry> {
+        match branch {
+            0 => self.geometry.as_ref(),
+            n => self.alternatives.get(n - 1),
+        }
+    }
+
+    /// Solve diagnostics with hatch diagnostics from the requested branch.
+    pub fn diagnostics_for_branch(&self, branch: usize) -> impl Iterator<Item = &Diagnostic> {
+        let alternative = if branch == 0 {
+            None
+        } else {
+            self.branch_geometry(branch)
+        };
+        self.diagnostics
+            .iter()
+            .filter(move |diagnostic| {
+                alternative.is_none() || !topology::hatching::is_hatch_diagnostic(diagnostic)
+            })
+            .chain(
+                alternative
+                    .into_iter()
+                    .flat_map(|geometry| &geometry.hatch_diagnostics),
+            )
+    }
 }
 
 #[derive(Debug, Clone, Copy)]

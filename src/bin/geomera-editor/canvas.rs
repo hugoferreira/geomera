@@ -295,6 +295,10 @@ fn draw_geometry(
 ) -> usize {
     let outline = Stroke::new(2.0, tokens.accent.default);
     let guide = Stroke::new(1.25, tokens.text.muted);
+    let hatch = Stroke::new(1.0, tokens.text.muted.gamma_multiply(0.7));
+    for segment in geomera::hatch_strokes(geometry, 3.0 / transform.scale) {
+        painter.line_segment(segment.map(|point| transform.to_screen(point)), hatch);
+    }
     let stroke = |construction| if construction { guide } else { outline };
     for line in geometry
         .lines

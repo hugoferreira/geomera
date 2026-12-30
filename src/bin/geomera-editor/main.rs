@@ -104,22 +104,36 @@ impl Editor {
     }
 
     fn publish_preview(&mut self, revision: u64, preview: Preview) {
-        let (diagnostics, severity) = match &preview {
-            Ok((report, _)) if report.status.is_feasible() => {
-                (&report.diagnostics[..], Severity::Warning)
-            }
-            Ok((report, _)) => (&report.diagnostics[..], Severity::Error),
-            Err(diagnostic) => (std::slice::from_ref(diagnostic), Severity::Error),
+        self.preview = Some((revision, preview));
+        self.update_source_diagnostics();
+    }
+
+    fn update_source_diagnostics(&self) {
+        let Some((revision, preview)) = &self.preview else {
+            return;
+        };
+        if *revision != self.source.version() {
+            return;
+        }
+        let (diagnostics, severity) = match preview {
+            Ok((report, _)) => (
+                report.diagnostics_for_branch(self.branch).collect(),
+                if report.status.is_feasible() {
+                    Severity::Warning
+                } else {
+                    Severity::Error
+                },
+            ),
+            Err(diagnostic) => (vec![diagnostic], Severity::Error),
         };
         let markers = diagnostics
-            .iter()
+            .into_iter()
             .filter_map(|diagnostic| {
                 let line = diagnostic.line?.checked_sub(1)?;
                 Some(SourceDiagnostic::new(line, severity, &diagnostic.message).source("Geomera"))
             })
             .collect();
         let _ = self.source.set_diagnostics(None, markers);
-        self.preview = Some((revision, preview));
     }
 
     fn current_report(&self) -> Option<&SolveReport> {
@@ -145,14 +159,7 @@ impl Editor {
     }
 
     fn geometry(&self) -> Option<&Geometry> {
-        Self::branch_geometry(self.current_report()?, self.branch)
-    }
-
-    fn branch_geometry(report: &SolveReport, branch: usize) -> Option<&Geometry> {
-        match branch {
-            0 => report.geometry.as_ref(),
-            branch => report.alternatives.get(branch - 1),
-        }
+        self.current_report()?.branch_geometry(self.branch)
     }
 
     fn busy(&self) -> bool {
@@ -222,7 +229,7 @@ impl Editor {
         // Borrow the preview separately so the view can keep its pan and zoom state.
         let geometry = self.preview.as_ref().and_then(|(_, preview)| {
             let (report, _) = preview.as_ref().ok()?;
-            Self::branch_geometry(report, self.branch)
+            report.branch_geometry(self.branch)
         });
         if let Some(entity) = self.view.show(ui, geometry, selection, interactive) {
             self.reveal_entity(entity);

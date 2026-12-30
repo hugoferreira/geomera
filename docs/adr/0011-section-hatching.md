@@ -2,7 +2,9 @@
 
 ## Status
 
-Proposed. Region selection, hatch layout, and export are pending.
+Proposed. Region selection, shared clipping, preview, SVG and DXF strokes,
+and CAD sketch JSON metadata are implemented. Native DXF hatch entities
+remain under consideration.
 
 ## Context
 
@@ -26,14 +28,13 @@ diagnostic on the hatch entry. Keep the sketch geometry available in that
 case. If several entries select one profile, identical specifications
 coalesce and conflicting specifications get a diagnostic.
 
-Start with parallel, thin strokes and one default diagonal pattern. Measure
-angle from the sketch X axis with the existing clockwise-positive
-convention. Measure spacing perpendicular to the strokes in sketch units.
-Allow explicit angle and spacing when the default obscures a narrow region
-or adjoining regions need distinct patterns. Anchor the pattern in sketch
-coordinates so panning and zooming preserve its phase. Reserve source
-spelling for grammar review before implementation.
-[Language principles](../language.md#design-principles)
+Use parallel, thin strokes at 45° clockwise from the sketch X axis, with
+2 mm of perpendicular spacing converted to sketch units. A row
+`hatch Wall` uses both defaults. Add `angle`, `spacing`, or both when
+needed. Each setting can appear once, in either order. Angles 180° apart
+describe the same stroke family. Anchor the pattern in sketch coordinates
+so panning and zooming preserve its phase.
+[Source syntax](../language.md#section-hatching)
 
 Use a shared layout pass to clip the pattern to the outer boundary and
 subtract that profile's holes. A nested island receives hatching when its
@@ -70,5 +71,9 @@ common scaling across views are separate drawing presentation work.
 - Pan and zoom the editor, then compare fixed-scale SVG and DXF outputs.
   Check clipping, pattern direction and phase, annotation readability, and
   the typed JSON references for the selected branch.
-- Solve and export with hatching enabled and disabled. Compare the
-  geometry, profile topology, and degrees of freedom.
+- Solve and export with and without hatch rows. Compare geometry, profile
+  topology, and degrees of freedom. Check that the editor and CLI report
+  hatch diagnostics for the selected branch, and that MCP export preserves
+  its artifact when returning hatch diagnostics.
+  [Clipping tests](../../tests/hatching.rs) ·
+  [CLI and MCP tests](../../tests/interfaces.rs)

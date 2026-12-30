@@ -373,10 +373,12 @@ impl<'a> Graph<'a> {
                 .collect(),
             render: sketch.render,
             dimension_annotations: sketch.dimension_annotations.clone(),
+            hatch_regions: Vec::new(),
+            hatch_diagnostics: Vec::new(),
             profiles: Vec::new(),
             point_vertices: Vec::new(),
         };
-        let (profiles, diagnostics) = topology::profiles(&geometry, self.point_vertices);
+        let (profiles, mut diagnostics) = topology::profiles(&geometry, self.point_vertices);
         if self
             .point_vertices
             .iter()
@@ -387,6 +389,11 @@ impl<'a> Graph<'a> {
             geometry.point_vertices = self.point_vertices.to_vec();
         }
         geometry.profiles = profiles;
+        let (hatch_regions, hatch_diagnostics) =
+            topology::hatching::resolve(&geometry, &sketch.hatch_annotations);
+        geometry.hatch_regions = hatch_regions;
+        diagnostics.extend(hatch_diagnostics.iter().cloned());
+        geometry.hatch_diagnostics = hatch_diagnostics;
         (geometry, diagnostics)
     }
 }

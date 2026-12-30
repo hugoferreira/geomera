@@ -202,7 +202,25 @@ fn call(id: &Value, params: &Value) -> Value {
     let report = geomera::solve(&sketch);
     if let Some((format, branch)) = export {
         return match artifact(&sketch, &report, format, branch) {
-            Ok(data) => content(id, data, false),
+            Ok(data) => {
+                let diagnostics = report
+                    .branch_geometry(branch)
+                    .map_or(&[][..], |geometry| &geometry.hatch_diagnostics);
+                if diagnostics.is_empty() {
+                    content(id, data, false)
+                } else {
+                    result(
+                        id,
+                        json!({
+                            "content": [
+                                {"type": "text", "text": data},
+                                {"type": "text", "text": json!({"diagnostics": diagnostics}).to_string()}
+                            ],
+                            "isError": false
+                        }),
+                    )
+                }
+            }
             Err(_) if !report.status.is_feasible() => {
                 content(id, report_json(&report).to_string(), true)
             }

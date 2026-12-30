@@ -256,5 +256,25 @@ solved measurements and add no constraints.
 Explicit rows can measure hidden construction geometry. Automatic
 dimensions follow the visibility of the underlying entities.
 
+### Section hatching
+
+Use a `hatch` row under `render` to mark a material profile. Name any
+line, arc, or circle on its outer boundary. Hatching follows that
+boundary and leaves enclosed holes clear. Select a nested island
+separately if it also represents material.
+
+```geomera
+    render
+        hatch Wall
+        hatch Flange angle -45 spacing 3
+```
+
+The default is 45° clockwise and 2 mm of perpendicular spacing, converted
+to sketch units. Give `angle` in degrees and `spacing` in sketch units.
+Either setting can be omitted, and the settings may appear in either
+order. Hatching follows the selected solution branch and adds no solver
+constraints. The [section hatching example](../examples/section-hatching.geom)
+shows a profile with a recess, a bore, and an unhatched nested island.
+
 See [topology](solver.md#topology) for how connected curves and nested
 boundaries become profiles.

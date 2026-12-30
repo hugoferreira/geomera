@@ -219,6 +219,99 @@ fn angular_rows_export_typed_measurements() {
 }
 
 #[test]
+fn hatch_diagnostics_follow_the_requested_branch_in_cli_and_mcp() {
+    let source = "sketch parts
+    point P
+    circle Rim, Hole
+    constrain
+        P.y = 0
+        distance origin P = 10
+        fix Rim = (10, 0) radius 4
+        Hole.center = P
+        Hole.radius = 2
+    render
+        hatch Hole
+";
+    let solve = run(&["solve", "--json", "-"], source);
+    assert!(solve.status.success());
+    let json: Value = serde_json::from_slice(&solve.stdout).unwrap();
+    let report = &json["report"];
+    let alternatives = report["alternatives"].as_array().unwrap();
+    let invalid_branch = std::iter::once(&report["geometry"])
+        .chain(alternatives)
+        .position(|geometry| geometry["hatch_diagnostics"].is_array())
+        .expect("find the branch where Hole is inside Rim");
+    let branch = invalid_branch.to_string();
+    let svg = run(
+        &["export", "-", "--format", "svg", "--branch", &branch],
+        source,
+    );
+    assert!(svg.status.success());
+    assert!(
+        !String::from_utf8(svg.stdout.clone())
+            .unwrap()
+            .contains("class=\"hatching\"")
+    );
+    assert!(
+        String::from_utf8(svg.stderr)
+            .unwrap()
+            .contains("hatch selector is on a hole")
+    );
+
+    let valid_branch = if invalid_branch == 0 { "1" } else { "0" };
+    let valid = run(
+        &["export", "-", "--format", "svg", "--branch", valid_branch],
+        source,
+    );
+    assert!(valid.status.success());
+    assert!(
+        String::from_utf8(valid.stdout)
+            .unwrap()
+            .contains("class=\"hatching\"")
+    );
+    assert!(
+        !String::from_utf8(valid.stderr)
+            .unwrap()
+            .contains("hatch selector")
+    );
+    let cad = run(
+        &[
+            "export",
+            "-",
+            "--format",
+            "cad-json",
+            "--branch",
+            valid_branch,
+        ],
+        source,
+    );
+    let cad: Value = serde_json::from_slice(&cad.stdout).unwrap();
+    assert_eq!(
+        cad["sketch"]["hatch_annotations"][0]["boundary"],
+        json!({"kind": "circle", "index": 1})
+    );
+    assert_eq!(cad["geometry"]["hatch_regions"][0]["spacing"], 2.0);
+
+    let request = json!({"jsonrpc": "2.0", "id": "hatch", "method": "tools/call", "params": {
+        "name": "export_sketch",
+        "arguments": {"source": source, "format": "svg", "branch": invalid_branch}
+    }});
+    let initialize = json!({"jsonrpc": "2.0", "id": "init", "method": "initialize", "params": {
+        "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "test", "version": "0.1"}
+    }});
+    let initialized = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+    let input = format!("{initialize}\n{initialized}\n{request}\n");
+    let mcp = run(&["mcp"], &input);
+    let stdout = String::from_utf8(mcp.stdout).unwrap();
+    let message: Value = serde_json::from_str(stdout.lines().last().unwrap()).unwrap();
+    assert_eq!(message["result"]["isError"], false);
+    let content = message["result"]["content"].as_array().unwrap();
+    assert_eq!(content[0]["text"].as_str().unwrap().as_bytes(), svg.stdout);
+    let extra: Value = serde_json::from_str(content[1]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(extra["diagnostics"][0]["code"], "hatch_region");
+}
+
+#[test]
 fn mcp_initializes_lists_tools_and_calls_them_over_stdio() {
     let input = [
         json!({"jsonrpc": "2.0", "id": "init", "method": "initialize", "params": {
