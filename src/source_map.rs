@@ -78,6 +78,13 @@ pub struct ConstraintInsertion {
     pub row_indent: usize,
 }
 
+#[derive(Debug, Clone, Default)]
+pub(crate) struct SketchMobility {
+    pub points: Vec<[bool; 2]>,
+    pub circles: Vec<[bool; 3]>,
+    pub arc_sweeps: Vec<bool>,
+}
+
 /// Links from source declarations and their entity references to the validated sketch.
 #[derive(Debug, Default)]
 pub struct SourceMap {
@@ -88,7 +95,7 @@ pub struct SourceMap {
     point_positions: HashMap<usize, PointPositionSource>,
     soft_origins: HashMap<usize, SourceSpan>,
     pub(crate) constraint_insertion: Option<ConstraintInsertion>,
-    pub(crate) point_mobility: Vec<[bool; 2]>,
+    pub(crate) mobility: SketchMobility,
 }
 
 impl SourceMap {
@@ -165,7 +172,25 @@ impl SourceMap {
 
     /// Axes with motion in the local hard-equality null space of the preview.
     pub fn point_mobility(&self, point: usize) -> [bool; 2] {
-        self.point_mobility.get(point).copied().unwrap_or_default()
+        self.mobility.points.get(point).copied().unwrap_or_default()
+    }
+
+    /// Whether a circle's center X, center Y, and radius can vary locally.
+    pub fn circle_mobility(&self, circle: usize) -> [bool; 3] {
+        self.mobility
+            .circles
+            .get(circle)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// Whether an arc's sweep can vary locally.
+    pub fn arc_sweep_mobility(&self, arc: usize) -> bool {
+        self.mobility
+            .arc_sweeps
+            .get(arc)
+            .copied()
+            .unwrap_or_default()
     }
 
     pub(crate) fn map_constraint(

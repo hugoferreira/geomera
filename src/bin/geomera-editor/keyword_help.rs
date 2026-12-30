@@ -8,15 +8,11 @@ use geomera::{GridShape, Units, source_keywords, source_properties};
 
 pub(super) struct KeywordHelp {
     ctx: Context,
-    completion: WordCompletion,
 }
 
 impl KeywordHelp {
     pub fn new(ctx: &Context) -> Self {
-        Self {
-            ctx: ctx.clone(),
-            completion: WordCompletion::default(),
-        }
+        Self { ctx: ctx.clone() }
     }
 }
 
@@ -25,20 +21,8 @@ impl AssistProvider for KeywordHelp {
         "Geomera source assist".into()
     }
 
-    fn trigger_characters(&self) -> Vec<char> {
-        vec!['.']
-    }
-
-    fn complete(&mut self, request: &Request, reply: Reply<Vec<CompletionItem>>) {
-        if reply.is_cancelled() {
-            return;
-        }
-        let items = self.completions(request);
-        let has_items = !items.is_empty();
-        reply.deliver(items);
-        if has_items {
-            self.ctx.request_repaint();
-        }
+    fn complete_while_typing(&self) -> bool {
+        false
     }
 
     fn hover(&mut self, request: &Request, reply: Reply<Option<Hover>>) {
@@ -57,63 +41,61 @@ impl AssistProvider for KeywordHelp {
     }
 }
 
-impl KeywordHelp {
-    fn completions(&mut self, request: &Request) -> Vec<CompletionItem> {
-        if request.version != request.state.version() {
-            return Vec::new();
-        }
-        let line = request.state.lines(request.at.line, request.at.line + 1);
-        let before_cursor = &line[..byte_at(&line, request.at.col)];
-        if before_cursor.contains('#') {
-            return Vec::new();
-        }
-        let start = word_start(before_cursor);
-        let (before_word, prefix) = before_cursor.split_at(start);
-
-        if let Some(receiver) = before_word.strip_suffix('.') {
-            let name = &receiver[word_start(receiver)..];
-            if name.starts_with(|ch: char| ch.is_ascii_alphabetic() || ch == '_') {
-                return language_items(source_properties(), prefix, ItemKind::Field);
-            }
-            return Vec::new();
-        }
-
-        if prefix.is_empty() && request.trigger != Trigger::Explicit {
-            return Vec::new();
-        }
-        if before_word.trim() == "units" {
-            return language_items(
-                Units::ALL.into_iter().map(|unit| unit.to_string()),
-                prefix,
-                ItemKind::Constant,
-            );
-        }
-        let mut words = before_word.split_whitespace();
-        if words.next() == Some("grid")
-            && words
-                .next()
-                .is_some_and(|spacing| spacing.parse::<f64>().is_ok())
-            && words.next().is_none()
-        {
-            return language_items(
-                GridShape::ALL.into_iter().map(GridShape::spelling),
-                prefix,
-                ItemKind::Keyword,
-            );
-        }
-
-        let mut items = language_items(source_keywords(), prefix, ItemKind::Keyword);
-        let (words, reply) = reply_here(request);
-        self.completion.complete(request, reply);
-        items.extend(
-            words
-                .take()
-                .into_iter()
-                .flatten()
-                .filter(|item| !source_keywords().any(|keyword| keyword == item.label)),
-        );
-        items
+pub(super) fn completions(request: &Request) -> Vec<CompletionItem> {
+    if request.version != request.state.version() {
+        return Vec::new();
     }
+    let line = request.state.lines(request.at.line, request.at.line + 1);
+    let before_cursor = &line[..byte_at(&line, request.at.col)];
+    if before_cursor.contains('#') {
+        return Vec::new();
+    }
+    let start = word_start(before_cursor);
+    let (before_word, prefix) = before_cursor.split_at(start);
+
+    if let Some(receiver) = before_word.strip_suffix('.') {
+        let name = &receiver[word_start(receiver)..];
+        if name.starts_with(|ch: char| ch.is_ascii_alphabetic() || ch == '_') {
+            return language_items(source_properties(), prefix, ItemKind::Field);
+        }
+        return Vec::new();
+    }
+
+    if prefix.is_empty() && request.trigger != Trigger::Explicit {
+        return Vec::new();
+    }
+    if before_word.trim() == "units" {
+        return language_items(
+            Units::ALL.into_iter().map(|unit| unit.to_string()),
+            prefix,
+            ItemKind::Constant,
+        );
+    }
+    let mut words = before_word.split_whitespace();
+    if words.next() == Some("grid")
+        && words
+            .next()
+            .is_some_and(|spacing| spacing.parse::<f64>().is_ok())
+        && words.next().is_none()
+    {
+        return language_items(
+            GridShape::ALL.into_iter().map(GridShape::spelling),
+            prefix,
+            ItemKind::Keyword,
+        );
+    }
+
+    let mut items = language_items(source_keywords(), prefix, ItemKind::Keyword);
+    let (words, reply) = reply_here(request);
+    WordCompletion::default().complete(request, reply);
+    items.extend(
+        words
+            .take()
+            .into_iter()
+            .flatten()
+            .filter(|item| !source_keywords().any(|keyword| keyword == item.label)),
+    );
+    items
 }
 
 fn word_start(text: &str) -> usize {
@@ -165,9 +147,7 @@ mod tests {
             at: Pos::new(line, text.chars().count()),
             trigger,
         };
-        let (answer, reply) = reply_here(&request);
-        KeywordHelp::new(&Context::default()).complete(&request, reply);
-        answer.take().unwrap()
+        completions(&request)
     }
 
     #[test]

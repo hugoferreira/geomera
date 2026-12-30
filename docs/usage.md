@@ -112,11 +112,15 @@ solves again. On a narrow window,
 switch between **Source** and **Preview** using the workspace tabs. On a wider
 window, drag the divider to resize the panes. Use Ctrl+F, or Command+F on macOS,
 to find text in **Source**, which also supports replace, undo, and folding by
-indentation. Type a keyword prefix to see completions and press Tab to accept
-the selected item. Type a dot after an entity name for property completions.
-Pause over a highlighted keyword for a short explanation and an example.
-Hover over a gutter marker or open **Diagnostics** in the status bar to
-see solver messages.
+indentation. Type a keyword prefix for suggestions or press Ctrl+Space
+to open the completion list. Use the wheel or scrollbar to browse, the
+arrow keys or Page Up and Page Down to select, and Tab or Enter to accept.
+Type a dot after an entity name for property completions. Hover over a
+keyword or property for an example. Open **Diagnostics** in the status
+bar for explanations and links to affected source lines. Click the
+degrees-of-freedom count to see which points, circle sizes or centers,
+and arc sweeps can still vary near the current solution. Some movements
+are linked.
 
 Use **Grid** in the top toolbar to show **Lines**, **Points**, or **Off**.
 **Grid opacity** starts at 50% and applies to lines and points for the current

@@ -206,7 +206,7 @@ pub(super) fn refine(
     sketch: &Sketch,
     report: &SolveReport,
     cancelled: &impl Fn() -> bool,
-) -> Option<(SolveReport, Vec<[bool; 2]>)> {
+) -> Option<(SolveReport, SketchMobility)> {
     if cancelled()
         || !report.status.is_feasible()
         || previous.has_grid_constraints()
@@ -350,7 +350,7 @@ fn assemble_report(
     mut candidates: Vec<Candidate<'_>>,
     previous_status: SolveStatus,
     cancelled: &impl Fn() -> bool,
-) -> Option<(SolveReport, Vec<[bool; 2]>)> {
+) -> Option<(SolveReport, SketchMobility)> {
     let mut uncovered = candidates
         .iter()
         .map(|candidate| candidate.origin)
@@ -365,7 +365,7 @@ fn assemble_report(
     );
     let mut values = Vec::new();
     let max_residual = graph.checked_geometry(&geometry, &mut values)?.hard_max;
-    let mut mobility = Vec::new();
+    let mut mobility = SketchMobility::default();
     let (rank_count, mut diagnostics) = rank(graph, &values, Some(&mut mobility));
     diagnostics.extend(derived);
     let degrees = values.len() - rank_count;

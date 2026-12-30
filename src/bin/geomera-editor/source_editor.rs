@@ -22,11 +22,13 @@ pub(super) fn draft(source: &EditorState) -> EditorState {
 }
 
 pub(super) fn show(ui: &mut egui::Ui, source: &EditorState, editing: bool) -> EditorOutput {
-    CodeEditor::new()
-        .label("Sketch source")
-        .status(false)
-        .assist(editing)
-        .show(ui, source)
+    super::completion_menu::show(ui, source, editing, |ui| {
+        CodeEditor::new()
+            .label("Sketch source")
+            .status(false)
+            .assist(false)
+            .show(ui, source)
+    })
 }
 
 #[cfg(test)]

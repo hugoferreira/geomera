@@ -1,4 +1,4 @@
-use super::{Editor, canvas, icons::Icon};
+use super::{Editor, canvas, feedback, icons::Icon, links};
 use eframe::egui::{self, Align, Frame, Layout, Margin, RichText, Ui, Vec2};
 use egui_pop_core::theme::Tokens;
 use geomera::{Diagnostic, SolveStatus};
@@ -60,7 +60,9 @@ impl Editor {
         egui::Panel::bottom("workspace-status")
             .frame(bar_frame(&tokens))
             .show(ui, |ui| self.workspace_status(ui, &tokens));
-        if self.workspace.diagnostics_open && self.diagnostic_count() > 0 {
+        if self.workspace.diagnostics_open
+            && (self.diagnostic_count() > 0 || self.free_motion().is_some())
+        {
             egui::Panel::bottom("diagnostics")
                 .frame(bar_frame(&tokens))
                 .show(ui, |ui| self.diagnostics_panel(ui, &tokens));
@@ -316,6 +318,7 @@ impl Editor {
         match self.status_preview() {
             Some(Ok((report, _))) => report
                 .diagnostics_for_branch(self.status_branch().min(report.alternatives.len()))
+                .filter(|item| item.code != "underdetermined")
                 .collect(),
             Some(Err(problem)) => vec![problem],
             None => Vec::new(),
@@ -371,7 +374,15 @@ impl Editor {
         });
     }
 
-    fn solve_status(&self, ui: &mut Ui, tokens: &Tokens) {
+    fn free_motion(&self) -> Option<(usize, &geomera::Geometry, &geomera::SourceMap)> {
+        let Some(Ok((report, map))) = self.status_preview() else {
+            return None;
+        };
+        let count = report.degrees_of_freedom.filter(|&count| count > 0)?;
+        Some((count, report.geometry.as_ref()?, map))
+    }
+
+    fn solve_status(&mut self, ui: &mut Ui, tokens: &Tokens) {
         let preview = self.status_preview();
         let showing_last =
             self.drag.is_none() && self.geometry().is_some() && self.current_geometry().is_none();
@@ -396,18 +407,26 @@ impl Editor {
         };
         let (label, color) = match report.status {
             SolveStatus::Solved => ("Solved", tokens.status.success),
-            SolveStatus::Underdetermined => ("Underdetermined", tokens.status.warning),
-            SolveStatus::Inconsistent => ("Inconsistent", tokens.status.danger),
-            SolveStatus::Unresolved => ("Unresolved", tokens.status.danger),
+            SolveStatus::Underdetermined => ("Can still move", tokens.status.warning),
+            SolveStatus::Inconsistent => ("Constraints conflict", tokens.status.danger),
+            SolveStatus::Unresolved => ("No solution found", tokens.status.danger),
         };
         ui.label(RichText::new(label).strong().color(color));
         if showing_last {
             ui.weak("Last solved drawing");
         }
-        if let Some(degrees) = report.degrees_of_freedom {
-            ui.label(format!("{degrees} DoF"))
-                .on_hover_text("Degrees of freedom");
-        }
+        let show_movement = self.free_motion().is_some_and(|(count, geometry, map)| {
+            let title = if count == 1 { "1 degree of freedom".into() } else { format!("{count} degrees of freedom") };
+            ui.add(egui::Button::new(title).frame_when_inactive(false))
+                .on_hover_ui(|ui| {
+                    ui.set_max_width(350.0);
+                    ui.label("Each degree of freedom is one independent way the sketch can vary near this solution. The solver counts motions allowed by equality constraints. Limits can restrict them further.");
+                    for detail in feedback::movement_details(geometry, map).iter().take(4) {
+                        ui.label(detail);
+                    }
+                    ui.weak("Click to see what can move.");
+                }).clicked()
+        });
         let displayed = if showing_last {
             self.branch
         } else {
@@ -432,14 +451,31 @@ impl Editor {
                 .truncate(),
             );
         }
+        if show_movement {
+            self.workspace.diagnostics_open = !self.workspace.diagnostics_open;
+        }
     }
 
-    fn diagnostics_panel(&self, ui: &mut Ui, tokens: &Tokens) {
-        ui.label(RichText::new("Diagnostics").strong());
+    fn diagnostics_panel(&mut self, ui: &mut Ui, tokens: &Tokens) {
+        let mut jump = None;
         egui::ScrollArea::vertical()
             .auto_shrink([false, true])
-            .max_height(95.0)
+            .max_height(148.0)
             .show(ui, |ui| {
+                if let Some((count, geometry, map)) = self.free_motion() {
+                    let title = if count == 1 {
+                        "1 degree of freedom".into()
+                    } else {
+                        format!("{count} degrees of freedom")
+                    };
+                    ui.strong(title);
+                    ui.label(
+                        "These local motions may be linked. Limits can restrict them further.",
+                    );
+                    for detail in feedback::movement_details(geometry, map) {
+                        ui.label(detail);
+                    }
+                }
                 if let Some(error) = &self.file_error {
                     ui.colored_label(tokens.status.danger, error);
                 }
@@ -452,9 +488,51 @@ impl Editor {
                     tokens.status.danger
                 };
                 for diagnostic in self.preview_diagnostics() {
-                    ui.colored_label(color, diagnostic.to_string());
+                    ui.horizontal_wrapped(|ui| {
+                        if let Some(line) = diagnostic.line
+                            && let Some(index) = line.checked_sub(1)
+                            && ui.link(format!("Line {line}")).clicked()
+                        {
+                            jump = Some(index);
+                        }
+                        ui.colored_label(color, &diagnostic.message);
+                    });
+                    if let Some(hint) = feedback::hint(diagnostic) {
+                        ui.weak(hint);
+                    }
+                    if diagnostic.code == "invalid_source"
+                        && let Some(line) = diagnostic.line.and_then(|line| line.checked_sub(1))
+                    {
+                        let source = self
+                            .drag
+                            .as_ref()
+                            .map_or(&self.source, |drag| &drag.edit.draft);
+                        let text = source.lines(line, line + 1);
+                        let first = text.len() - text.trim_start().len();
+                        if let Some(help) = geomera::source_keyword_help(&text, first) {
+                            ui.label(RichText::new(help.example).monospace().weak());
+                        }
+                    }
                 }
             });
+        if let Some(line) = jump {
+            let source = self
+                .drag
+                .as_ref()
+                .map_or(&self.source, |drag| &drag.edit.draft);
+            let text = source.lines(line, line + 1);
+            let end = text.split('#').next().unwrap_or_default().trim_end().len();
+            let start = end.saturating_sub(text[..end].trim_start().len());
+            links::reveal(
+                source,
+                &geomera::SourceSpan {
+                    line,
+                    bytes: start..end,
+                },
+            );
+            self.workspace.reveal_source();
+            source.request_focus();
+        }
     }
 }
 

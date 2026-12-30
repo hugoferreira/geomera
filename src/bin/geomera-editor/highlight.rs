@@ -57,6 +57,22 @@ fn highlight_line(line: &str) -> Runs {
                 bytes,
                 kind: Kind::Comment,
             },
+            geomera::SourceHighlight::Declaration(bytes) => Run {
+                bytes,
+                kind: Kind::Type,
+            },
+            geomera::SourceHighlight::Number(bytes) => Run {
+                bytes,
+                kind: Kind::Number,
+            },
+            geomera::SourceHighlight::Property(bytes) => Run {
+                bytes,
+                kind: Kind::Function,
+            },
+            geomera::SourceHighlight::Operator(bytes) => Run {
+                bytes,
+                kind: Kind::Operator,
+            },
         })
         .collect::<Vec<_>>()
         .into()

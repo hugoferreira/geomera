@@ -1,5 +1,7 @@
 mod canvas;
+mod completion_menu;
 mod constraint_overlay;
+mod feedback;
 mod highlight;
 mod icon_study;
 mod icons;
@@ -209,7 +211,17 @@ impl Editor {
             .into_iter()
             .filter_map(|diagnostic| {
                 let line = diagnostic.line?.checked_sub(1)?;
-                Some(SourceDiagnostic::new(line, severity, &diagnostic.message).source("Geomera"))
+                let text = source.lines(line, line + 1);
+                let code = text.split('#').next().unwrap_or_default().trim_end();
+                let indent = code.len() - code.trim_start().len();
+                let columns = code[..indent].chars().count()..code.chars().count();
+                let marker =
+                    SourceDiagnostic::new(line, severity, &diagnostic.message).source("Geomera");
+                Some(if columns.is_empty() {
+                    marker
+                } else {
+                    marker.columns(columns.start, columns.end)
+                })
             })
             .collect();
         let _ = source.set_diagnostics(None, markers);

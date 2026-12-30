@@ -1,4 +1,5 @@
 use super::*;
+use crate::source_map::SketchMobility;
 use planar::PointRef;
 use smallvec::SmallVec;
 use std::borrow::Cow;
@@ -798,7 +799,7 @@ fn eliminate(matrix: &mut [f64], rhs: &mut [f64]) -> bool {
 fn rank(
     graph: &Graph<'_>,
     x: &[f64],
-    point_mobility: Option<&mut Vec<[bool; 2]>>,
+    mobility: Option<&mut SketchMobility>,
 ) -> (usize, Vec<Diagnostic>) {
     let mut basis: Vec<Vec<f64>> = Vec::new();
     let mut diagnostics = Vec::new();
@@ -844,18 +845,23 @@ fn rank(
             ));
         }
     }
-    if let Some(axes) = point_mobility {
-        if basis.len() == x.len() {
-            axes.resize(graph.sketch.points.len(), [false; 2]);
-        } else {
-            let axis_can_move = |column: usize| {
-                basis.iter().map(|row| row[column].powi(2)).sum::<f64>() < 1.0 - 1e-7
-            };
-            axes.extend(
-                (0..graph.sketch.points.len())
-                    .map(|point| [2 * point, 2 * point + 1].map(axis_can_move)),
-            );
-        }
+    if let Some(axes) = mobility {
+        let can_move = |column: usize| {
+            basis.len() < x.len()
+                && basis.iter().map(|row| row[column].powi(2)).sum::<f64>() < 1.0 - 1e-7
+        };
+        axes.points = (0..graph.sketch.points.len())
+            .map(|point| [2 * point, 2 * point + 1].map(can_move))
+            .collect();
+        axes.circles = (0..graph.sketch.circles.len())
+            .map(|circle| {
+                let start = graph.sketch.circle_offset(circle);
+                [start, start + 1, start + 2].map(can_move)
+            })
+            .collect();
+        axes.arc_sweeps = (0..graph.sketch.arcs.len())
+            .map(|arc| can_move(graph.sketch.arc_offset(arc)))
+            .collect();
     }
     (basis.len(), diagnostics)
 }
@@ -979,18 +985,18 @@ pub fn solve(sketch: &Sketch) -> SolveReport {
 fn solve_until(
     sketch: &Sketch,
     cancelled: &impl Fn() -> bool,
-    point_mobility: Option<&mut Vec<[bool; 2]>>,
+    mobility: Option<&mut SketchMobility>,
 ) -> Option<SolveReport> {
     if sketch.has_grid_constraints() {
-        return lattice::solve(sketch, cancelled, point_mobility);
+        return lattice::solve(sketch, cancelled, mobility);
     }
-    solve_continuous(sketch, cancelled, point_mobility, None, &[])
+    solve_continuous(sketch, cancelled, mobility, None, &[])
 }
 
 fn solve_continuous(
     sketch: &Sketch,
     cancelled: &impl Fn() -> bool,
-    point_mobility: Option<&mut Vec<[bool; 2]>>,
+    mobility: Option<&mut SketchMobility>,
     hint: Option<&Geometry>,
     pins: &[(PointRef, Position)],
 ) -> Option<SolveReport> {
@@ -1092,7 +1098,7 @@ fn solve_continuous(
     }
     candidates.sort_by(|a, b| a.1.total_cmp(&b.1));
     let (x, _) = &candidates[0];
-    let (equality_rank, mut diagnostics) = rank(&graph, x, point_mobility);
+    let (equality_rank, mut diagnostics) = rank(&graph, x, mobility);
     let degrees = x.len() - equality_rank;
     let (geometry, topology_diagnostics) = graph.geometry(x, pins, None);
     diagnostics.extend(topology_diagnostics);

@@ -212,11 +212,11 @@ impl Keyword {
                 "Measure the length along a segment or circular arc.",
             ),
             Self::Distance => (
-                "distance A B = 10",
+                "distance A B = 10\ndistance A B along x_axis = 8",
                 "Measure a distance between points, a signed offset from a line, or a projection along a direction.",
             ),
             Self::Angle => (
-                "angle AB CD = 30",
+                "angle AB CD = 30\nangle Edge Cap at P = -90",
                 "Measure a turn in degrees. Positive angles turn clockwise. In a hatch row, angle sets the stroke direction.",
             ),
             Self::Gap => (
@@ -436,6 +436,10 @@ pub(super) fn tokens(mut text: &str) -> impl Iterator<Item = (Token<'_>, Range<u
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SourceHighlight {
     Keyword(Range<usize>),
+    Declaration(Range<usize>),
+    Number(Range<usize>),
+    Property(Range<usize>),
+    Operator(Range<usize>),
     Comment(Range<usize>),
 }
 
@@ -459,34 +463,133 @@ pub fn source_properties() -> impl Iterator<Item = &'static str> {
 
 /// Find keyword help using the same source roles as syntax highlighting.
 pub fn source_keyword_help(line: &str, byte: usize) -> Option<SourceKeywordHelp> {
-    let (keyword, bytes) = keyword_spans(line)
+    let code = line.split('#').next().unwrap_or_default();
+    let (parts, spans): (Vec<_>, Vec<_>) = tokens(code).unzip();
+    if let Some((keyword, bytes)) = keyword_spans(&parts, &spans)
         .into_iter()
-        .find(|(_, bytes)| bytes.contains(&byte))?;
-    let (example, description) = keyword.help();
-    Some(SourceKeywordHelp {
-        bytes,
-        example,
-        description,
+        .find(|(_, bytes)| bytes.contains(&byte))
+    {
+        let (example, description) = match (parts.first(), keyword) {
+            (Some(Token::Word(Keyword::Hatch)), Keyword::Angle) => (
+                "hatch Wall angle 45 spacing 2",
+                "Set the hatch direction in degrees. Positive angles turn clockwise.",
+            ),
+            (
+                Some(Token::Word(Keyword::Dimension)),
+                Keyword::Length | Keyword::Distance | Keyword::Angle,
+            ) => (
+                "dimension length Edge above\ndimension distance A B along x_axis\ndimension angle Edge Cap at P",
+                "Choose a solved measurement to annotate in the drawing.",
+            ),
+            (Some(Token::Word(Keyword::Cutline)), Keyword::Left | Keyword::Right) => (
+                "cutline B Bottom Top left",
+                "Point both arrows to this side as you travel from the first point to the second.",
+            ),
+            _ => keyword.help(),
+        };
+        return Some(SourceKeywordHelp {
+            bytes,
+            example,
+            description,
+        });
+    }
+    parts.into_iter().zip(spans).find_map(|(token, bytes)| {
+        let (receiver, property) = Property::split(token.text())?;
+        let suffix = bytes.start + receiver.len() + 1..bytes.end;
+        if !suffix.contains(&byte) {
+            return None;
+        }
+        let (example, description) = match property {
+            Property::Center => (
+                "H.center = midpoint(A, B)",
+                "Use the center of a circle or arc as a point.",
+            ),
+            Property::Radius => ("H.radius = 5", "Measure or set the radius in sketch units."),
+            Property::Diameter => (
+                "H.diameter = 10",
+                "Measure or set the diameter across the circle or arc.",
+            ),
+            Property::Start => (
+                "P = Edge.start",
+                "Refer to the first endpoint of a line or arc.",
+            ),
+            Property::End => (
+                "P = Cap.end",
+                "Refer to the last endpoint of a line or arc.",
+            ),
+            Property::Sweep => (
+                "Cap.sweep = -90",
+                "Set or display an arc's sweep. Positive angles are clockwise.",
+            ),
+            Property::Support => (
+                "on P Cap.support",
+                "Use the full supporting circle or line beyond the drawn span.",
+            ),
+            Property::X => (
+                "P.x = 12",
+                "Measure or set the horizontal coordinate relative to the origin.",
+            ),
+            Property::Y => (
+                "P.y = 8",
+                "Measure or set the vertical coordinate relative to the origin.",
+            ),
+        };
+        Some(SourceKeywordHelp {
+            bytes: suffix,
+            example,
+            description,
+        })
     })
 }
 
 /// Highlight statement keywords without treating keyword-named operands as reserved.
 pub fn source_highlights(line: &str) -> impl Iterator<Item = SourceHighlight> {
-    keyword_spans(line)
+    use Keyword as K;
+    let (code, comment) = line
+        .split_once('#')
+        .map_or((line, None), |(code, _)| (code, Some(code.len())));
+    let (parts, spans): (Vec<_>, Vec<_>) = tokens(code).unzip();
+    let keywords = keyword_spans(&parts, &spans);
+    let head = usize::from(
+        matches!(parts.first(), Some(Token::Word(K::Construction)))
+            && !matches!(parts.get(1), Some(Token::Punct(Symbol::Equal))),
+    );
+    let operation = parts.get(head).copied();
+    let assignment = matches!(parts.get(head + 1), Some(Token::Punct(Symbol::Equal)));
+    let declares_many = !assignment && matches!(operation, Some(Token::Word(K::Point | K::Circle)));
+    let declares_one =
+        !assignment && matches!(operation, Some(Token::Word(K::Sketch | K::Line | K::Arc)));
+    parts
         .into_iter()
-        .map(|(_, range)| SourceHighlight::Keyword(range))
-        .chain(
-            line.find('#')
-                .map(|offset| SourceHighlight::Comment(offset..line.len())),
-        )
+        .zip(spans)
+        .enumerate()
+        .filter_map(move |(index, (token, bytes))| {
+            let spelling = token.text();
+            if keywords.iter().any(|(_, range)| *range == bytes) {
+                Some(SourceHighlight::Keyword(bytes))
+            } else if (declares_many && index > head || declares_one && index == head + 1)
+                && !matches!(token, Token::Punct(_))
+            {
+                Some(SourceHighlight::Declaration(bytes))
+            } else if spelling.parse::<f64>().is_ok_and(f64::is_finite) {
+                Some(SourceHighlight::Number(bytes))
+            } else if let Some((name, _)) = Property::split(spelling) {
+                Some(SourceHighlight::Property(
+                    bytes.start + name.len() + 1..bytes.end,
+                ))
+            } else if matches!(token, Token::Punct(_)) {
+                Some(SourceHighlight::Operator(bytes))
+            } else {
+                None
+            }
+        })
+        .chain(comment.map(|start| SourceHighlight::Comment(start..line.len())))
 }
 
-fn keyword_spans(line: &str) -> Vec<(Keyword, Range<usize>)> {
+fn keyword_spans(tokens: &[Token<'_>], spans: &[Range<usize>]) -> Vec<(Keyword, Range<usize>)> {
     use Keyword as K;
     use Token::{Punct, Word};
 
-    let code = line.split('#').next().unwrap_or_default();
-    let (tokens, spans): (Vec<_>, Vec<_>) = tokens(code).unzip();
     let mut marked = Vec::new();
     let mut mark = |index: usize| {
         if let Some(&Word(keyword)) = tokens.get(index) {
@@ -679,12 +782,39 @@ mod tests {
             [
                 SourceHighlight::Keyword(4..10),
                 SourceHighlight::Keyword(11..19),
+                SourceHighlight::Operator(23..24),
+                SourceHighlight::Number(24..25),
                 SourceHighlight::Comment(26..33)
             ]
         );
         assert_eq!(
             source_highlights("    distance = origin").collect::<Vec<_>>(),
-            [SourceHighlight::Keyword(15..21)]
+            [
+                SourceHighlight::Operator(13..14),
+                SourceHighlight::Keyword(15..21)
+            ]
+        );
+    }
+
+    #[test]
+    fn colors_declarations_properties_and_numbers_without_reserving_operand_names() {
+        let declaration = "    circle radius, Hole";
+        let names: Vec<_> = source_highlights(declaration)
+            .filter_map(|span| match span {
+                SourceHighlight::Declaration(bytes) => Some(&declaration[bytes]),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(names, ["radius", "Hole"]);
+        let line = "    Hole.radius=2.5 # Gap";
+        assert_eq!(
+            source_keyword_help(line, 10).unwrap().example,
+            "H.radius = 5"
+        );
+        assert!(
+            source_highlights(line).any(
+                |span| matches!(span, SourceHighlight::Number(bytes) if &line[bytes.start..bytes.end] == "2.5")
+            )
         );
     }
 

@@ -19,7 +19,7 @@ struct Assignment {
 
 struct Candidate {
     report: SolveReport,
-    mobility: Vec<[bool; 2]>,
+    mobility: SketchMobility,
     parameters: Vec<f64>,
     cost: f64,
     sites: Vec<Position>,
@@ -28,7 +28,7 @@ struct Candidate {
 pub(super) fn solve(
     sketch: &Sketch,
     cancelled: &impl Fn() -> bool,
-    point_mobility: Option<&mut Vec<[bool; 2]>>,
+    mobility_out: Option<&mut SketchMobility>,
 ) -> Option<SolveReport> {
     if cancelled() {
         return None;
@@ -75,7 +75,7 @@ pub(super) fn solve(
         .collect::<Option<Vec<_>>>()
     {
         let (trial, pins) = with_pins(&relaxed, &groups, &positions);
-        let mut mobility = Vec::new();
+        let mut mobility = SketchMobility::default();
         let mut report = solve_continuous(&trial, cancelled, Some(&mut mobility), None, &pins)?;
         if let Some(geometry) = &report.geometry {
             let graph = Graph::new(sketch, &vertices);
@@ -87,7 +87,7 @@ pub(super) fn solve(
             report
                 .alternatives
                 .retain(|branch| graph.checked_geometry(branch, &mut parameters).is_some());
-            if let Some(axes) = point_mobility {
+            if let Some(axes) = mobility_out {
                 *axes = mobility;
             }
         }
@@ -121,7 +121,7 @@ pub(super) fn solve(
             }
             tried += 1;
             let (trial, pins) = with_pins(&relaxed, &groups, &option.positions);
-            let mut mobility = Vec::new();
+            let mut mobility = SketchMobility::default();
             let mut report =
                 solve_continuous(&trial, cancelled, Some(&mut mobility), Some(hint), &pins)?;
             if let Some(geometry) = &report.geometry {
@@ -163,7 +163,7 @@ pub(super) fn solve(
                 .take(BRANCH_LIMIT - 1),
         );
     }
-    if let Some(axes) = point_mobility {
+    if let Some(axes) = mobility_out {
         *axes = selected.mobility;
     }
     discard_pin_warnings(&mut selected.report, &groups);

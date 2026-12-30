@@ -7,7 +7,7 @@ use std::collections::HashMap;
 pub struct PreviewSolver {
     cached: Option<(Sketch, Arc<SolveReport>)>,
     failed: Option<(Sketch, Arc<SolveReport>)>,
-    point_mobility: Vec<[bool; 2]>,
+    mobility: SketchMobility,
     current_feasible: bool,
 }
 
@@ -53,10 +53,9 @@ impl PreviewSolver {
                 if let Some((report, mobility)) = updated {
                     (Arc::new(report), Some(mobility))
                 } else {
-                    let mut point_mobility = Vec::new();
-                    let report =
-                        Arc::new(solve_until(&sketch, &cancelled, Some(&mut point_mobility))?);
-                    (report, Some(point_mobility))
+                    let mut mobility = SketchMobility::default();
+                    let report = Arc::new(solve_until(&sketch, &cancelled, Some(&mut mobility))?);
+                    (report, Some(mobility))
                 }
             }
         };
@@ -65,8 +64,8 @@ impl PreviewSolver {
         }
         self.current_feasible = report.status.is_feasible();
         if self.current_feasible {
-            if let Some(point_mobility) = new_mobility {
-                self.point_mobility = point_mobility;
+            if let Some(mobility) = new_mobility {
+                self.mobility = mobility;
             }
             self.cached = Some((sketch, Arc::clone(&report)));
             self.failed = None;
@@ -79,9 +78,9 @@ impl PreviewSolver {
     /// Attach local point mobility from the latest completed preview solve.
     pub fn populate_source_mobility(&self, map: &mut SourceMap) {
         if self.current_feasible {
-            map.point_mobility.clone_from(&self.point_mobility);
+            map.mobility.clone_from(&self.mobility);
         } else {
-            map.point_mobility.clear();
+            map.mobility = SketchMobility::default();
         }
     }
 }
