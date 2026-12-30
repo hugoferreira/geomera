@@ -1,6 +1,9 @@
+mod bezier;
 mod conics;
 pub(crate) mod hatching;
+mod polynomial;
 
+use bezier::Spline;
 use conics::{Conic, EllipseSpan, OpenConic, OpenKind};
 
 use super::*;
@@ -253,21 +256,22 @@ fn profiles(geometry: &Geometry) -> (Vec<Profile>, Vec<Diagnostic>) {
 
         let position = |vertex: usize| geometry.points[vertex].position;
         let curves: Vec<_> = path.iter().map(|edge| path_curve(geometry, edge)).collect();
-        let intersection = curves.iter().enumerate().any(|(i, &left)| {
-            curves.iter().enumerate().skip(i + 1).any(|(j, &right)| {
-                let mut joints = [Position::new(0.0, 0.0); 2];
-                let mut count = 0;
-                if j == i + 1 {
-                    joints[count] = position(points[j]);
-                    count += 1;
-                }
-                if i == 0 && j == points.len() - 1 {
-                    joints[count] = position(points[0]);
-                    count += 1;
-                }
-                touches(left, right, &joints[..count])
-            })
-        });
+        let intersection = curves.iter().any(Curve::invalid_boundary)
+            || curves.iter().enumerate().any(|(i, left)| {
+                curves.iter().enumerate().skip(i + 1).any(|(j, right)| {
+                    let mut joints = [Position::new(0.0, 0.0); 2];
+                    let mut count = 0;
+                    if j == i + 1 {
+                        joints[count] = position(points[j]);
+                        count += 1;
+                    }
+                    if i == 0 && j == points.len() - 1 {
+                        joints[count] = position(points[0]);
+                        count += 1;
+                    }
+                    touches(left, right, &joints[..count])
+                })
+            });
         let origin = position(start);
         let twice_area: f64 = curves.iter().map(|curve| curve.twice_area(origin)).sum();
         if intersection || twice_area.abs() <= f64::EPSILON {
@@ -304,20 +308,30 @@ fn profiles(geometry: &Geometry) -> (Vec<Profile>, Vec<Diagnostic>) {
             }),
     );
 
-    boundaries.extend(
-        geometry
-            .curves
-            .iter()
-            .enumerate()
-            .filter(|(_, curve)| !curve.construction && curve.endpoints.is_none())
-            .map(|(curve, _)| {
-                let edge = PathEdge::Curve {
-                    curve,
-                    reversed: false,
-                };
-                (Boundary::Curve { curve }, vec![path_curve(geometry, &edge)])
-            }),
-    );
+    for (curve, entity) in geometry
+        .curves
+        .iter()
+        .enumerate()
+        .filter(|(_, curve)| !curve.construction && curve.endpoints.is_none())
+    {
+        let edge = PathEdge::Curve {
+            curve,
+            reversed: false,
+        };
+        let trace = path_curve(geometry, &edge);
+        if trace.invalid_boundary() {
+            diagnostics.push(diagnostic(
+                "invalid_profile",
+                None,
+                format!(
+                    "loop through '{}' intersects itself or is discontinuous",
+                    entity.name
+                ),
+            ));
+            continue;
+        }
+        boundaries.push((Boundary::Curve { curve }, vec![trace]));
+    }
 
     let mut excluded = vec![false; boundaries.len()];
     let mut contains = vec![vec![false; boundaries.len()]; boundaries.len()];
@@ -325,7 +339,7 @@ fn profiles(geometry: &Geometry) -> (Vec<Profile>, Vec<Diagnostic>) {
         for (j, b) in boundaries.iter().enumerate().skip(i + 1) {
             if a.1
                 .iter()
-                .any(|&edge| b.1.iter().any(|&other| touches(edge, other, &[])))
+                .any(|edge| b.1.iter().any(|other| touches(edge, other, &[])))
             {
                 excluded[i] = true;
                 excluded[j] = true;
@@ -435,6 +449,20 @@ fn path_curve<'a>(geometry: &'a Geometry, edge: &PathEdge) -> Curve<'a> {
             if reversed {
                 endpoints.reverse();
             }
+            if matches!(&entity.shape, CurveShape::Spline { .. }) {
+                return Curve::Spline(SplineBoundary {
+                    entity,
+                    spline: Spline::new(
+                        entity.bezier_spans(),
+                        endpoints,
+                        reversed,
+                        entity.endpoints.is_none(),
+                    ),
+                    endpoints,
+                    reversed,
+                    rotation: 0.0,
+                });
+            }
             Curve::Parametric(Parametric {
                 entity,
                 endpoints,
@@ -445,11 +473,28 @@ fn path_curve<'a>(geometry: &'a Geometry, edge: &PathEdge) -> Curve<'a> {
     }
 }
 
-#[derive(Clone, Copy)]
 enum Curve<'a> {
     Segment(Position, Position),
     Round(Round),
     Parametric(Parametric<'a>),
+    Spline(SplineBoundary<'a>),
+}
+
+struct SplineBoundary<'a> {
+    entity: &'a SolvedCurve,
+    spline: Spline,
+    endpoints: [Position; 2],
+    reversed: bool,
+    rotation: f64,
+}
+
+impl SplineBoundary<'_> {
+    fn rotated(mut self, angle: f64) -> Self {
+        self.endpoints = self.endpoints.map(|point| point.rotated(angle));
+        self.rotation += angle;
+        self.spline = self.spline.rotated(angle);
+        self
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -519,6 +564,7 @@ impl Parametric<'_> {
                 range: range(start, end),
                 endpoints: self.endpoints,
             }),
+            CurveShape::Spline { .. } => unreachable!("splines use Bézier boundary spans"),
         }
     }
 
@@ -647,94 +693,21 @@ impl Round {
     }
 }
 
-// Isolate all real roots in [-1, 1]. The roots of the derivative partition
-// the interval into monotone pieces, including stationary (tangent) roots.
-fn polynomial_roots(coefficients: &[f64]) -> SmallVec<[f64; 4]> {
-    let scale = coefficients
-        .iter()
-        .map(|value| value.abs())
-        .fold(0.0, f64::max);
-    if scale == 0.0 {
-        return SmallVec::new();
-    }
-    let tolerance = 64.0 * f64::EPSILON;
-    let mut polynomial: SmallVec<[f64; 5]> =
-        coefficients.iter().map(|value| value / scale).collect();
-    while polynomial
-        .last()
-        .is_some_and(|value| value.abs() <= tolerance)
-    {
-        polynomial.pop();
-    }
-    match polynomial.as_slice() {
-        [] | [_] => return SmallVec::new(),
-        [constant, slope] => {
-            let root = -constant / slope;
-            return if (-1.0 - tolerance..=1.0 + tolerance).contains(&root) {
-                SmallVec::from_slice(&[root.clamp(-1.0, 1.0)])
-            } else {
-                SmallVec::new()
-            };
-        }
-        _ => {}
-    }
-    let derivative: SmallVec<[f64; 4]> = polynomial
-        .iter()
-        .enumerate()
-        .skip(1)
-        .map(|(degree, value)| degree as f64 * value)
-        .collect();
-    let evaluate = |x| {
-        polynomial
-            .iter()
-            .rev()
-            .fold(0.0_f64, |sum, &term| sum.mul_add(x, term))
-    };
-    let mut roots = SmallVec::new();
-    let mut lo = -1.0;
-    let mut a = evaluate(lo);
-    if a.abs() <= tolerance {
-        roots.push(lo);
-    }
-    for hi in polynomial_roots(&derivative)
-        .into_iter()
-        .filter(|root| root.abs() < 1.0)
-        .chain([1.0])
-    {
-        let b = evaluate(hi);
-        if b.abs() <= tolerance {
-            roots.push(hi);
-        } else if a.abs() > tolerance && a.is_sign_positive() != b.is_sign_positive() {
-            let (mut left, mut right) = (lo, hi);
-            for _ in 0..52 {
-                let mid = (left + right) * 0.5;
-                if evaluate(mid).is_sign_positive() == a.is_sign_positive() {
-                    left = mid;
-                } else {
-                    right = mid;
-                }
-            }
-            roots.push((left + right) * 0.5);
-        }
-        lo = hi;
-        a = b;
-    }
-    roots
-}
-
 impl Curve<'_> {
-    fn sample(self) -> Position {
+    fn sample(&self) -> Position {
         match self {
-            Self::Segment(a, _) => a,
+            Self::Segment(a, _) => *a,
             Self::Round(round) => round.endpoints[0],
             Self::Parametric(curve) => curve.endpoints[0],
+            Self::Spline(curve) => curve.endpoints[0],
         }
     }
 
-    fn size(self) -> f64 {
+    fn size(&self) -> f64 {
         match self {
-            Self::Segment(a, b) => b.minus(a).norm(),
+            Self::Segment(a, b) => b.minus(*a).norm(),
             Self::Round(round) => round.radius,
+            Self::Spline(curve) => curve.spline.size(),
             Self::Parametric(curve) => match curve.entity.shape {
                 CurveShape::Ellipse { major, .. } => major.norm(),
                 _ => {
@@ -746,15 +719,20 @@ impl Curve<'_> {
         }
     }
 
-    fn length(self) -> f64 {
+    fn length(&self) -> f64 {
         match self {
-            Self::Segment(a, b) => b.minus(a).norm(),
+            Self::Segment(a, b) => b.minus(*a).norm(),
             Self::Round(round) => round.radius * round.sweep.abs(),
             Self::Parametric(curve) => curve.entity.length(),
+            Self::Spline(curve) => curve.entity.length(),
         }
     }
 
-    fn twice_area(self, origin: Position) -> f64 {
+    fn invalid_boundary(&self) -> bool {
+        matches!(self, Self::Spline(curve) if curve.spline.invalid_boundary())
+    }
+
+    fn twice_area(&self, origin: Position) -> f64 {
         match self {
             Self::Segment(a, b) => a.minus(origin).cross(b.minus(origin)),
             Self::Round(round) => {
@@ -773,6 +751,10 @@ impl Curve<'_> {
                 let signed = curve.entity.twice_area(origin.rotated(-curve.rotation));
                 if curve.reversed { -signed } else { signed }
             }
+            Self::Spline(curve) => {
+                let signed = curve.entity.twice_area(origin.rotated(-curve.rotation));
+                if curve.reversed { -signed } else { signed }
+            }
         }
     }
 }
@@ -780,7 +762,7 @@ impl Curve<'_> {
 fn inside(boundary: &[Curve<'_>], point: Position) -> bool {
     let crossings: usize = boundary
         .iter()
-        .map(|&edge| match edge {
+        .map(|edge| match edge {
             Curve::Segment(a, b) => usize::from(
                 (a.y > point.y) != (b.y > point.y)
                     && point.x < a.x + (b.x - a.x) * (point.y - a.y) / (b.y - a.y),
@@ -791,12 +773,18 @@ fn inside(boundary: &[Curve<'_>], point: Position) -> bool {
                 .into_iter()
                 .filter(|&x| point.x < x)
                 .count(),
+            Curve::Spline(curve) => curve
+                .spline
+                .crossings(point.y)
+                .into_iter()
+                .filter(|&x| point.x < x)
+                .count(),
         })
         .sum();
     crossings % 2 == 1
 }
 
-fn touches(a: Curve<'_>, b: Curve<'_>, joints: &[Position]) -> bool {
+fn touches(a: &Curve<'_>, b: &Curve<'_>, joints: &[Position]) -> bool {
     let tolerance = 1e-8 * a.size().max(b.size());
     let unexpected = |p: Position| {
         !joints
@@ -804,7 +792,27 @@ fn touches(a: Curve<'_>, b: Curve<'_>, joints: &[Position]) -> bool {
             .any(|&joint| p.minus(joint).norm() <= tolerance)
     };
     match (a, b) {
+        (Curve::Spline(a), Curve::Spline(b)) => {
+            a.spline.touches_spline(&b.spline, tolerance, unexpected)
+        }
+        (Curve::Spline(curve), Curve::Segment(a, b))
+        | (Curve::Segment(a, b), Curve::Spline(curve)) => {
+            curve.spline.touches_segment(*a, *b, tolerance, unexpected)
+        }
+        (Curve::Spline(curve), Curve::Round(round))
+        | (Curve::Round(round), Curve::Spline(curve)) => {
+            curve
+                .spline
+                .touches_conic(Conic::Ellipse(round.ellipse()), tolerance, unexpected)
+        }
+        (Curve::Spline(spline), Curve::Parametric(curve))
+        | (Curve::Parametric(curve), Curve::Spline(spline)) => {
+            spline
+                .spline
+                .touches_conic(curve.conic(), tolerance, unexpected)
+        }
         (Curve::Segment(a, b), Curve::Segment(c, d)) => {
+            let (a, b, c, d) = (*a, *b, *c, *d);
             let side = |p: Position, q: Position, r: Position| q.minus(p).cross(r.minus(p));
             let opposite = |x: f64, y: f64| (x > 0.0 && y < 0.0) || (x < 0.0 && y > 0.0);
             if opposite(side(a, b, c), side(a, b, d)) && opposite(side(c, d, a), side(c, d, b)) {
@@ -819,6 +827,7 @@ fn touches(a: Curve<'_>, b: Curve<'_>, joints: &[Position]) -> bool {
         }
         (Curve::Segment(a, b), Curve::Round(round))
         | (Curve::Round(round), Curve::Segment(a, b)) => {
+            let (a, b) = (*a, *b);
             let edge = b.minus(a);
             let length = edge.norm();
             let unit = Position::new(edge.x / length, edge.y / length);
@@ -838,8 +847,8 @@ fn touches(a: Curve<'_>, b: Curve<'_>, joints: &[Position]) -> bool {
         }
         (Curve::Parametric(curve), Curve::Segment(a, b))
         | (Curve::Segment(a, b), Curve::Parametric(curve)) => match curve.conic() {
-            Conic::Ellipse(ellipse) => ellipse.touches_segment(a, b, tolerance, unexpected),
-            Conic::Open(conic) => conic.touches_segment(a, b, tolerance, unexpected),
+            Conic::Ellipse(ellipse) => ellipse.touches_segment(*a, *b, tolerance, unexpected),
+            Conic::Open(conic) => conic.touches_segment(*a, *b, tolerance, unexpected),
         },
         (Curve::Parametric(curve), Curve::Round(round))
         | (Curve::Round(round), Curve::Parametric(curve)) => match curve.conic() {

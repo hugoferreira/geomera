@@ -419,7 +419,10 @@ fn parse_sketch(
                     endpoint_spans,
                 });
             }
-            [Word(K::Ellipse | K::Parabola | K::Hyperbola), ..] => {
+            [
+                Word(K::Ellipse | K::Parabola | K::Hyperbola | K::Spline),
+                ..,
+            ] => {
                 curves::collect(
                     &mut pending_curves,
                     &mut entities,
@@ -557,12 +560,6 @@ fn parse_sketch(
             style: chord.style,
         });
     }
-    curves::resolve(
-        pending_curves,
-        &entities,
-        &mut sketch,
-        source_map.as_deref_mut(),
-    )?;
     sketch.render.dimensions = render_switches
         .dimensions
         .map_or(!pending_dimensions.is_empty(), |(on, _)| on);
@@ -573,6 +570,13 @@ fn parse_sketch(
         (source_map.is_some() || link_dimensions).then(|| source.lines().collect::<Vec<_>>());
     let mut dimension_targets = Vec::new();
     let parameters = bindings.resolve(sketch.units, &entities)?;
+    curves::resolve(
+        pending_curves,
+        &entities,
+        &mut sketch,
+        &parameters,
+        source_map.as_deref_mut(),
+    )?;
     for (line, pending) in pending_constraints {
         let reader = OperandReader {
             entities: &entities,

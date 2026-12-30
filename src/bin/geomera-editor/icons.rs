@@ -267,7 +267,7 @@ impl Icon {
                         12.0,
                     );
                 }
-                Kind::Tangent => {
+                Kind::Tangent | Kind::Continuity => {
                     circle(12.0, 11.0, 6.0);
                     path(&[(4.0, 17.0), (20.0, 17.0)]);
                 }

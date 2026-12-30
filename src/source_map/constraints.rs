@@ -51,6 +51,7 @@ constraint_kinds! {
     Snap => "On grid",
     Gap => "Clearance",
     Tangent => "Tangent",
+    Continuity => "Spline continuity",
     Refraction => "Refraction",
 }
 
@@ -242,6 +243,16 @@ fn planar_operands(planar: &Planar, push: &mut impl FnMut(Option<Entity>)) -> Co
             push(point_entity(point));
             push(Some(Entity::Curve(curve)));
             Kind::Incidence
+        }
+        P::SplineAt(point, curve, _, _) => {
+            push(point_entity(point));
+            push(Some(Entity::Curve(curve)));
+            Kind::Incidence
+        }
+        P::SmoothSplines(first, second, _) => {
+            push(Some(Entity::Curve(first)));
+            push(Some(Entity::Curve(second)));
+            Kind::Continuity
         }
         P::CurveTangent(a, b, p) => {
             push(locus_entity(a));

@@ -251,7 +251,7 @@ impl OperandReader<'_> {
         if let Some((name, property @ (Property::Focus | Property::Vertex))) = Property::split(name)
         {
             let index = self.parametric_curve(name)?;
-            let point = match (self.sketch.curves[index].definition, property) {
+            let point = match (&self.sketch.curves[index].definition, property) {
                 (CurveDefinition::Parabola { focus, .. }, Property::Focus) => focus,
                 (
                     CurveDefinition::Parabola { vertex, .. }
@@ -260,7 +260,7 @@ impl OperandReader<'_> {
                 ) => vertex,
                 _ => return Err(self.error("this curve has no named point for that property")),
             };
-            return Ok(PointRef::Point(point));
+            return Ok(PointRef::Point(*point));
         }
         if let Some((name, Property::Center)) = Property::split(name) {
             if let Some(Entity::Curve(index)) = self.entities.get(name) {
@@ -485,7 +485,7 @@ impl OperandReader<'_> {
             {
                 use planar::ConicSize;
                 let index = self.parametric_curve(name)?;
-                let size = match (self.sketch.curves[index].definition, size) {
+                let size = match (&self.sketch.curves[index].definition, size) {
                     (CurveDefinition::Parabola { .. }, Property::Focal) => ConicSize::Focal,
                     (CurveDefinition::Hyperbola { .. }, Property::Transverse) => {
                         ConicSize::Transverse
@@ -1356,13 +1356,14 @@ impl OperandReader<'_> {
                     return Err(self.error("use .focus to refer to the parabola's named focus"));
                 }
                 let first = focus == Property::Focus1;
-                if matches!(
-                    self.sketch.curves[index].definition,
-                    CurveDefinition::Hyperbola { .. }
-                ) {
-                    Planar::HyperbolaFocus(p(point)?, index, first)
-                } else {
-                    Planar::EllipseFocus(p(point)?, index, first)
+                match self.sketch.curves[index].definition {
+                    CurveDefinition::Hyperbola { .. } => {
+                        Planar::HyperbolaFocus(p(point)?, index, first)
+                    }
+                    CurveDefinition::Ellipse { .. } | CurveDefinition::EllipseTrim { .. } => {
+                        Planar::EllipseFocus(p(point)?, index, first)
+                    }
+                    _ => return Err(self.error("numbered foci require an ellipse or hyperbola")),
                 }
             }
             [Word(K::Tangent), a, b, Word(K::At), point]
@@ -1426,6 +1427,59 @@ impl OperandReader<'_> {
             }
             [Word(K::Tangent), operands @ ..] if !matches!(operands, [Punct(S::Equal), ..]) => {
                 self.tangent(operands)?
+            }
+            [Word(K::On), point, curve, Word(K::At), parameter @ ..] => {
+                let locus = self.locus(curve.text())?;
+                let index = match locus {
+                    Locus::Curve(index) | Locus::SupportingCurve(index)
+                        if self.sketch.curves[index].definition.is_spline() =>
+                    {
+                        index
+                    }
+                    _ => {
+                        return Err(
+                            self.error("an explicit 'on ... at' parameter requires a spline")
+                        );
+                    }
+                };
+                let parameter = self.scalar(parameter, QuantityKind::Scalar)?;
+                let [start, end] = planar::curves::spline_domain(self.sketch, index);
+                if !(start..=end).contains(&parameter) {
+                    return Err(
+                        self.error("the parameter is outside the spline's authored knot interval")
+                    );
+                }
+                Planar::SplineAt(
+                    p(point)?,
+                    index,
+                    parameter,
+                    matches!(locus, Locus::Curve(_)),
+                )
+            }
+            [
+                Word(K::Smooth),
+                first,
+                second,
+                Word(mode @ (K::Tangent | K::Derivative | K::Curvature)),
+            ] => {
+                let (first, second) = (
+                    self.parametric_curve(first.text())?,
+                    self.parametric_curve(second.text())?,
+                );
+                if first == second
+                    || ![first, second]
+                        .into_iter()
+                        .all(|index| self.sketch.curves[index].definition.is_spline())
+                {
+                    return Err(self.error("'smooth' requires two distinct splines"));
+                }
+                let continuity = match mode {
+                    K::Tangent => planar::SplineContinuity::Tangent,
+                    K::Derivative => planar::SplineContinuity::Derivative,
+                    K::Curvature => planar::SplineContinuity::Curvature,
+                    _ => unreachable!(),
+                };
+                Planar::SmoothSplines(first, second, continuity)
             }
             [Word(K::Before), first, second, Word(K::On), arc] => {
                 let (first, second) = (p(first)?, p(second)?);

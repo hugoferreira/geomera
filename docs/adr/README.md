@@ -7,7 +7,7 @@
 | [0003 Profile topology and CAD exchange](0003-profile-topology-and-cad-exchange.md) | Accepted |
 | [0004 Local MCP and editor interfaces](0004-local-mcp-and-editor-interfaces.md) | Accepted |
 | [0005 egui-pop source editor](0005-egui-pop-source-editor.md) | Accepted |
-| [0006 Planar sketch constraint coverage](0006-planar-sketch-constraint-coverage.md) | Proposed |
+| [0006 Planar sketch constraint coverage](0006-planar-sketch-constraint-coverage.md) | Accepted · taper deferred |
 | [0007 Linked source and canvas editing](0007-linked-source-and-canvas-editing.md) | Proposed |
 | [0008 Editor icon design system](0008-editor-icon-design-system.md) | Accepted |
 | [0009 Reuse egui widgets and techniques](0009-reuse-egui-widgets-and-techniques.md) | Accepted |

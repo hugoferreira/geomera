@@ -104,12 +104,12 @@ pub(super) fn completions(request: &Request) -> Vec<CompletionItem> {
     }
 
     let keywords = source_keywords().filter(|word| match *word {
-        "param" | "reference" | "ellipse" | "parabola" | "hyperbola" => {
+        "param" | "reference" | "ellipse" | "parabola" | "hyperbola" | "spline" => {
             let indent = before_word.len() - before_word.trim_start().len();
             word.starts_with(prefix)
                 && indent > 0
                 && (before_word.trim().is_empty()
-                    || matches!(*word, "ellipse" | "parabola" | "hyperbola")
+                    || matches!(*word, "ellipse" | "parabola" | "hyperbola" | "spline")
                         && before_word.trim() == "construction")
                 && request.at.line > 0
                 && at_sketch_body(request, indent)
@@ -125,6 +125,10 @@ pub(super) fn completions(request: &Request) -> Vec<CompletionItem> {
                 && words.next() == Some("=")
                 && words.next().is_some()
                 && words.next().is_none()
+        }
+        "controls" | "degree" | "weights" | "knots" | "derivative" | "curvature" => {
+            word.starts_with(prefix)
+                && geomera::source_keyword_help(&format!("{before_word}{word}"), start).is_some()
         }
         "extended" | "intersection" => false,
         _ => true,
@@ -307,6 +311,28 @@ mod tests {
         );
         assert!(in_block.iter().any(|item| item.label == "parallel"));
         assert!(!in_block.iter().any(|item| item.label == "parabola"));
+    }
+
+    #[test]
+    fn completes_spline_modifiers_only_in_their_keyword_slots() {
+        for (line, expected) in [
+            ("spline Rim=con", "controls"),
+            ("spline Rim=controls degree, B, C deg", "degree"),
+            ("spline Rim=controls A, B, C degree 2 wei", "weights"),
+            (
+                "spline Rim=controls A, B, C degree 2 weights +1, knots, 1 kno",
+                "knots",
+            ),
+            ("smooth First Next cur", "curvature"),
+        ] {
+            let items = complete(&format!("sketch demo\n    {line}"), Trigger::Typing);
+            assert!(items.iter().any(|item| item.label == expected), "{items:?}");
+        }
+        let items = complete(
+            "sketch demo\n    spline Rim=controls A, deg",
+            Trigger::Typing,
+        );
+        assert!(items.iter().all(|item| item.label != "degree"));
     }
 
     #[test]

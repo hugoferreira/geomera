@@ -1,6 +1,6 @@
 //! Intrinsic and relational constraints on parametric curves.
 use super::*;
-use crate::curve_geometry::{CurveDefinition, Ellipse, Hyperbola, Parabola, full_ellipse};
+use crate::curve_geometry::{CurveDefinition, Ellipse, Hyperbola, Parabola, Spline, full_ellipse};
 use std::f64::consts::TAU;
 
 pub(crate) fn ellipse_tips(sketch: &Sketch, curve: usize) -> Option<[usize; 3]> {
@@ -12,6 +12,72 @@ pub(crate) fn ellipse_tips(sketch: &Sketch, curve: usize) -> Option<[usize; 3]> 
         } => Some([center, major, minor]),
         CurveDefinition::EllipseTrim { guide, .. } => ellipse_tips(sketch, guide),
         _ => None,
+    }
+}
+
+struct SplineSource<'a> {
+    degree: usize,
+    controls: &'a [usize],
+    weights: &'a [f64],
+    knots: &'a [f64],
+}
+
+fn spline_source(sketch: &Sketch, curve: usize) -> SplineSource<'_> {
+    let definition = &sketch.curves[curve].definition;
+    let definition = if let CurveDefinition::SplineTrim { guide, .. } = *definition {
+        &sketch.curves[guide].definition
+    } else {
+        definition
+    };
+    match definition {
+        CurveDefinition::Spline {
+            degree,
+            controls,
+            weights,
+            knots,
+        } => SplineSource {
+            degree: *degree,
+            controls,
+            weights,
+            knots,
+        },
+        _ => unreachable!("expected a spline"),
+    }
+}
+
+impl SplineSource<'_> {
+    fn with_controls<'a>(&'a self, controls: &'a [Position]) -> Spline<'a> {
+        Spline {
+            degree: self.degree,
+            controls,
+            weights: self.weights,
+            knots: self.knots,
+        }
+    }
+}
+
+pub(crate) fn spline_domain(sketch: &Sketch, index: usize) -> [f64; 2] {
+    let source = spline_source(sketch, index);
+    [
+        source.knots[source.degree],
+        source.knots[source.controls.len()],
+    ]
+}
+
+fn spline_interval(
+    definition: &CurveDefinition,
+    spline: &Spline<'_>,
+    point: impl Fn(usize) -> Position,
+) -> Option<[f64; 2]> {
+    let domain = spline.domain();
+    if let CurveDefinition::SplineTrim { start, end, .. } = *definition {
+        let parameter = |index| {
+            let (t, ambiguous) = spline.nearest(point(index), domain)?;
+            (!ambiguous).then_some(t)
+        };
+        Some([parameter(start)?, parameter(end)?])
+    } else {
+        Some(domain)
     }
 }
 
@@ -66,11 +132,29 @@ pub(crate) fn solve_curve(
             let conic = Hyperbola::from_tips(point(center), point(vertex), point(conjugate));
             conic.shape(conic.parameter(point(start)), conic.parameter(point(end)))
         }
+        CurveDefinition::Spline { .. } | CurveDefinition::SplineTrim { .. } => {
+            let source = spline_source(sketch, index);
+            let controls: Vec<_> = source.controls.iter().copied().map(&point).collect();
+            let spline = source.with_controls(&controls);
+            let [start, end] = spline_interval(&curve.definition, &spline, &point)
+                .unwrap_or_else(|| spline.domain());
+            CurveShape::Spline {
+                degree: source.degree,
+                controls,
+                weights: source.weights.to_vec(),
+                knots: source.knots.to_vec(),
+                start,
+                end,
+            }
+        }
     };
     SolvedCurve {
         name: curve.declaration.name.clone(),
         construction: curve.declaration.construction,
-        endpoints: curve.definition.endpoints(),
+        endpoints: curve
+            .definition
+            .endpoints()
+            .filter(|[start, end]| start != end),
         shape,
     }
 }
@@ -120,6 +204,135 @@ impl Evaluation<'_> {
         Ellipse::from_tips(center, major, minor)
     }
 
+    fn with_spline<T>(&self, index: usize, use_spline: impl FnOnce(Spline<'_>) -> T) -> T {
+        let source = spline_source(self.sketch, index);
+        let points: Vec<_> = source
+            .controls
+            .iter()
+            .map(|&i| self.curve_point(i))
+            .collect();
+        use_spline(source.with_controls(&points))
+    }
+
+    fn spline_interval(&self, index: usize, spline: &Spline<'_>) -> Option<[f64; 2]> {
+        spline_interval(&self.sketch.curves[index].definition, spline, |i| {
+            self.curve_point(i)
+        })
+    }
+
+    pub(crate) fn spline_trim_failure(&self, index: usize) -> Option<&'static str> {
+        let CurveDefinition::SplineTrim { start, end, .. } = self.sketch.curves[index].definition
+        else {
+            return None;
+        };
+        self.with_spline(index, |spline| {
+            [start, end]
+                .into_iter()
+                .any(|point| {
+                    spline
+                        .nearest(self.curve_point(point), spline.domain())
+                        .is_some_and(|(_, ambiguous)| ambiguous)
+                })
+                .then_some("spline trim endpoint matches more than one parameter on the guide")
+        })
+    }
+
+    pub(super) fn spline_incidence_at(
+        &self,
+        point: Position,
+        index: usize,
+        parameter: f64,
+        bounded: bool,
+    ) -> Residuals {
+        self.with_spline(index, |spline| {
+            let delta = point.minus(spline.point(parameter));
+            let rows = Residuals::equalities(ResidualValues::from_slice(&[delta.x, delta.y]));
+            if bounded {
+                let [lo, hi] = spline.domain();
+                let bounds = self
+                    .spline_interval(index, &spline)
+                    .map_or([1.0; 2], |[a, b]| {
+                        [
+                            ((a.min(b) - parameter) / (hi - lo)).max(0.0),
+                            ((parameter - a.max(b)) / (hi - lo)).max(0.0),
+                        ]
+                    });
+                rows.with_bounds(bounds)
+            } else {
+                rows
+            }
+        })
+    }
+
+    fn spline_endpoint_derivatives(
+        &self,
+        index: usize,
+        first: bool,
+    ) -> Option<(Position, Position)> {
+        self.with_spline(index, |spline| {
+            let [start, end] = self.spline_interval(index, &spline)?;
+            let direction = (end - start).signum();
+            let (first_derivative, second) =
+                spline.derivatives(if first { start } else { end }, first == (end > start));
+            let domain = spline.domain();
+            let normalized_speed = first_derivative.norm() * (domain[1] - domain[0]) * self.scale;
+            if !normalized_speed.is_finite() || normalized_speed <= 1e-9 {
+                return None;
+            }
+            Some((first_derivative.scaled(direction), second))
+        })
+    }
+
+    pub(super) fn can_smooth(&self, first: usize, second: usize) -> bool {
+        self.spline_endpoint_derivatives(first, false).is_some()
+            && self.spline_endpoint_derivatives(second, true).is_some()
+    }
+
+    pub(super) fn smooth_splines(
+        &self,
+        first: usize,
+        second: usize,
+        continuity: SplineContinuity,
+    ) -> Residuals {
+        let [_, end] = self.sketch.curves[first].definition.endpoints().unwrap();
+        let [start, _] = self.sketch.curves[second].definition.endpoints().unwrap();
+        let delta = self.curve_point(end).minus(self.curve_point(start));
+        let mut equalities = ResidualValues::from_slice(&[delta.x, delta.y]);
+        let derivatives = self
+            .spline_endpoint_derivatives(first, false)
+            .zip(self.spline_endpoint_derivatives(second, true));
+        let Some(((a, a_second), (b, b_second))) = derivatives else {
+            // Keep the row layout stable as finite differences cross a stationary endpoint.
+            equalities.push(0.0);
+            if continuity != SplineContinuity::Tangent {
+                equalities.push(0.0);
+            }
+            return Residuals::equalities(equalities).with_bounds([1.0]);
+        };
+        let speed = a.norm().max(b.norm()).max(f64::MIN_POSITIVE);
+        let forward = a.unit().dot(b.unit());
+        let difference = a.minus(b).scaled(speed.recip());
+        match continuity {
+            SplineContinuity::Derivative => equalities.extend([difference.x, difference.y]),
+            SplineContinuity::Tangent | SplineContinuity::Curvature => {
+                equalities.push(a.unit().cross(b.unit()));
+                if continuity == SplineContinuity::Curvature {
+                    let curvature = |v: Position, acceleration: Position| {
+                        let speed = v.norm();
+                        if speed > 0.0 {
+                            v.unit().cross(acceleration) / (speed * speed)
+                        } else {
+                            0.0
+                        }
+                    };
+                    let (a, b) = (curvature(a, a_second), curvature(b, b_second));
+                    equalities.push((a - b) / a.abs().max(b.abs()).max(1.0));
+                }
+            }
+        }
+        Residuals::equalities(equalities).with_bounds([(-forward).max(0.0)])
+    }
+
     fn curve_point(&self, index: usize) -> Position {
         self.point(PointRef::Point(index))
     }
@@ -137,14 +350,14 @@ impl Evaluation<'_> {
     }
 
     pub(super) fn conic_size(&self, index: usize, size: ConicSize) -> f64 {
-        match (self.sketch.curves[index].definition, size) {
+        match (&self.sketch.curves[index].definition, size) {
             (CurveDefinition::Parabola { vertex, focus, .. }, ConicSize::Focal) => self
-                .curve_point(focus)
-                .minus(self.curve_point(vertex))
+                .curve_point(*focus)
+                .minus(self.curve_point(*vertex))
                 .norm(),
             (CurveDefinition::Hyperbola { center, vertex, .. }, ConicSize::Transverse) => self
-                .curve_point(vertex)
-                .minus(self.curve_point(center))
+                .curve_point(*vertex)
+                .minus(self.curve_point(*center))
                 .norm(),
             (
                 CurveDefinition::Hyperbola {
@@ -152,8 +365,8 @@ impl Evaluation<'_> {
                 },
                 ConicSize::Conjugate,
             ) => self
-                .curve_point(conjugate)
-                .minus(self.curve_point(center))
+                .curve_point(*conjugate)
+                .minus(self.curve_point(*center))
                 .norm(),
             _ => unreachable!("conic size receiver checked by parser"),
         }
@@ -228,18 +441,33 @@ impl Evaluation<'_> {
                     conic.residual(self.curve_point(end)),
                 ]))
             }
+            CurveDefinition::Spline { .. } => Residuals::equalities(ResidualValues::new()),
+            CurveDefinition::SplineTrim { start, end, .. } => self.with_spline(index, |spline| {
+                let mut rows = ResidualValues::new();
+                for i in [start, end] {
+                    let point = self.curve_point(i);
+                    if let Some((parameter, _)) = spline.nearest(point, spline.domain()) {
+                        let delta = point.minus(spline.point(parameter));
+                        rows.extend([delta.x, delta.y]);
+                    } else {
+                        rows.extend([1.0, 1.0]);
+                    }
+                }
+                Residuals::equalities(rows)
+            }),
         }
     }
 
     pub(super) fn valid_curve(&self, index: usize) -> bool {
-        let definition = self.sketch.curves[index].definition;
+        let definition = &self.sketch.curves[index].definition;
         let nonzero = |value: f64| value * self.scale > 1e-9;
-        if let Some([start, end]) = definition.endpoints()
+        if !matches!(definition, CurveDefinition::Spline { .. })
+            && let Some([start, end]) = definition.endpoints()
             && !nonzero(self.curve_point(end).minus(self.curve_point(start)).norm())
         {
             return false;
         }
-        match definition {
+        match *definition {
             CurveDefinition::Ellipse { .. } | CurveDefinition::EllipseTrim { .. } => {
                 let ellipse = self.ellipse(index);
                 let (major, minor) = (ellipse.major.norm(), ellipse.minor.norm());
@@ -272,6 +500,18 @@ impl Evaluation<'_> {
                     && nonzero(conic.conjugate.norm())
                     && nonzero(b.minus(a).norm())
             }
+            CurveDefinition::Spline { .. } | CurveDefinition::SplineTrim { .. } => self
+                .with_spline(index, |spline| {
+                    let Some([a, b]) = self.spline_interval(index, &spline) else {
+                        return false;
+                    };
+                    let [lo, hi] = spline.domain();
+                    let moving = spline
+                        .controls
+                        .windows(2)
+                        .any(|pair| nonzero(pair[0].minus(pair[1]).norm()));
+                    moving && (a - b).abs() / (hi - lo) > 1e-10
+                }),
         }
     }
 
@@ -322,7 +562,21 @@ impl Evaluation<'_> {
                     conic.parameter(self.curve_point(end)),
                 )
             }
-            definition => {
+            CurveDefinition::Spline { .. } | CurveDefinition::SplineTrim { .. } => self
+                .with_spline(index, |spline| {
+                    let interval = if bounded {
+                        self.spline_interval(index, &spline)
+                            .unwrap_or_else(|| spline.domain())
+                    } else {
+                        spline.domain()
+                    };
+                    let Some((parameter, _)) = spline.nearest(point, interval) else {
+                        return Residuals::equalities(ResidualValues::from_slice(&[1.0, 1.0]));
+                    };
+                    let delta = point.minus(spline.point(parameter));
+                    Residuals::equalities(ResidualValues::from_slice(&[delta.x, delta.y]))
+                }),
+            ref definition => {
                 let ellipse = self.ellipse(index);
                 let local = ellipse.local(point);
                 let rows = Residuals::equalities(ResidualValues::from_slice(&[local.norm() - 1.0]));
@@ -336,7 +590,7 @@ impl Evaluation<'_> {
         }
     }
 
-    pub(super) fn curve_tangent(&self, point: Position, index: usize) -> Position {
+    pub(super) fn curve_tangent(&self, point: Position, index: usize, bounded: bool) -> Position {
         match self.sketch.curves[index].definition {
             CurveDefinition::Parabola {
                 vertex,
@@ -369,6 +623,20 @@ impl Evaluation<'_> {
                     .unit()
                     .scaled(direction)
             }
+            CurveDefinition::Spline { .. } | CurveDefinition::SplineTrim { .. } => self
+                .with_spline(index, |spline| {
+                    let Some([start, end]) = self.spline_interval(index, &spline) else {
+                        return Position::new(0.0, 0.0);
+                    };
+                    let domain = if bounded {
+                        [start, end]
+                    } else {
+                        spline.domain()
+                    };
+                    spline
+                        .contact_direction(point, domain, (end - start).signum())
+                        .unwrap_or(Position::new(0.0, 0.0))
+                }),
             _ => {
                 let ellipse = self.ellipse(index);
                 ellipse

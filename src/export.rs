@@ -315,22 +315,54 @@ fn write_svg_curve(svg: &mut String, curve: &SolvedCurve) {
                 )
                 .unwrap();
             } else {
-                write_svg_polyline(svg, curve, None);
+                write_svg_approximation(svg, curve);
             }
         }
-        CurveShape::Hyperbola {
-            transverse,
-            conjugate,
-            start,
-            end,
-            ..
-        } => {
-            let edge = start.abs().max(end.abs());
-            let max_acceleration =
-                (transverse.norm() * edge.cosh()).hypot(conjugate.norm() * edge.sinh());
-            write_svg_polyline(svg, curve, Some((end - start, max_acceleration)));
+        CurveShape::Hyperbola { .. } => write_svg_approximation(svg, curve),
+        CurveShape::Spline { degree, .. } => {
+            if !write_svg_polynomial_spline(svg, curve, degree) {
+                write_svg_approximation(svg, curve);
+            }
         }
     }
+}
+
+fn write_svg_polynomial_spline(svg: &mut String, curve: &SolvedCurve, degree: usize) -> bool {
+    let command = match degree {
+        1 => 'L',
+        2 => 'Q',
+        3 => 'C',
+        _ => return false,
+    };
+    let spans = curve.bezier_spans();
+    if spans.is_empty()
+        || spans.iter().any(|control| {
+            control.len() != degree + 1 || control.iter().any(|&(_, weight)| weight != control[0].1)
+        })
+    {
+        return false;
+    }
+    write!(svg, "<path id=\"{}\" d=\"", xml(&curve.name)).unwrap();
+    let mut end: Option<Position> = None;
+    for span in &spans {
+        let start = span[0].0;
+        if end.is_none_or(|end| {
+            let scale = start.norm().max(end.norm()).max(1.0);
+            start.minus(end).norm() > 32.0 * f64::EPSILON * scale
+        }) {
+            if end.is_some() {
+                svg.push(' ');
+            }
+            write!(svg, "M {} {}", start.x, -start.y).unwrap();
+        }
+        write!(svg, " {command}").unwrap();
+        for &(point, _) in &span[1..] {
+            write!(svg, " {} {}", point.x, -point.y).unwrap();
+        }
+        end = Some(span[degree].0);
+    }
+    svg.push_str("\"/>\n");
+    true
 }
 
 fn curve_export_tolerance(curve: &SolvedCurve) -> f64 {
@@ -338,17 +370,13 @@ fn curve_export_tolerance(curve: &SolvedCurve) -> f64 {
     bounds.max.minus(bounds.min).norm() * 1e-6
 }
 
-fn write_svg_polyline(svg: &mut String, curve: &SolvedCurve, acceleration: Option<(f64, f64)>) {
-    let points = curve.polyline(curve_export_tolerance(curve));
+fn write_svg_approximation(svg: &mut String, curve: &SolvedCurve) {
+    let (points, error) = curve.polyline_with_error(curve_export_tolerance(curve));
     let [start, tail @ ..] = points.as_slice() else {
         return;
     };
     write!(svg, "<path id=\"{}\"", xml(&curve.name)).unwrap();
-    if let Some((range, bound)) = acceleration
-        && !tail.is_empty()
-    {
-        let step = range / tail.len() as f64;
-        let error = bound * step * step / 8.0;
+    if error.is_finite() {
         write!(svg, " data-maximum-chord-error=\"{error}\"").unwrap();
     }
     write!(svg, " d=\"M {} {}", start.x, -start.y).unwrap();
@@ -607,7 +635,7 @@ pub fn render_dxf_with_diagnostics(geometry: &Geometry) -> DrawingExport {
             CurveShape::Parabola { .. } | CurveShape::Hyperbola { .. } => {
                 if let Some(control) = curve.rational_quadratic() {
                     const KNOTS: [f64; 6] = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
-                    write_dxf_spline(&mut dxf, layer, 2, &KNOTS, &control);
+                    write_dxf_spline(&mut dxf, layer, 2, &KNOTS, &control, false);
                 } else {
                     write_dxf_polyline(
                         &mut dxf,
@@ -622,6 +650,46 @@ pub fn render_dxf_with_diagnostics(geometry: &Geometry) -> DrawingExport {
                             curve.name
                         ),
                     ));
+                }
+            }
+            CurveShape::Spline {
+                degree,
+                ref controls,
+                ref weights,
+                ref knots,
+                start,
+                end,
+            } => {
+                if start == knots[degree] && end == knots[controls.len()] {
+                    let weighted: Vec<_> = controls
+                        .iter()
+                        .copied()
+                        .zip(weights.iter().copied())
+                        .collect();
+                    let closed = curve.endpoints.is_some_and(|[a, b]| {
+                        geometry.profile_vertex(a) == geometry.profile_vertex(b)
+                    });
+                    write_dxf_spline(&mut dxf, layer, degree, knots, &weighted, closed);
+                    continue;
+                }
+                let spans = curve.bezier_spans();
+                if spans.is_empty() {
+                    let (points, error) = curve.polyline_with_error(curve_export_tolerance(curve));
+                    write_dxf_polyline(&mut dxf, layer, &points);
+                    curve_diagnostics.push(diagnostic(
+                        "dxf_curve_approximation",
+                        None,
+                        format!(
+                            "spline '{}' could not be encoded exactly and was approximated with chord error at most {error} {}",
+                            curve.name, geometry.units
+                        ),
+                    ));
+                    continue;
+                }
+                let mut knots = vec![0.0; 2 * (degree + 1)];
+                knots[degree + 1..].fill(1.0);
+                for part in spans {
+                    write_dxf_spline(&mut dxf, layer, degree, &knots, &part, false);
                 }
             }
         }
@@ -706,9 +774,10 @@ fn write_dxf_spline(
     degree: usize,
     knots: &[f64],
     control: &[(Position, f64)],
+    closed: bool,
 ) {
     let rational = control.iter().any(|&(_, weight)| weight != 1.0);
-    let flags = 8 | if rational { 4 } else { 0 };
+    let flags = 8 | (u8::from(rational) << 2) | u8::from(closed);
     dxf.push_str(&dxf_entity(
         "SPLINE",
         "AcDbSpline",
@@ -910,5 +979,136 @@ mod tests {
                 assert!((values("10")[1] - 3.0 / 2.0_f64.sqrt()).abs() < 1e-12);
             }
         }
+    }
+
+    #[test]
+    fn polynomial_spline_svg_preserves_exact_bezier_spans_and_trim_direction() {
+        let mut geometry = ellipse_geometry();
+        geometry.curves = vec![
+            SolvedCurve {
+                name: "ReverseCubic".into(),
+                construction: false,
+                endpoints: Some([0, 1]),
+                shape: CurveShape::Spline {
+                    degree: 3,
+                    controls: vec![
+                        Position::new(0.0, 0.0),
+                        Position::new(1.0, 3.0),
+                        Position::new(2.0, 3.0),
+                        Position::new(3.0, 0.0),
+                    ],
+                    weights: vec![1.0; 4],
+                    knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+                    start: 0.75,
+                    end: 0.25,
+                },
+            },
+            SolvedCurve {
+                name: "TwoSpans".into(),
+                construction: false,
+                endpoints: Some([0, 1]),
+                shape: CurveShape::Spline {
+                    degree: 2,
+                    controls: vec![
+                        Position::new(-4.0, 0.0),
+                        Position::new(-3.0, 1.0),
+                        Position::new(-2.0, 1.0),
+                        Position::new(-1.0, 0.0),
+                    ],
+                    weights: vec![1.0; 4],
+                    knots: vec![0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0],
+                    start: 0.0,
+                    end: 1.0,
+                },
+            },
+        ];
+        let svg = render_svg(&geometry);
+        let reversed = svg
+            .lines()
+            .find(|line| line.starts_with("<path id=\"ReverseCubic\""))
+            .unwrap();
+        let path = reversed
+            .split_once(" d=\"")
+            .unwrap()
+            .1
+            .split('"')
+            .next()
+            .unwrap();
+        assert_eq!(path.matches(" C ").count(), 1);
+        let coords: Vec<f64> = path
+            .split_ascii_whitespace()
+            .filter_map(|token| token.parse().ok())
+            .collect();
+        assert_eq!(coords.len(), 8);
+        for (actual, endpoint) in [
+            (coords[0], 2.25),
+            (coords[1], -1.6875),
+            (coords[6], 0.75),
+            (coords[7], -1.6875),
+        ] {
+            assert!((actual - endpoint).abs() < 1e-12);
+        }
+        let spans = svg
+            .lines()
+            .find(|line| line.starts_with("<path id=\"TwoSpans\""))
+            .unwrap();
+        assert_eq!(spans.matches(" Q ").count(), 2);
+        assert_eq!(spans.matches('M').count(), 1);
+
+        let dxf = render_dxf_with_diagnostics(&geometry);
+        assert!(dxf.diagnostics.is_empty());
+        let first = dxf.data.split("0\nSPLINE\n").nth(1).unwrap();
+        assert!(first.contains("71\n3\n72\n8\n73\n4\n"));
+        let x = first
+            .lines()
+            .collect::<Vec<_>>()
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .filter_map(|&[code, value]| (code == "10").then_some(value))
+            .map(|value| value.parse::<f64>().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(x.len(), 4);
+        for (actual, expected) in x.into_iter().zip([2.25, 1.75, 1.25, 0.75]) {
+            assert!((actual - expected).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn rational_spline_svg_has_a_chord_bound_and_dxf_preserves_knot_weights() {
+        let mut geometry = ellipse_geometry();
+        let middle_weight = 2.0_f64.sqrt().recip();
+        geometry.curves = vec![SolvedCurve {
+            name: "Rational".into(),
+            construction: false,
+            endpoints: Some([0, 1]),
+            shape: CurveShape::Spline {
+                degree: 2,
+                controls: vec![
+                    Position::new(2.0, 0.0),
+                    Position::new(2.0, 2.0),
+                    Position::new(0.0, 2.0),
+                ],
+                weights: vec![1.0, middle_weight, 1.0],
+                knots: vec![2.0, 2.0, 2.0, 4.0, 4.0, 4.0],
+                start: 2.0,
+                end: 4.0,
+            },
+        }];
+        let svg = render_svg(&geometry);
+        let path = svg
+            .lines()
+            .find(|line| line.starts_with("<path id=\"Rational\""))
+            .unwrap();
+        assert!(path.contains(" data-maximum-chord-error=\""));
+        assert!(path.contains(" L "));
+        assert!(!path.contains(" Q "));
+
+        let dxf = render_dxf_with_diagnostics(&geometry);
+        assert!(dxf.diagnostics.is_empty());
+        let spline = dxf.data.split("0\nSPLINE\n").nth(1).unwrap();
+        assert!(spline.contains("70\n12\n71\n2\n72\n6\n73\n3\n"));
+        assert!(spline.contains("40\n2\n40\n2\n40\n2\n40\n4\n40\n4\n40\n4\n"));
+        assert!(spline.contains(&format!("41\n1\n41\n{middle_weight}\n41\n1\n")));
     }
 }

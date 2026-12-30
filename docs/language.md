@@ -170,6 +170,38 @@ support bounded incidence, contact angles and tangency at a named point.
 [Parabolic reflector example](../examples/parabolic-reflector.geom) ·
 [Hyperbolic section example](../examples/hyperbolic-section.geom)
 
+### Splines
+
+```geomera
+spline Belt = controls A, B, C, D
+spline Rim = controls P, Q, R degree 2 weights 1, 0.7071067811865476, 1 knots 0, 0, 0, 1, 1, 1
+```
+
+The four-control shorthand is a clamped cubic Bézier on `[0,1]`. The
+first and last controls are its endpoints. The middle controls shape the
+curve and need not lie on it. A rational declaration supplies a degree
+from 1 to 8, one positive unitless weight per control, and
+`controls + degree + 1` nondecreasing knots. Clamp both ends and keep
+interior knot multiplicity at most the degree. Weights and knots can
+refer to named scalar parameters. Multiplying all weights by the same
+positive value preserves the curve.
+
+`on P Belt` places a point on the bounded spline. `on P Belt at 0.5`
+selects an authored knot parameter, including on a trim. Use
+`spline Trim = Belt from P to Q` for a finite interval in either direction.
+`Trim.support` restores the guide's finite interval. A trim endpoint at an
+ambiguous self-intersection is diagnosed. Repeating the first control as
+the last closes a spline for profile use.
+
+`smooth First Next tangent` joins `First.end` to `Next.start` with matching
+oriented tangents. Use `derivative` to match the full first derivatives in
+authored knot units, or `curvature` to match tangent direction and signed
+curvature. The joint derivatives must be nonzero. At a repeated knot on
+a trim endpoint, use the derivative from inside the retained interval.
+
+[Cubic transition example](../examples/cubic-transition.geom) ·
+[Rational quarter-circle example](../examples/rational-quarter-circle.geom)
+
 ## Hard constraints
 
 | Entry within `constrain` | Effect |

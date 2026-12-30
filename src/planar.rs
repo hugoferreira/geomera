@@ -79,6 +79,14 @@ pub(super) enum Axis {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+pub(super) enum SplineContinuity {
+    Tangent,
+    Derivative,
+    Curvature,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub(super) enum EllipseAxis {
     Major,
     Minor,
@@ -374,6 +382,8 @@ pub(super) enum Planar {
     EllipseFocus(PointRef, usize, bool),
     HyperbolaFocus(PointRef, usize, bool),
     CurveTangent(Locus, Locus, PointRef),
+    SplineAt(PointRef, usize, f64, bool),
+    SmoothSplines(usize, usize, SplineContinuity),
     Sweep(usize, f64),
     SweepBound(usize, BoundDirection, f64),
     ArcBefore(PointRef, PointRef, usize),
@@ -514,6 +524,12 @@ impl Planar {
                     }
                 })
             }
+            Self::SmoothSplines(first, second, _) => state.can_smooth(first, second),
+            Self::CurveTangent(a, b, p) | Self::ContactAngleBound(a, b, p, _, _) => {
+                let point = state.point(p);
+                state.tangent_direction(a, point).norm() > 0.0
+                    && state.tangent_direction(b, point).norm() > 0.0
+            }
             Self::Rigid(ref pose) => pose.valid(state),
             Self::IntrinsicCurve(index) => state.valid_curve(index),
             Self::Refract(refraction) => refraction.valid(state),
@@ -591,6 +607,12 @@ impl Planar {
                 return state.contact_angle(*a, *b, point(*p), |_, sine| {
                     Residuals::equalities(ResidualValues::from_slice(&[sine]))
                 });
+            }
+            Self::SplineAt(reference, index, parameter, bounded) => {
+                return state.spline_incidence_at(point(*reference), *index, *parameter, *bounded);
+            }
+            Self::SmoothSplines(first, second, continuity) => {
+                return state.smooth_splines(*first, *second, *continuity);
             }
             Self::Gap(gap, value) => return state.gap_residual(*gap, value / state.scale, None),
             Self::Refract(refraction) => return refraction.residual(state),
@@ -958,7 +980,7 @@ impl Measurements for Geometry {
     }
 
     fn ellipse_axis(&self, index: usize, axis: EllipseAxis) -> f64 {
-        match (self.curves[index].shape, axis) {
+        match (&self.curves[index].shape, axis) {
             (CurveShape::Ellipse { major, .. }, EllipseAxis::Major) => major.norm(),
             (CurveShape::Ellipse { minor, .. }, EllipseAxis::Minor) => minor.norm(),
             _ => unreachable!("ellipse axis receiver checked by parser"),
@@ -966,7 +988,7 @@ impl Measurements for Geometry {
     }
 
     fn conic_size(&self, index: usize, size: ConicSize) -> f64 {
-        match (self.curves[index].shape, size) {
+        match (&self.curves[index].shape, size) {
             (CurveShape::Parabola { quadratic, .. }, ConicSize::Focal) => quadratic.norm(),
             (CurveShape::Hyperbola { transverse, .. }, ConicSize::Transverse) => transverse.norm(),
             (CurveShape::Hyperbola { conjugate, .. }, ConicSize::Conjugate) => conjugate.norm(),
@@ -1041,7 +1063,9 @@ impl Evaluation<'_> {
 
     fn tangent_direction(&self, locus: Locus, at: Position) -> Position {
         match locus {
-            Locus::Curve(index) | Locus::SupportingCurve(index) => self.curve_tangent(at, index),
+            Locus::Curve(index) | Locus::SupportingCurve(index) => {
+                self.curve_tangent(at, index, matches!(locus, Locus::Curve(_)))
+            }
             Locus::Circle(circle) => {
                 directed_tangent(at.minus(self.point(PointRef::Center(circle))), 1.0)
             }
@@ -1295,6 +1319,11 @@ pub(super) fn coincident_vertices(sketch: &Sketch) -> Vec<usize> {
                 PointRef::Point(sketch.arcs[part].start),
                 PointRef::Point(sketch.arcs[guide].end),
             ),
+            Relation::Planar(Planar::SmoothSplines(first, second, _)) => {
+                let [_, end] = sketch.curves[first].definition.endpoints().unwrap();
+                let [start, _] = sketch.curves[second].definition.endpoints().unwrap();
+                (PointRef::Point(end), PointRef::Point(start))
+            }
             Relation::Planar(Planar::Refract(refraction)) => {
                 join(
                     PointRef::Point(sketch.lines[refraction.incident].end),

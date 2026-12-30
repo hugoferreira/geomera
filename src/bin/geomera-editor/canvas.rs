@@ -13,8 +13,8 @@ use eframe::egui::{
 use egui_pop_core::kit::{Kit, State};
 use egui_pop_core::theme::Tokens;
 use geomera::{
-    Bounds, DimensionDrawing, DimensionId, Geometry, Grid, GridShape, LineStyle, Position,
-    SolvedArc, SolvedCurve, SourceEntity, SourceMap,
+    Bounds, CurveShape, DimensionDrawing, DimensionId, Geometry, Grid, GridShape, LineStyle,
+    Position, SolvedArc, SolvedCurve, SourceEntity, SourceMap,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -900,6 +900,14 @@ fn parametric_screen_points(curve: &SolvedCurve, transform: &Transform) -> Vec<P
 }
 
 fn parametric_screen_bounds(curve: &SolvedCurve, transform: &Transform) -> Rect {
+    if let CurveShape::Spline { controls, .. } = &curve.shape {
+        // Positive weights keep every spline span inside the control hull.
+        // Use that enclosure for the picking and painting prefilters.
+        return controls.iter().fold(Rect::NOTHING, |mut rect, &point| {
+            rect.extend_with(transform.to_screen(point));
+            rect
+        });
+    }
     let bounds = curve.bounds();
     Rect::from_two_pos(
         transform.to_screen(bounds.min),
@@ -1858,7 +1866,6 @@ mod tests {
 
     #[test]
     fn picking_a_trimmed_ellipse_uses_its_visible_sweep() {
-        use geomera::CurveShape;
         use std::f64::consts::FRAC_PI_2;
 
         let sketch = geomera::parse("sketch curve_pick\n    point A, B").unwrap();
@@ -1905,11 +1912,9 @@ mod tests {
     }
 
     #[test]
-    fn picks_visible_parabolic_and_hyperbolic_trims() {
-        use geomera::CurveShape;
-
+    fn picks_each_visible_parametric_trim() {
         let sketch = geomera::parse(
-            "sketch conics\n    construction point A, B, C, D\n    constrain\n        A = (-2, 1)\n        B = (2, 1)\n        C = (10, -2)\n        D = (10, 2)",
+            "sketch curved_edges\n    construction point A, B, C, D, E, F\n    constrain\n        A = (-2, 1)\n        B = (2, 1)\n        C = (10, -2)\n        D = (10, 2)\n        E = (2, 6)\n        F = (0, 8)",
         )
         .unwrap();
         let mut geometry = geomera::solve(&sketch).geometry.unwrap();
@@ -1941,7 +1946,24 @@ mod tests {
                 end,
             },
         };
-        geometry.curves = vec![parabola, hyperbola];
+        let spline = SolvedCurve {
+            name: "Spline".into(),
+            construction: false,
+            endpoints: Some([4, 5]),
+            shape: CurveShape::Spline {
+                degree: 2,
+                controls: vec![
+                    Position { x: 2.0, y: 6.0 },
+                    Position { x: 2.0, y: 8.0 },
+                    Position { x: 0.0, y: 8.0 },
+                ],
+                weights: vec![1.0, 2.0_f64.sqrt().recip(), 1.0],
+                knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                start: 0.0,
+                end: 1.0,
+            },
+        };
+        geometry.curves = vec![parabola, hyperbola, spline];
         let transform = Transform::fit(
             Rect::from_min_size(Pos2::ZERO, Vec2::splat(400.0)),
             &geometry,

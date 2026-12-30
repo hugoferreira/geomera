@@ -1,8 +1,9 @@
 //! Declaration resolution for analytic and parametric curves.
 use super::*;
 use crate::curve_geometry::{Curve, CurveDefinition};
+use smallvec::SmallVec;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum CurveSource<'a> {
     Axes([&'a str; 3]),
     Trim {
@@ -18,7 +19,25 @@ enum CurveSource<'a> {
         frame: [&'a str; 3],
         ends: [&'a str; 2],
     },
+    Spline {
+        controls: Vec<&'a str>,
+        explicit: Option<SplineSource<'a>>,
+    },
+    SplineTrim {
+        guide: &'a str,
+        start: &'a str,
+        end: &'a str,
+    },
 }
+
+#[derive(Clone)]
+struct SplineSource<'a> {
+    degree: Token<'a>,
+    weights: Vec<SplineScalar<'a>>,
+    knots: Vec<SplineScalar<'a>>,
+}
+
+type SplineScalar<'a> = SmallVec<[Token<'a>; 2]>;
 
 pub(super) struct PendingCurve<'a> {
     declaration: Declaration,
@@ -48,7 +67,7 @@ pub(super) fn collect<'a>(
         ] => (
             name.text(),
             CurveSource::Axes([center.text(), major.text(), minor.text()]),
-            &[3, 5, 6][..],
+            vec![3, 5, 6],
         ),
         [
             Word(K::Ellipse),
@@ -66,7 +85,7 @@ pub(super) fn collect<'a>(
                 start: start.text(),
                 end: end.text(),
             },
-            &[3, 5, 7][..],
+            vec![3, 5, 7],
         ),
         [
             Word(K::Parabola),
@@ -85,7 +104,7 @@ pub(super) fn collect<'a>(
                 frame: [vertex.text(), focus.text()],
                 ends: [start.text(), end.text()],
             },
-            &[3, 5, 7, 9][..],
+            vec![3, 5, 7, 9],
         ),
         [
             Word(K::Hyperbola),
@@ -105,8 +124,93 @@ pub(super) fn collect<'a>(
                 frame: [center.text(), vertex.text(), conjugate.text()],
                 ends: [start.text(), end.text()],
             },
-            &[3, 5, 6, 8, 10][..],
+            vec![3, 5, 6, 8, 10],
         ),
+        [
+            Word(K::Spline),
+            name,
+            Punct(S::Equal),
+            guide,
+            Word(K::From),
+            start,
+            Word(K::To),
+            end,
+        ] => (
+            name.text(),
+            CurveSource::SplineTrim {
+                guide: guide.text(),
+                start: start.text(),
+                end: end.text(),
+            },
+            vec![3, 5, 7],
+        ),
+        [
+            Word(K::Spline),
+            name,
+            Punct(S::Equal),
+            Word(K::Controls),
+            tail @ ..,
+        ] => {
+            let mut controls = Vec::new();
+            let mut operands = Vec::new();
+            let mut rest = tail;
+            loop {
+                let [point, next @ ..] = rest else {
+                    return Err(syntax(line, "expected a named spline control point"));
+                };
+                if !identifier(point.text()) {
+                    return Err(syntax(line, "expected a named spline control point"));
+                }
+                operands.push(tokens.len() - rest.len());
+                controls.push(point.text());
+                if let [Punct(S::Comma), following @ ..] = next {
+                    rest = following;
+                } else {
+                    rest = next;
+                    break;
+                }
+            }
+            let explicit = if rest.is_empty() {
+                if controls.len() != 4 {
+                    return Err(syntax(
+                        line,
+                        "the cubic shorthand needs four controls; otherwise supply degree, weights, and knots",
+                    ));
+                }
+                None
+            } else {
+                let [Word(K::Degree), degree, Word(K::Weights), rest @ ..] = rest else {
+                    return Err(syntax(
+                        line,
+                        "expected 'degree N weights ... knots ...' after controls",
+                    ));
+                };
+                let (weights, rest) = value_list(rest, line)?;
+                let [Word(K::Knots), rest @ ..] = rest else {
+                    return Err(syntax(line, "expected 'knots' after the spline weights"));
+                };
+                let (knots, trailing) = value_list(rest, line)?;
+                if !trailing.is_empty() {
+                    return Err(syntax(line, "expected comma-separated knot values"));
+                }
+                Some(SplineSource {
+                    degree: *degree,
+                    weights,
+                    knots,
+                })
+            };
+            (
+                name.text(),
+                CurveSource::Spline { controls, explicit },
+                operands,
+            )
+        }
+        [Word(K::Spline), ..] => {
+            return Err(syntax(
+                line,
+                "expected 'spline NAME = controls ...' or 'spline NAME = GUIDE from START to END'",
+            ));
+        }
         [Word(K::Parabola), ..] => {
             return Err(syntax(
                 line,
@@ -155,11 +259,12 @@ pub(super) fn resolve(
     pending: Vec<PendingCurve<'_>>,
     entities: &HashMap<String, Entity>,
     sketch: &mut Sketch,
+    parameters: &parameters::Values<'_>,
     mut map: Option<&mut SourceMap>,
 ) -> Result<(), Diagnostic> {
     for curve in &pending {
         let line = curve.line;
-        let (definition, references) = match curve.source {
+        let (definition, references) = match &curve.source {
             CurveSource::Axes(tips) => {
                 let [center, major, minor] = [
                     point(entities, tips[0], line)?,
@@ -182,7 +287,7 @@ pub(super) fn resolve(
                 )
             }
             CurveSource::Trim { guide, start, end } => {
-                let Some(Entity::Curve(guide)) = entities.get(guide).copied() else {
+                let Some(Entity::Curve(guide)) = entities.get(*guide).copied() else {
                     return Err(syntax(
                         line,
                         "expected a declared full ellipse as the trim guide",
@@ -275,6 +380,89 @@ pub(super) fn resolve(
                         .to_vec(),
                 )
             }
+            CurveSource::Spline { controls, explicit } => {
+                let controls: Vec<_> = controls
+                    .iter()
+                    .map(|name| point(entities, name, line))
+                    .collect::<Result<_, _>>()?;
+                if controls.len() > MAX_PARAMETERS {
+                    return Err(syntax(line, "a spline can have at most 96 controls"));
+                }
+                let (degree, mut weights, knots) = if let Some(explicit) = explicit {
+                    let value = |tokens: &[Token<'_>]| {
+                        parameters::evaluate(tokens, sketch.units, line, |name| {
+                            parameters
+                                .get(name)
+                                .copied()
+                                .ok_or_else(|| parameters::unknown(name, line, entities))
+                        })?
+                        .as_target(parameters::QuantityKind::Scalar, line)
+                    };
+                    let degree = value(&[explicit.degree])?;
+                    if degree.fract() != 0.0 || !(1.0..=8.0).contains(&degree) {
+                        return Err(syntax(line, "spline degree must be an integer from 1 to 8"));
+                    }
+                    let weights = explicit
+                        .weights
+                        .iter()
+                        .map(|tokens| value(tokens))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let knots = explicit
+                        .knots
+                        .iter()
+                        .map(|tokens| value(tokens))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    (degree as usize, weights, knots)
+                } else {
+                    (
+                        3,
+                        vec![1.0; 4],
+                        vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+                    )
+                };
+                validate_spline(controls.len(), degree, &weights, &knots, line)?;
+                let maximum = weights.iter().copied().fold(0.0, f64::max);
+                weights.iter_mut().for_each(|weight| *weight /= maximum);
+                if weights
+                    .iter()
+                    .any(|&weight| weight < f64::MIN_POSITIVE.sqrt())
+                {
+                    return Err(syntax(
+                        line,
+                        "relative spline weights exceed numerical precision",
+                    ));
+                }
+                let references = controls.iter().copied().map(Entity::Point).collect();
+                (
+                    CurveDefinition::Spline {
+                        degree,
+                        controls,
+                        weights,
+                        knots,
+                    },
+                    references,
+                )
+            }
+            CurveSource::SplineTrim { guide, start, end } => {
+                let Some(Entity::Curve(guide)) = entities.get(*guide).copied() else {
+                    return Err(syntax(line, "expected a declared spline as the trim guide"));
+                };
+                if !matches!(pending[guide].source, CurveSource::Spline { .. }) {
+                    return Err(syntax(
+                        line,
+                        "a spline trim guide must be an untrimmed spline",
+                    ));
+                }
+                let (start, end) = trim_points(entities, start, end, line)?;
+                (
+                    CurveDefinition::SplineTrim { guide, start, end },
+                    vec![
+                        Entity::Curve(guide),
+                        Entity::Point(start),
+                        Entity::Point(end),
+                    ],
+                )
+            }
         };
         if let (Some(map), Some(spans)) = (map.as_deref_mut(), &curve.spans) {
             for (entity, span) in references.into_iter().zip(spans) {
@@ -301,4 +489,78 @@ fn trim_points(
         return Err(syntax(line, "a curve trim needs distinct endpoint names"));
     }
     Ok((start, end))
+}
+
+fn value_list<'a, 't>(
+    mut tokens: &'t [Token<'a>],
+    line: usize,
+) -> Result<(Vec<SplineScalar<'a>>, &'t [Token<'a>]), Diagnostic> {
+    let mut values = Vec::new();
+    loop {
+        let size = match tokens {
+            [Punct(S::Add | S::Subtract), Token::Text(number), ..]
+                if number.parse::<f64>().is_ok() =>
+            {
+                2
+            }
+            [Word(_) | Token::Text(_), ..] => 1,
+            _ => return Err(syntax(line, "expected a scalar value in the spline list")),
+        };
+        let next = &tokens[size..];
+        values.push(SmallVec::from_slice(&tokens[..size]));
+        if let [Punct(S::Comma), following @ ..] = next {
+            tokens = following;
+        } else {
+            return Ok((values, next));
+        }
+    }
+}
+
+fn validate_spline(
+    controls: usize,
+    degree: usize,
+    weights: &[f64],
+    knots: &[f64],
+    line: usize,
+) -> Result<(), Diagnostic> {
+    if controls <= degree {
+        return Err(syntax(line, "a spline needs more controls than its degree"));
+    }
+    if weights.len() != controls || weights.iter().any(|&weight| weight <= 0.0) {
+        return Err(syntax(
+            line,
+            "a spline needs one positive weight per control",
+        ));
+    }
+    if knots.len() != controls + degree + 1 || knots.windows(2).any(|knot| knot[0] > knot[1]) {
+        return Err(syntax(
+            line,
+            "a spline needs controls + degree + 1 nondecreasing knots",
+        ));
+    }
+    let (start, end) = (knots[degree], knots[controls]);
+    if start >= end
+        || knots[..degree].iter().any(|&knot| knot != start)
+        || knots[controls + 1..].iter().any(|&knot| knot != end)
+    {
+        return Err(syntax(
+            line,
+            "spline knots must be clamped at both ends with a nonempty domain",
+        ));
+    }
+    if !(end - start).is_finite() {
+        return Err(syntax(line, "the spline knot interval is too wide"));
+    }
+    let interior = &knots[degree + 1..controls];
+    if interior.iter().any(|&knot| knot == start || knot == end)
+        || interior
+            .chunk_by(|a, b| a == b)
+            .any(|group| group.len() > degree)
+    {
+        return Err(syntax(
+            line,
+            "interior knot multiplicity cannot exceed the spline degree",
+        ));
+    }
+    Ok(())
 }

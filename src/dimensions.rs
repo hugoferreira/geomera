@@ -708,7 +708,7 @@ fn graphic(geometry: &Geometry, annotation: DimensionAnnotation) -> Option<Graph
             _ => return None,
         },
         Measure::ConicSize(index, size) => {
-            let (origin, vector) = match (geometry.curves[index].shape, size) {
+            let (origin, vector) = match (&geometry.curves[index].shape, size) {
                 (
                     CurveShape::Parabola {
                         vertex, quadratic, ..
@@ -729,7 +729,7 @@ fn graphic(geometry: &Geometry, annotation: DimensionAnnotation) -> Option<Graph
                 ) => (center, conjugate),
                 _ => return None,
             };
-            distance([origin, origin.plus(vector)], placement)
+            distance([*origin, origin.plus(*vector)], placement)
         }
         other => round(geometry, other),
     })
@@ -1067,6 +1067,11 @@ fn contact_ray(geometry: &Geometry, locus: Locus, point: Position) -> Option<(Po
                         outside_interval(phase, start, end),
                     )
                 }
+                CurveShape::Spline { .. } => {
+                    let phase = curve.parameter_near(point, matches!(locus, Locus::Curve(_)))?;
+                    let bounds = curve.bounds();
+                    (phase, bounds.max.minus(bounds.min).norm(), false)
+                }
             };
             let fraction = (phase - start) / (end - start);
             if (matches!(locus, Locus::Curve(_)) && outside)
@@ -1074,7 +1079,11 @@ fn contact_ray(geometry: &Geometry, locus: Locus, point: Position) -> Option<(Po
             {
                 return None;
             }
-            let tangent = curve.tangent_at(fraction);
+            let tangent = if matches!(curve.shape, CurveShape::Spline { .. }) {
+                curve.spline_contact_direction(point, matches!(locus, Locus::Curve(_)))?
+            } else {
+                curve.tangent_at(fraction)
+            };
             (tangent.norm() > 0.0).then_some((tangent, span, 0.0))
         }
     }
@@ -2039,5 +2048,42 @@ mod tests {
             };
             assert_eq!(graphic(&geometry, annotation).unwrap().value(), expected);
         }
+    }
+
+    #[test]
+    fn spline_contact_annotation_uses_a_point_on_its_visible_trim_or_support() {
+        let sketch = crate::parse("sketch spline_dimensions\n    point A, B").unwrap();
+        let mut geometry = crate::solve(&sketch).geometry.unwrap();
+        geometry.curves = vec![crate::SolvedCurve {
+            name: "Trim".into(),
+            construction: false,
+            endpoints: Some([0, 1]),
+            shape: CurveShape::Spline {
+                degree: 2,
+                controls: vec![
+                    Position::new(2.0, 0.0),
+                    Position::new(2.0, 2.0),
+                    Position::new(0.0, 2.0),
+                ],
+                weights: vec![1.0, 2.0_f64.sqrt().recip(), 1.0],
+                knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                start: 0.0,
+                end: 0.5,
+            },
+        }];
+        let beyond = Position::new(0.0, 2.0);
+        assert!(contact_ray(&geometry, Locus::Curve(0), beyond).is_none());
+        let tangent = contact_ray(&geometry, Locus::SupportingCurve(0), beyond)
+            .unwrap()
+            .0;
+        assert!(tangent.x < -1.0 + 1e-12);
+        assert!(
+            contact_ray(
+                &geometry,
+                Locus::SupportingCurve(0),
+                Position::new(2.0, 2.0)
+            )
+            .is_none()
+        );
     }
 }

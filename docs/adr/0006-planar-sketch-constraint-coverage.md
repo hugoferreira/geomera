@@ -2,8 +2,7 @@
 
 ## Status
 
-Proposed. The inventory is descriptive. New relations and their sequencing
-are proposals.
+Accepted by implementation, with taper measurement deferred.
 
 The first milestone implements [placement and connectivity](../language.md#placement-and-connectivity)
 for points, lines, and circles. Explicit hard coincidence joins endpoint
@@ -22,7 +21,10 @@ incidence and contact, profile topology, hatching, editor picking, and
 SVG and DXF output. Bounded parabolas and hyperbolas reuse the conic
 contact and profile pipeline. DXF exports their exact quadratic spline
 representation. SVG uses an exact quadratic for parabolas and reports the
-chord-error bound on hyperbola approximations. Spline entities remain open.
+chord-error bound on hyperbola approximations.
+[Splines](../language.md#splines) support clamped cubic controls, bounded
+rational knot domains, finite trims, point incidence and contact, and
+end-to-start tangent, derivative, and signed curvature continuity.
 
 Named parameters now supply [driving dimensions](../language.md#named-parameters).
 They resolve forward references and check units before lowering targets to the
@@ -151,10 +153,9 @@ placement problem for [ADR 0010](0010-graphical-dimensions.md#mechanical-section
 #### Acceptance fixtures for advanced curves
 
 Use the following dimensioned cases to implement and verify the curve
-families. Their numeric values specify expected behavior for future tests.
-Start with full and bounded ellipses, then use the same branch and endpoint
-rules for the other conics. Verify a polynomial cubic before allowing
-general rational weights and knots.
+families. Their numeric values define the verification cases for each family.
+Full and bounded ellipses establish the branch and endpoint rules for the
+other conics. The spline cases cover both polynomial and rational curves.
 
 | Sketch | Required behavior |
 | --- | --- |
@@ -238,3 +239,7 @@ metrics, and refresh after a preview edit. [Profile tests](../../tests/arc_topol
 cover analytic measurements of mixed line and arc boundaries.
 [Refraction tests](../../tests/refraction.rs) cover Snell’s law, contact
 identity, bounded interfaces, and rejected transmission.
+[Ellipse](../../tests/ellipses.rs), [open conic](../../tests/conics.rs), and
+[spline](../../tests/splines.rs) tests exercise solver and source behavior.
+[Curve topology tests](../../tests/curve_topology.rs) cover mixed profiles,
+touching boundaries, and hatching.

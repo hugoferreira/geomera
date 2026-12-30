@@ -41,9 +41,13 @@ impl Residuals {
     }
 
     fn max_abs(&self) -> f64 {
-        self.values
-            .iter()
-            .fold(0.0_f64, |max, value| max.max(value.abs()))
+        self.values.iter().copied().fold(0.0_f64, |max, value| {
+            if value.is_finite() {
+                max.max(value.abs())
+            } else {
+                f64::INFINITY
+            }
+        })
     }
 
     pub(super) fn equalities_slice(&self) -> &[f64] {
@@ -459,12 +463,21 @@ impl<'a> Graph<'a> {
                 .collect(),
             curves: (0..sketch.curves.len())
                 .map(|index| {
-                    planar::curves::solve_curve(
+                    let mut curve = planar::curves::solve_curve(
                         sketch,
                         index,
                         |point| coordinate(2 * point),
                         |slot| x[slot],
-                    )
+                    );
+                    if matches!(
+                        sketch.curves[index].definition,
+                        crate::curve_geometry::CurveDefinition::Spline { .. }
+                    ) && let Some([start, end]) = curve.endpoints
+                        && self.point_vertices[start] == self.point_vertices[end]
+                    {
+                        curve.endpoints = None;
+                    }
+                    curve
                 })
                 .collect(),
             render: sketch.render,
@@ -1058,13 +1071,16 @@ fn contradiction(sketch: &Sketch, vertices: &[usize]) -> Option<Diagnostic> {
                 "coincidence collapses the ellipse axes",
             ));
         }
-        if let Some([start, end]) = curve.definition.endpoints()
+        if !matches!(
+            curve.definition,
+            crate::curve_geometry::CurveDefinition::Spline { .. }
+        ) && let Some([start, end]) = curve.definition.endpoints()
             && vertices[start] == vertices[end]
         {
             return Some(diagnostic(
                 "inconsistent",
                 Some(curve.source_line),
-                "coincidence collapses the ellipse trim endpoints",
+                "coincidence collapses the curve trim endpoints",
             ));
         }
     }
@@ -1405,7 +1421,7 @@ fn solve_continuous(
             ..
         } = metrics;
         if residual > FEASIBILITY || !graph.valid_geometry(&x) {
-            if candidates.is_empty() && residual < best_trial.0 {
+            if candidates.is_empty() && (best_trial.1.is_empty() || residual < best_trial.0) {
                 best_trial = (residual, x);
             }
             continue;
@@ -1432,6 +1448,21 @@ fn solve_continuous(
             "no feasible, nondegenerate geometry found by the sampled solver",
         )];
         for edge in graph.edges.iter().filter(|edge| !edge.constraint.soft) {
+            if let Relation::Planar(Planar::IntrinsicCurve(index)) = edge.constraint.relation
+                && let Some(message) = (planar::Evaluation {
+                    sketch,
+                    scale: graph.scale,
+                    read: &|column| best_trial.1[column],
+                })
+                .spline_trim_failure(index)
+            {
+                diagnostics.push(diagnostic(
+                    "ambiguous_trim",
+                    Some(edge.constraint.line),
+                    message,
+                ));
+                continue;
+            }
             if let Relation::Planar(relation) = &edge.constraint.relation
                 && let Some(message) = relation.extension_failure(&planar::Evaluation {
                     sketch,

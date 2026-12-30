@@ -3,6 +3,8 @@ use crate::arc_geometry::angle_travel;
 use crate::{Bounds, Declaration, Position};
 use serde::Serialize;
 use std::f64::consts::{PI, TAU};
+mod spline;
+pub(crate) use spline::Spline;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub(crate) struct Curve {
@@ -11,7 +13,7 @@ pub(crate) struct Curve {
     pub definition: CurveDefinition,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum CurveDefinition {
     Ellipse {
@@ -39,30 +41,47 @@ pub(crate) enum CurveDefinition {
         start: usize,
         end: usize,
     },
+    Spline {
+        degree: usize,
+        controls: Vec<usize>,
+        weights: Vec<f64>,
+        knots: Vec<f64>,
+    },
+    SplineTrim {
+        guide: usize,
+        start: usize,
+        end: usize,
+    },
 }
 
 impl CurveDefinition {
-    pub(crate) fn endpoints(self) -> Option<[usize; 2]> {
-        match self {
+    pub(crate) fn endpoints(&self) -> Option<[usize; 2]> {
+        match *self {
             Self::Ellipse { .. } => None,
             Self::EllipseTrim { start, end, .. }
             | Self::Parabola { start, end, .. }
-            | Self::Hyperbola { start, end, .. } => Some([start, end]),
+            | Self::Hyperbola { start, end, .. }
+            | Self::SplineTrim { start, end, .. } => Some([start, end]),
+            Self::Spline { ref controls, .. } => Some([controls[0], *controls.last()?]),
         }
     }
 
-    pub(crate) fn sweep_slot(self) -> Option<usize> {
-        match self {
+    pub(crate) fn sweep_slot(&self) -> Option<usize> {
+        match *self {
             Self::EllipseTrim { sweep_slot, .. } => Some(sweep_slot),
             _ => None,
         }
+    }
+
+    pub(crate) fn is_spline(&self) -> bool {
+        matches!(self, Self::Spline { .. } | Self::SplineTrim { .. })
     }
 }
 
 /// Shape data in sketch units. Ellipse axes are perpendicular world vectors.
 /// The minor vector is 90 degrees counterclockwise from the major vector.
 /// Ellipse angles are eccentric parameters, in radians.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CurveShape {
     Ellipse {
@@ -83,6 +102,14 @@ pub enum CurveShape {
         center: Position,
         transverse: Position,
         conjugate: Position,
+        start: f64,
+        end: f64,
+    },
+    Spline {
+        degree: usize,
+        controls: Vec<Position>,
+        weights: Vec<f64>,
+        knots: Vec<f64>,
         start: f64,
         end: f64,
     },
@@ -266,15 +293,36 @@ impl Hyperbola {
 }
 
 impl CurveShape {
-    pub(crate) fn interval(self) -> [f64; 2] {
-        match self {
+    pub(crate) fn interval(&self) -> [f64; 2] {
+        match *self {
             Self::Ellipse { start, sweep, .. } => [start, start + sweep],
-            Self::Parabola { start, end, .. } | Self::Hyperbola { start, end, .. } => [start, end],
+            Self::Parabola { start, end, .. }
+            | Self::Hyperbola { start, end, .. }
+            | Self::Spline { start, end, .. } => [start, end],
         }
     }
 
-    fn at(self, t: f64) -> Position {
-        match self {
+    pub(crate) fn spline(&self) -> Option<Spline<'_>> {
+        let Self::Spline {
+            degree,
+            controls,
+            weights,
+            knots,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        Some(Spline {
+            degree: *degree,
+            controls,
+            weights,
+            knots,
+        })
+    }
+
+    fn at(&self, t: f64) -> Position {
+        match *self {
             Self::Ellipse {
                 center,
                 major,
@@ -308,11 +356,12 @@ impl CurveShape {
                 conjugate,
             }
             .at(t),
+            Self::Spline { .. } => self.spline().unwrap().point(t),
         }
     }
 
-    fn derivative(self, t: f64) -> Position {
-        match self {
+    fn derivative(&self, t: f64, from_right: bool) -> Position {
+        match *self {
             Self::Ellipse {
                 center,
                 major,
@@ -346,6 +395,7 @@ impl CurveShape {
                 conjugate,
             }
             .derivative(t),
+            Self::Spline { .. } => self.spline().unwrap().derivatives(t, from_right).0,
         }
     }
 }
@@ -361,9 +411,49 @@ impl SolvedCurve {
     pub fn tangent_at(&self, fraction: f64) -> Position {
         let [start, end] = self.shape.interval();
         self.shape
-            .derivative(start + (end - start) * fraction)
+            .derivative(
+                start + (end - start) * fraction,
+                if fraction >= 1.0 {
+                    end < start
+                } else {
+                    end >= start
+                },
+            )
             .unit()
             .scaled((end - start).signum())
+    }
+
+    /// Exact Bézier spans of the bounded curve, ordered by traversal.
+    pub fn bezier_spans(&self) -> Vec<Vec<(Position, f64)>> {
+        if let Some(spline) = self.shape.spline() {
+            return spline.bezier_spans(self.shape.interval());
+        }
+        self.rational_quadratic()
+            .map_or_else(Vec::new, |points| vec![points.into()])
+    }
+
+    /// Find the nearest native spline parameter on the trim or full domain.
+    /// Ambiguous projection at equally near branches has no unique answer.
+    pub fn parameter_near(&self, point: Position, bounded: bool) -> Option<f64> {
+        let spline = self.shape.spline()?;
+        let domain = if bounded {
+            self.shape.interval()
+        } else {
+            spline.domain()
+        };
+        let (parameter, ambiguous) = spline.nearest(point, domain)?;
+        (!ambiguous).then_some(parameter)
+    }
+
+    pub(crate) fn spline_contact_direction(
+        &self,
+        point: Position,
+        bounded: bool,
+    ) -> Option<Position> {
+        let spline = self.shape.spline()?;
+        let [a, b] = self.shape.interval();
+        let domain = if bounded { [a, b] } else { spline.domain() };
+        spline.contact_direction(point, domain, (b - a).signum())
     }
 
     /// Exact axis-aligned bounds of the drawn interval.
@@ -375,6 +465,9 @@ impl SolvedCurve {
             min: Position::new(a.x.min(b.x), a.y.min(b.y)),
             max: Position::new(a.x.max(b.x), a.y.max(b.y)),
         };
+        if let Some(spline) = self.shape.spline() {
+            return spline.bounds([start, end], bounds);
+        }
         let mut include = |t| {
             let point = self.shape.at(t);
             bounds.min.x = bounds.min.x.min(point.x);
@@ -423,6 +516,7 @@ impl SolvedCurve {
                     }
                 }
             }
+            CurveShape::Spline { .. } => unreachable!("handled by spline bounds"),
         }
         bounds
     }
@@ -430,6 +524,14 @@ impl SolvedCurve {
     /// Polygonal drawing over the parameter interval. Segments are planned
     /// from a chord-error estimate in sketch units and capped for display.
     pub fn polyline(&self, tolerance: f64) -> Vec<Position> {
+        self.polyline_with_error(tolerance).0
+    }
+
+    /// Polygonal geometry and a conservative distance bound in sketch units.
+    pub fn polyline_with_error(&self, tolerance: f64) -> (Vec<Position>, f64) {
+        if let Some(spline) = self.shape.spline() {
+            return spline.polyline(self.shape.interval(), tolerance);
+        }
         let [start, end] = self.shape.interval();
         let curvature_bound = match self.shape {
             CurveShape::Ellipse { major, minor, .. } => major.norm().max(minor.norm()),
@@ -442,14 +544,18 @@ impl SolvedCurve {
                 let t = start.abs().max(end.abs());
                 transverse.norm() * t.cosh() + conjugate.norm() * t.sinh()
             }
+            CurveShape::Spline { .. } => unreachable!("handled by adaptive spline flattening"),
         };
         let count = ((end - start).abs()
             * (curvature_bound / (8.0 * tolerance.max(f64::MIN_POSITIVE))).sqrt())
         .ceil() as usize;
         let count = count.clamp(4, 16_384);
-        (0..=count)
-            .map(|i| self.point_at(i as f64 / count as f64))
-            .collect()
+        (
+            (0..=count)
+                .map(|i| self.point_at(i as f64 / count as f64))
+                .collect(),
+            curvature_bound * ((end - start) / count as f64).powi(2) / 8.0,
+        )
     }
 
     /// Exact weighted quadratic Bézier representation of a parabolic or hyperbolic trim.
@@ -459,8 +565,11 @@ impl SolvedCurve {
         let b = self.shape.at(end);
         let half = (end - start) / 2.0;
         let (middle, weight) = match self.shape {
-            CurveShape::Ellipse { .. } => return None,
-            CurveShape::Parabola { .. } => (a.plus(self.shape.derivative(start).scaled(half)), 1.0),
+            CurveShape::Ellipse { .. } | CurveShape::Spline { .. } => return None,
+            CurveShape::Parabola { .. } => (
+                a.plus(self.shape.derivative(start, end >= start).scaled(half)),
+                1.0,
+            ),
             CurveShape::Hyperbola { center, .. } => {
                 let weight = half.cosh();
                 let middle = self.shape.at(start + half).minus(center);
@@ -472,6 +581,9 @@ impl SolvedCurve {
 
     /// Signed integral of position cross tangent along this curve.
     pub fn twice_area(&self, origin: Position) -> f64 {
+        if let Some(spline) = self.shape.spline() {
+            return spline.twice_area(self.shape.interval(), origin);
+        }
         let [start, end] = self.shape.interval();
         let a = self.shape.at(start).minus(origin);
         let b = self.shape.at(end).minus(origin);
@@ -507,15 +619,19 @@ impl SolvedCurve {
                 };
                 transverse.cross(conjugate) * difference
             }
+            CurveShape::Spline { .. } => unreachable!("handled by spline integration"),
         };
         a.cross(b) + segment
     }
 
     /// Arc length in sketch units, using adaptive quadrature.
     pub fn length(&self) -> f64 {
+        if let Some(spline) = self.shape.spline() {
+            return spline.length(self.shape.interval());
+        }
         let [start, end] = self.shape.interval();
         let (a, b) = (start.min(end), start.max(end));
-        let speed = |t: f64| self.shape.derivative(t).norm();
+        let speed = |t: f64| self.shape.derivative(t, true).norm();
         let mut knots = vec![a];
         if matches!(self.shape, CurveShape::Ellipse { .. }) {
             // Split at principal directions, where the speed reaches its extrema.

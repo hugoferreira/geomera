@@ -13,6 +13,8 @@
 | Chord | The straight segment between an arc's endpoints. | [Sketch language](language.md#dimensions-and-angles) |
 | Line style | The presentation of a line or arc stroke, independent of its constraint, profile, and construction behavior. | `LineStyle` in [the library](../src/lib.rs) |
 | Elliptical sweep | The signed change in the ellipse’s unit-circle parameter over a bounded trim. Source angles are clockwise-positive. | [Ellipses](language.md#ellipses) |
+| Knot parameter | The authored scalar coordinate along a spline’s finite knot interval. | [Splines](language.md#splines) |
+| Spline continuity | An end-to-start relation between splines that matches oriented tangents, first derivatives, or signed curvature. | [Splines](language.md#splines) |
 | Construction geometry | An entity marked as a reference. It participates in solving and is excluded from profile boundaries. | [Sketch language](language.md#entities) |
 | Hard constraint | A geometric requirement a feasible solution must satisfy within solver tolerance. | [Hard constraints](language.md#hard-constraints) |
 | Declared grid | An origin-aligned grid whose shape and spacing are set in sketch source. | [Sketch language](language.md#grid) |

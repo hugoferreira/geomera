@@ -187,7 +187,7 @@ impl<'a> Pattern<'a> {
         let mut curves = boundary_curves(geometry, &profile.boundary, rotation);
         let (min_y, max_y) = curves
             .iter()
-            .flat_map(|&curve| y_extents(curve))
+            .flat_map(y_extents)
             .fold((f64::INFINITY, f64::NEG_INFINITY), |(min, max), y| {
                 (min.min(y), max.max(y))
             });
@@ -224,7 +224,7 @@ impl<'a> Pattern<'a> {
             crossings.clear();
             along_boundary.clear();
             let y = (row as f64 + 0.5) * self.spacing;
-            for &curve in &self.curves {
+            for curve in &self.curves {
                 match curve {
                     Curve::Segment(a, b) => {
                         if (a.y > y) != (b.y > y) {
@@ -235,6 +235,10 @@ impl<'a> Pattern<'a> {
                     }
                     Curve::Round(round) => crossings.extend(round.crossings(y)),
                     Curve::Parametric(curve) => crossings.extend(curve.crossings(y)),
+                    Curve::Spline(curve) => {
+                        crossings.extend(curve.spline.crossings(y));
+                        along_boundary.extend(curve.spline.boundary_intervals(y));
+                    }
                 }
             }
             crossings.sort_unstable_by(f64::total_cmp);
@@ -315,16 +319,18 @@ fn boundary_curves<'a>(
 }
 
 fn rotate_parametric<'a>(geometry: &'a Geometry, edge: &PathEdge, rotation: f64) -> Curve<'a> {
-    let Curve::Parametric(curve) = super::path_curve(geometry, edge) else {
-        unreachable!("parametric path edge");
-    };
-    Curve::Parametric(curve.rotated(rotation))
+    match super::path_curve(geometry, edge) {
+        Curve::Parametric(curve) => Curve::Parametric(curve.rotated(rotation)),
+        Curve::Spline(curve) => Curve::Spline(curve.rotated(rotation)),
+        _ => unreachable!("parametric path edge"),
+    }
 }
 
-fn y_extents(curve: Curve<'_>) -> [f64; 4] {
+fn y_extents(curve: &Curve<'_>) -> [f64; 4] {
     match curve {
         Curve::Segment(a, b) => [a.y, b.y, a.y, b.y],
         Curve::Parametric(curve) => curve.y_extents(),
+        Curve::Spline(curve) => curve.spline.y_extents(),
         Curve::Round(round) => {
             let at = |angle| {
                 let travel = crate::arc_geometry::angle_travel(round.start, round.sweep, angle);

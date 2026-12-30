@@ -288,3 +288,116 @@ fn parabolic_boundaries_cross_touch_or_stay_separate(#[case] height: f64, #[case
     let result = report.geometry.unwrap();
     assert_eq!(result.profiles.len(), if intersect { 0 } else { 2 });
 }
+
+#[test]
+fn a_cubic_spline_and_chord_close_an_area_nine_profile() {
+    let result = geometry(
+        "sketch smooth_transition
+    point A, B, C, D
+    spline Edge = controls A, B, C, D
+    line Chord = D -- A
+    constrain
+        A = origin
+        B = (2, 4)
+        C = (4, 2)
+        D = (6, 0)
+    render
+        hatch Edge angle 0 spacing 0.5",
+    );
+    let [profile] = result.profiles.as_slice() else {
+        panic!("expected the spline and its chord to close");
+    };
+    near(profile.area(&result), 9.0);
+    near(profile.perimeter(&result), 13.868_132_552_558_4);
+    assert!(!hatch_strokes(&result, 0.0).is_empty());
+}
+
+#[test]
+fn rational_spline_hatching_respects_the_outer_curve_and_a_hole() {
+    let result = geometry(
+        "sketch rational_profile
+    point O, A, B, C
+    spline Rim = controls A, B, C degree 2 weights 1, 0.7071067811865476, 1 knots 0, 0, 0, 1, 1, 1
+    line First = O -- A
+    line Last = C -- O
+    circle Hole
+    constrain
+        O = origin
+        A = (2, 0)
+        B = (2, 2)
+        C = (0, 2)
+        Hole = (0.5, 0.5) radius 0.1
+    render
+        hatch Rim angle 0 spacing 0.2",
+    );
+    let [profile] = result.profiles.as_slice() else {
+        panic!("expected a rational spline profile");
+    };
+    assert!(matches!(
+        profile.holes.as_slice(),
+        [Boundary::Circle { circle: 0 }]
+    ));
+    near(profile.area(&result), PI * 0.99);
+    near(profile.perimeter(&result), 4.0 + PI * 1.2);
+    let row: Vec<_> = hatch_strokes(&result, 0.0)
+        .into_iter()
+        .filter(|stroke| (stroke[0].y - 0.5).abs() <= 1e-7)
+        .collect();
+    let [left, right] = row.as_slice() else {
+        panic!("expected two hatch spans split by the hole, found {row:?}");
+    };
+    for (actual, expected) in left
+        .iter()
+        .chain(right)
+        .zip([0.0, 0.4, 0.6, 15.0_f64.sqrt() / 2.0])
+    {
+        near(actual.x, expected);
+    }
+}
+
+#[test]
+fn a_closed_single_edge_spline_can_bound_material() {
+    let result = geometry(
+        "sketch closed_spline
+    point O, A, B
+    spline Rim = controls O, A, B, O
+    constrain
+        O = origin
+        A = (2, 4)
+        B = (-2, 4)
+    render
+        hatch Rim angle 0 spacing 0.5",
+    );
+    let [profile] = result.profiles.as_slice() else {
+        panic!("expected one closed spline boundary");
+    };
+    assert!(matches!(profile.boundary, Boundary::Curve { curve: 0 }));
+    near(profile.area(&result), 12.0 / 5.0);
+    assert!(!hatch_strokes(&result, 0.0).is_empty());
+}
+
+#[test]
+fn a_looping_spline_is_not_a_material_profile() {
+    let report = solve(
+        &parse(
+            "sketch looped_spline
+    point A, B, C, D
+    spline Rim = controls A, B, C, D
+    line Chord = D -- A
+    constrain
+        A = origin
+        B = (3, 3)
+        C = (-2, 3)
+        D = (1, 0)",
+        )
+        .unwrap(),
+    );
+    assert_eq!(report.status, SolveStatus::Solved);
+    assert!(report.geometry.unwrap().profiles.is_empty());
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "invalid_profile")
+    );
+}

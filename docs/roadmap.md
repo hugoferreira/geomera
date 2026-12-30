@@ -8,10 +8,9 @@
 2. Prioritize [ADR 0012](adr/0012-incremental-solving.md). Preview solves
    preserve independent grid sites, search affected components, reuse
    profiles and hatching, and cache component rank and mobility.
-3. Continue [ADR 0006](adr/0006-planar-sketch-constraint-coverage.md) with
-   [advanced curve entities](adr/0006-planar-sketch-constraint-coverage.md#acceptance-fixtures-for-advanced-curves).
-   Bounds, disabled rows, direct position locks, named reference measurements,
-   arc order, and straight-interface refraction are implemented.
+3. [ADR 0006](adr/0006-planar-sketch-constraint-coverage.md) implements
+   bounds, disabled rows, direct position locks, named references, refraction,
+   conics, and cubic and rational splines. Taper measurement remains deferred.
 4. Extend workspace layout and interaction tests from the completion popup to
    other controls under [ADR 0009](adr/0009-reuse-egui-widgets-and-techniques.md).
 

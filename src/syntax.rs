@@ -53,6 +53,14 @@ spellings!(Keyword {
     Ellipse => "ellipse",
     Parabola => "parabola",
     Hyperbola => "hyperbola",
+    Spline => "spline",
+    Controls => "controls",
+    Degree => "degree",
+    Weights => "weights",
+    Knots => "knots",
+    Smooth => "smooth",
+    Derivative => "derivative",
+    Curvature => "curvature",
     Focus => "focus",
     Axes => "axes",
     From => "from",
@@ -175,6 +183,18 @@ impl Keyword {
             Self::Parabola | Self::Focus => (
                 "parabola Rim = V focus F from P to Q",
                 "Trim a parabola defined by a vertex V and focus F.",
+            ),
+            Self::Spline | Self::Controls => (
+                "spline Belt = controls A, B, C, D",
+                "Declare a clamped cubic spline with four named control points.",
+            ),
+            Self::Degree | Self::Weights | Self::Knots => (
+                "spline Rim = controls A, B, C degree 2 weights 1, 0.7071067811865476, 1 knots 0, 0, 0, 1, 1, 1",
+                "Define the degree, positive control weights, and clamped knot vector.",
+            ),
+            Self::Smooth | Self::Derivative | Self::Curvature => (
+                "smooth First Next tangent",
+                "Join two spline ends with oriented tangents and optional derivative or signed curvature continuity.",
             ),
             Self::Hyperbola => (
                 "hyperbola Rim = O axes A B from P to Q",
@@ -814,6 +834,7 @@ pub fn source_highlights_with_points<'a>(
                     | K::Ellipse
                     | K::Parabola
                     | K::Hyperbola
+                    | K::Spline
             ))
         );
     parts
@@ -997,6 +1018,62 @@ fn keyword_indices(tokens: &[Token<'_>]) -> SmallVec<[usize; 8]> {
             modifier(7);
             modifier(9);
         }
+        [
+            Word(K::Spline),
+            _,
+            Punct(Symbol::Equal),
+            _,
+            Word(K::From),
+            _,
+            Word(K::To),
+            _,
+        ] => {
+            modifier(4);
+            modifier(6);
+        }
+        [
+            Word(K::Spline),
+            _,
+            Punct(Symbol::Equal),
+            Word(K::Controls),
+            ..,
+        ] => {
+            modifier(3);
+            let list_end = |mut index: usize| {
+                loop {
+                    if matches!(
+                        statement.get(index),
+                        Some(Punct(Symbol::Add | Symbol::Subtract))
+                    ) {
+                        index += 1;
+                    }
+                    index += 1;
+                    if !matches!(statement.get(index), Some(Punct(Symbol::Comma))) {
+                        break index;
+                    }
+                    index += 1;
+                }
+            };
+            let degree = list_end(4);
+            if matches!(statement.get(degree), Some(Word(K::Degree))) {
+                modifier(degree);
+                let weights = degree + 2;
+                if matches!(statement.get(weights), Some(Word(K::Weights))) {
+                    modifier(weights);
+                    let knots = list_end(weights + 1);
+                    if matches!(statement.get(knots), Some(Word(K::Knots))) {
+                        modifier(knots);
+                    }
+                }
+            }
+        }
+        [
+            Word(K::Smooth),
+            _,
+            _,
+            Word(K::Tangent | K::Derivative | K::Curvature),
+        ] => modifier(3),
+        [Word(K::On), _, _, Word(K::At), ..] => modifier(3),
         [Word(K::Before), _, _, Word(K::On), _] => modifier(3),
         [Word(K::On), _, Word(K::Supporting), _]
         | [Word(K::Left | K::Right), _, Word(K::Of), _] => modifier(2),

@@ -1,5 +1,6 @@
 //! Intersection and scanline calculations for bounded conics.
-use super::{offsets, polynomial_roots};
+use super::offsets;
+use super::polynomial::{Polynomial, polynomial_roots, product, rational_derivative};
 use crate::Position;
 use crate::arc_geometry::angle_travel;
 use smallvec::SmallVec;
@@ -453,28 +454,28 @@ fn quadratic_roots(a: f64, b: f64, c: f64) -> SmallVec<[f64; 2]> {
 }
 
 impl Conic {
-    fn local(self, point: Position) -> Position {
+    pub(super) fn local(self, point: Position) -> Position {
         match self {
             Self::Ellipse(ellipse) => ellipse.local(point.minus(ellipse.center)),
             Self::Open(conic) => conic.local(point),
         }
     }
 
-    fn covers(self, point: Position, tolerance: f64) -> bool {
+    pub(super) fn covers(self, point: Position, tolerance: f64) -> bool {
         match self {
             Self::Ellipse(ellipse) => ellipse.covers(point, tolerance),
             Self::Open(conic) => conic.covers(point, tolerance),
         }
     }
 
-    fn is_near(self, point: Position, tolerance: f64) -> bool {
+    pub(super) fn is_near(self, point: Position, tolerance: f64) -> bool {
         match self {
             Self::Ellipse(ellipse) => ellipse.is_near(point, tolerance),
             Self::Open(conic) => conic.is_near(point, tolerance),
         }
     }
 
-    fn samples(self) -> [Position; 3] {
+    pub(super) fn samples(self) -> [Position; 3] {
         match self {
             Self::Ellipse(ellipse) => [
                 ellipse.endpoints[0],
@@ -489,16 +490,7 @@ impl Conic {
         }
     }
 
-    fn implicit(self, u: [f64; 3], v: [f64; 3], w: [f64; 3]) -> [f64; 5] {
-        fn product(a: [f64; 3], b: [f64; 3]) -> [f64; 5] {
-            let mut result = [0.0; 5];
-            for (i, a) in a.into_iter().enumerate() {
-                for (j, b) in b.into_iter().enumerate() {
-                    result[i + j] += a * b;
-                }
-            }
-            result
-        }
+    pub(super) fn implicit(self, u: &[f64], v: &[f64], w: &[f64]) -> Polynomial {
         let mut result = product(u, u);
         match self {
             Self::Ellipse(_) => {
@@ -564,9 +556,9 @@ impl RationalQuad {
         };
         let w = power(weights);
         let implicit = target.implicit(
-            power(weighted.map(|p| p.x)),
-            power(weighted.map(|p| p.y)),
-            w,
+            &power(weighted.map(|p| p.x)),
+            &power(weighted.map(|p| p.y)),
+            &w,
         );
         if implicit
             .iter()
@@ -591,14 +583,7 @@ impl RationalQuad {
 
         // Near tangencies may have no exact intersection after solving.
         // Test extrema of the rational implicit equation P(q)/W(q)².
-        let mut derivative = [0.0; 6];
-        for (i, p) in implicit.into_iter().enumerate() {
-            for (j, w) in w.into_iter().enumerate() {
-                if i + j != 0 {
-                    derivative[i + j - 1] += (i as f64 - 2.0 * j as f64) * p * w;
-                }
-            }
-        }
+        let derivative = rational_derivative(&implicit, &w, 2.0);
         polynomial_roots(&derivative)
             .into_iter()
             .chain([-1.0, 1.0])
