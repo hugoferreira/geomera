@@ -104,7 +104,9 @@ fn parse_sketch(
     let mut body_indent = None;
     let mut block = None;
     let mut seen_units = false;
+    let mut last_line = line;
     for (line, text) in input {
+        last_line = line;
         let content = text.trim_start();
         let indent = text.len() - content.len();
         if indent == 0 || text[..indent].bytes().any(|byte| byte != b' ') {
@@ -126,6 +128,13 @@ fn parse_sketch(
         if indent > body_indent {
             match &mut block {
                 Some(Block::Constraints { indent: base }) => {
+                    if base.is_none()
+                        && let Some(site) = source_map
+                            .as_mut()
+                            .and_then(|map| map.constraint_insertion.as_mut())
+                    {
+                        site.row_indent = indent;
+                    }
                     collect_constraint(
                         &mut pending_constraints,
                         *base.get_or_insert(indent),
@@ -188,7 +197,14 @@ fn parse_sketch(
         };
         match tokens {
             [Word(K::Constrain)] if !construction => {
-                block = Some(Block::Constraints { indent: None })
+                block = Some(Block::Constraints { indent: None });
+                if let Some(map) = source_map.as_mut() {
+                    map.constraint_insertion = Some(crate::source_map::ConstraintInsertion {
+                        after_line: line - 1,
+                        header_indent: None,
+                        row_indent: indent * 2,
+                    });
+                }
             }
             [Word(K::Render)] if !construction => block = Some(Block::Render { indent: None }),
             [Word(K::Units), unit] if !construction && !seen_units => {
@@ -451,6 +467,18 @@ fn parse_sketch(
     sketch.render.dimensions =
         dimension_visibility.unwrap_or(!sketch.dimension_annotations.is_empty());
     if let (Some(map), Some(lines)) = (source_map, source_lines) {
+        if sketch.constraints.len() == MAX_CONSTRAINTS {
+            map.constraint_insertion = None;
+        } else {
+            map.constraint_insertion.get_or_insert_with(|| {
+                let indent = body_indent.unwrap_or(4);
+                crate::source_map::ConstraintInsertion {
+                    after_line: last_line - 1,
+                    header_indent: Some(indent),
+                    row_indent: indent * 2,
+                }
+            });
+        }
         map.map_dimensions(&sketch, &lines);
     }
     Ok(sketch)

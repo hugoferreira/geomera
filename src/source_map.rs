@@ -58,6 +58,16 @@ pub struct PointPositionSource {
     pub y: Vec<PointPositionTarget>,
 }
 
+/// Where to insert a new constraint in the current source.
+#[derive(Debug, Clone, Copy)]
+pub struct ConstraintInsertion {
+    /// Zero-based line after which to insert.
+    pub after_line: usize,
+    /// Indentation of a new block header, if the sketch has no constraint block.
+    pub header_indent: Option<usize>,
+    pub row_indent: usize,
+}
+
 /// Links from source declarations and their entity references to the validated sketch.
 #[derive(Debug, Default)]
 pub struct SourceMap {
@@ -66,6 +76,9 @@ pub struct SourceMap {
     dimensions: Vec<DimensionSource>,
     constraints: Vec<ConstraintSource>,
     point_positions: HashMap<usize, PointPositionSource>,
+    soft_origins: HashMap<usize, SourceSpan>,
+    pub(crate) constraint_insertion: Option<ConstraintInsertion>,
+    pub(crate) point_mobility: Vec<[bool; 2]>,
 }
 
 impl SourceMap {
@@ -127,6 +140,24 @@ impl SourceMap {
         self.point_positions.get(&point)
     }
 
+    /// A soft position target written as `origin`, unique on at least one axis.
+    pub fn soft_origin_target(&self, point: usize) -> Option<&SourceSpan> {
+        let position = self.point_position(point)?;
+        (position.x.len() == 1 || position.y.len() == 1)
+            .then(|| self.soft_origins.get(&point))
+            .flatten()
+    }
+
+    /// Insertion site for a new top-level constraint row.
+    pub fn constraint_insertion(&self) -> Option<ConstraintInsertion> {
+        self.constraint_insertion
+    }
+
+    /// Axes with motion in the local hard-equality null space of the preview.
+    pub fn point_mobility(&self, point: usize) -> [bool; 2] {
+        self.point_mobility.get(point).copied().unwrap_or_default()
+    }
+
     pub(crate) fn map_constraint(
         &mut self,
         relation: &Relation,
@@ -150,7 +181,7 @@ impl SourceMap {
         };
         let text = lines[line - 1].split('#').next().unwrap_or_default();
         let statement = span(line);
-        self.map_point_position(relation, &statement, text);
+        self.map_point_position(relation, &statement, text, soft);
         self.constraints.push(ConstraintSource::new(
             relation,
             statement,
@@ -161,7 +192,13 @@ impl SourceMap {
         ));
     }
 
-    fn map_point_position(&mut self, relation: &Relation, statement: &SourceSpan, text: &str) {
+    fn map_point_position(
+        &mut self,
+        relation: &Relation,
+        statement: &SourceSpan,
+        text: &str,
+        soft: bool,
+    ) {
         let literals = || {
             syntax::tokens(text)
                 .skip_while(|(token, _)| !matches!(token, Token::Punct(Symbol::Equal)))
@@ -188,6 +225,20 @@ impl SourceMap {
                 let mut coordinates = literals();
                 target(*point, Axis::X, coordinates.next());
                 target(*point, Axis::Y, coordinates.next());
+                if soft
+                    && let Some((_, bytes)) = syntax::tokens(text)
+                        .skip_while(|(token, _)| !matches!(token, Token::Punct(Symbol::Equal)))
+                        .nth(1)
+                        .filter(|(token, _)| *token == Token::Word(syntax::Keyword::Origin))
+                {
+                    self.soft_origins.insert(
+                        *point,
+                        SourceSpan {
+                            line: statement.line,
+                            bytes,
+                        },
+                    );
+                }
             }
             Relation::Planar(Planar::CoordinateDifference(
                 axis,

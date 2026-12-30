@@ -36,9 +36,12 @@ impl PreviewJob {
             // Drop the sender before waking the UI, including on panic.
             let send = send;
             let preview = match geomera::parse_with_source_map(&source) {
-                Ok((sketch, map)) => solver
+                Ok((sketch, mut map)) => solver
                     .solve_until(sketch, || cancelled.load(Ordering::Relaxed))
-                    .map(|report| Ok((report, map))),
+                    .map(|report| {
+                        solver.populate_source_mobility(&mut map);
+                        Ok((report, map))
+                    }),
                 Err(diagnostic) => Some(Err(diagnostic)),
             };
             let _ = send.send((preview, solver));

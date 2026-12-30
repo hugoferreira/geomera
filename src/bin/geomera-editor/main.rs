@@ -314,18 +314,16 @@ impl Editor {
     ) {
         if self.drag.is_none() {
             self.last_drag_id += 1;
-            let edit = self
-                .current_source_map()
-                .and_then(|map| map.point_position(point))
-                .and_then(|position| {
-                    point_drag::PointDrag::new(
-                        self.last_drag_id,
-                        &self.source,
-                        position,
-                        start,
-                        precision,
-                    )
-                });
+            let edit = self.current_source_map().and_then(|map| {
+                point_drag::PointDrag::new(
+                    self.last_drag_id,
+                    &self.source,
+                    map,
+                    point,
+                    start,
+                    precision,
+                )
+            });
             let Some(edit) = edit else {
                 self.view.cancel_point_drag(ctx);
                 return;

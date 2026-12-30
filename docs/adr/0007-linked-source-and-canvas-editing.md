@@ -74,14 +74,14 @@ and feasible geometry.
 
 ### Direct edits
 
-- Drag a point with an existing, unambiguous numeric position target to
-  update that target as the pointer moves in sketch coordinates. A
-  coordinate pair can change both axes. Separate coordinate locks edit
-  their own axes. Use the existing hard or soft assignments and preserve their
-  mode. Show the current solved position or diagnostics alongside the
-  requested position. Values in a rigid group's reference pose, the
-  `origin` keyword, and coordinates inferred from relationships are
-  read-only for dragging.
+- Show a grab cursor over a point with a movable coordinate or an
+  unambiguous numeric position target. Edit existing numeric targets in
+  place and preserve their hard or soft mode. For coordinates without a
+  target, use the local hard-equality mobility from the current solve to
+  decide which axes can receive new position preferences. Add those
+  preferences with the existing `prefer` syntax. The `origin` keyword
+  and rigid group reference coordinates stay intact. Show the current
+  solved position or diagnostics alongside the requested position.
   Where several constraints supply a target for the same axis, surface
   the ambiguity and link to their source.
 - Activate a driving-dimension label to focus its literal target in the
@@ -144,7 +144,9 @@ results from an earlier gesture.
   coincident points.
 - Drag a point with `A = (5, 10)` and with a single-axis assignment such as
   `A.x = 5`. Confirm that only eligible numbers change during the gesture.
-  Check Escape, one-step undo and redo, a computed point, ambiguous targets,
+  Open the [drag-point example](../../examples/drag-point.geom) and check
+  that the free endpoint gets a grab cursor and adds a horizontal position
+  preference. Check Escape, one-step undo and redo, ambiguous targets,
   and a subsequent save through the normal editor command.
 - Open the bracket and edit `length AB = 80` through its canvas label.
   Check that the literal changes and the new solve updates the drawing.

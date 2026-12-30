@@ -24,8 +24,8 @@ pub use parser::{parse, parse_with_source_map};
 pub use presentation::{isolated_point_mask, view_bounds, visible_isolated_point};
 pub use solver::{PreviewSolver, solve};
 pub use source_map::{
-    ConstraintKind, ConstraintSource, DimensionSource, DimensionTarget, PointPositionSource,
-    PointPositionTarget, SourceEntity, SourceMap, SourceSpan,
+    ConstraintInsertion, ConstraintKind, ConstraintSource, DimensionSource, DimensionTarget,
+    PointPositionSource, PointPositionTarget, SourceEntity, SourceMap, SourceSpan,
 };
 pub use syntax::{
     SourceHighlight, SourceKeywordHelp, source_highlights, source_keyword_help, source_keywords,

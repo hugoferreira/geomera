@@ -665,7 +665,11 @@ fn eliminate(matrix: &mut [f64], rhs: &mut [f64]) -> bool {
     true
 }
 
-fn rank(graph: &Graph<'_>, x: &[f64]) -> (usize, Vec<Diagnostic>) {
+fn rank(
+    graph: &Graph<'_>,
+    x: &[f64],
+    point_mobility: Option<&mut Vec<[bool; 2]>>,
+) -> (usize, Vec<Diagnostic>) {
     let mut basis: Vec<Vec<f64>> = Vec::new();
     let mut diagnostics = Vec::new();
     let mut probe = x.to_vec();
@@ -708,6 +712,19 @@ fn rank(graph: &Graph<'_>, x: &[f64]) -> (usize, Vec<Diagnostic>) {
                 Some(edge.constraint.line),
                 "constraint adds no independent local equality",
             ));
+        }
+    }
+    if let Some(axes) = point_mobility {
+        if basis.len() == x.len() {
+            axes.resize(graph.sketch.points.len(), [false; 2]);
+        } else {
+            let axis_can_move = |column: usize| {
+                basis.iter().map(|row| row[column].powi(2)).sum::<f64>() < 1.0 - 1e-7
+            };
+            axes.extend(
+                (0..graph.sketch.points.len())
+                    .map(|point| [2 * point, 2 * point + 1].map(axis_can_move)),
+            );
         }
     }
     (basis.len(), diagnostics)
@@ -828,6 +845,7 @@ fn contradiction(sketch: &Sketch, vertices: &[usize]) -> Option<Diagnostic> {
 #[derive(Default)]
 pub struct PreviewSolver {
     cached: Option<(Sketch, Arc<SolveReport>)>,
+    point_mobility: Vec<[bool; 2]>,
 }
 
 impl PreviewSolver {
@@ -846,6 +864,7 @@ impl PreviewSolver {
         if cancelled() {
             return None;
         }
+        let mut new_mobility = None;
         let report = match &self.cached {
             Some((previous, report)) if same_solve_inputs(previous, &sketch) => {
                 if previous.render == sketch.render
@@ -859,13 +878,26 @@ impl PreviewSolver {
                     Arc::new(report)
                 }
             }
-            _ => Arc::new(solve_until(&sketch, &cancelled)?),
+            _ => {
+                let mut point_mobility = Vec::new();
+                let report = Arc::new(solve_until(&sketch, &cancelled, Some(&mut point_mobility))?);
+                new_mobility = Some(point_mobility);
+                report
+            }
         };
         if cancelled() {
             return None;
         }
+        if let Some(point_mobility) = new_mobility {
+            self.point_mobility = point_mobility;
+        }
         self.cached = Some((sketch, Arc::clone(&report)));
         Some(report)
+    }
+
+    /// Attach local point mobility from the latest completed preview solve.
+    pub fn populate_source_mobility(&self, map: &mut SourceMap) {
+        map.point_mobility.clone_from(&self.point_mobility);
     }
 }
 
@@ -919,10 +951,14 @@ fn refresh_presentation(report: &mut SolveReport, previous: &Sketch, sketch: &Sk
 
 /// Solve and rank a small constraint graph, using deterministic initial samples.
 pub fn solve(sketch: &Sketch) -> SolveReport {
-    solve_until(sketch, &|| false).expect("solve without cancellation")
+    solve_until(sketch, &|| false, None).expect("solve without cancellation")
 }
 
-fn solve_until(sketch: &Sketch, cancelled: &impl Fn() -> bool) -> Option<SolveReport> {
+fn solve_until(
+    sketch: &Sketch,
+    cancelled: &impl Fn() -> bool,
+    point_mobility: Option<&mut Vec<[bool; 2]>>,
+) -> Option<SolveReport> {
     if cancelled() {
         return None;
     }
@@ -973,7 +1009,7 @@ fn solve_until(sketch: &Sketch, cancelled: &impl Fn() -> bool) -> Option<SolveRe
         if residual > FEASIBILITY || !graph.valid_geometry(&x) {
             continue;
         }
-        let underdetermined = !has_preferences && rank(&graph, &x).0 < x.len();
+        let underdetermined = !has_preferences && rank(&graph, &x, None).0 < x.len();
         if candidates
             .iter()
             .all(|(other, _)| other.iter().zip(&x).any(|(a, b)| (a - b).abs() > 1e-5))
@@ -1018,7 +1054,7 @@ fn solve_until(sketch: &Sketch, cancelled: &impl Fn() -> bool) -> Option<SolveRe
     }
     candidates.sort_by(|a, b| a.1.total_cmp(&b.1));
     let (x, _) = &candidates[0];
-    let (equality_rank, mut diagnostics) = rank(&graph, x);
+    let (equality_rank, mut diagnostics) = rank(&graph, x, point_mobility);
     let degrees = x.len() - equality_rank;
     let (geometry, topology_diagnostics) = graph.geometry(x);
     diagnostics.extend(topology_diagnostics);
@@ -1028,7 +1064,7 @@ fn solve_until(sketch: &Sketch, cancelled: &impl Fn() -> bool) -> Option<SolveRe
             if cancelled() {
                 return None;
             }
-            if rank(&graph, values).0 == values.len() {
+            if rank(&graph, values, None).0 == values.len() {
                 alternatives.push(graph.geometry(values).0);
             }
         }

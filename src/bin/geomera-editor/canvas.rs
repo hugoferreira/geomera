@@ -120,6 +120,9 @@ impl View {
             source_map,
             source_revision,
         );
+        if self.point_gesture.is_some() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
         if picked.is_none() && self.point_gesture.is_none() && response.dragged() {
             self.pan += response.drag_delta();
         }
@@ -230,6 +233,10 @@ impl View {
                 && markers.iter().all(|marker| !marker.rect.contains(pointer))
             {
                 let candidates = entity_candidates(geometry, &transform, pointer);
+                let can_drag = draggable_point(&candidates, selection.entity, map).is_some();
+                if can_drag && response.hovered() && self.point_gesture.is_none() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                }
                 let position_source = match candidates.first() {
                     Some(SourceEntity::Point(point)) => map.point_position(*point),
                     _ => None,
@@ -254,13 +261,7 @@ impl View {
                     (_, [SourceEntity::Point(_), ..]) if ambiguous => {
                         Some("Multiple coordinate targets. Right-click to inspect them.")
                     }
-                    (_, [SourceEntity::Point(_), ..])
-                        if position_source.is_some_and(|source| {
-                            point_drag::editable_axes(source).contains(&true)
-                        }) =>
-                    {
-                        Some("Drag to change the point's numeric coordinates")
-                    }
+                    (_, [SourceEntity::Point(_), ..]) if can_drag => Some("Drag point"),
                     (Some(dimension), _)
                         if dimension
                             .target
@@ -447,15 +448,7 @@ impl View {
             let candidates = point_candidates(geometry, &transform, press);
             // At coincident handles, use the point already selected, or the closest
             // handle in the same order used for a normal click.
-            let picked = selection
-                .entity
-                .filter(|entity| candidates.contains(entity))
-                .or_else(|| candidates.first().copied());
-            if let Some(SourceEntity::Point(point)) = picked
-                && let Some(position) = map.point_position(point)
-                && let axes = point_drag::editable_axes(position)
-                && axes.contains(&true)
-            {
+            if let Some((point, axes)) = draggable_point(&candidates, selection.entity, map) {
                 let start = geometry.points[point].position;
                 self.point_gesture = Some(PointGesture {
                     point,
@@ -545,6 +538,24 @@ impl View {
             None => Transform::fit(rect, geometry, self.zoom, self.pan),
         }
     }
+}
+
+fn draggable_point(
+    candidates: &[SourceEntity],
+    selected: Option<SourceEntity>,
+    map: &SourceMap,
+) -> Option<(usize, [bool; 2])> {
+    let resolve = |entity| match entity {
+        SourceEntity::Point(point) => {
+            let axes = point_drag::editable_axes(map, point);
+            axes.contains(&true).then_some((point, axes))
+        }
+        _ => None,
+    };
+    selected
+        .filter(|entity| candidates.contains(entity))
+        .and_then(resolve)
+        .or_else(|| candidates.iter().copied().find_map(resolve))
 }
 
 struct PointGesture {
@@ -1672,6 +1683,81 @@ mod tests {
             editor.source.undo(None, "test").unwrap().unwrap();
         }
         assert!(!editor.source.can_undo());
+    }
+
+    #[test]
+    fn inferred_point_gets_a_grab_cursor_and_can_move_along_a_hard_constraint() {
+        let source = include_str!("../../../examples/drag-point.geom");
+        let ctx = egui::Context::default();
+        let mut editor = crate::Editor::new(source.into(), None, &ctx);
+        let (sketch, mut map) = geomera::parse_with_source_map(source).unwrap();
+        let mut solver = geomera::PreviewSolver::default();
+        let report = solver.solve(sketch);
+        solver.populate_source_mobility(&mut map);
+        assert_eq!(map.point_mobility(0), [false, false]);
+        assert_eq!(map.point_mobility(1), [true, false]);
+        editor.publish_preview(editor.source.version(), Ok((report, map)));
+        editor.pending = false;
+        let frame = |editor: &mut crate::Editor, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1100.0, 620.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    editor.show_workspace(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let canvas = frame(&mut editor, Vec::new())
+            .shapes
+            .into_iter()
+            .find_map(|shape| match shape.shape {
+                egui::Shape::Rect(frame)
+                    if frame.rect.left() > 400.0
+                        && frame.rect.height() > 300.0
+                        && frame.stroke.width > 0.0 =>
+                {
+                    Some(frame.rect)
+                }
+                _ => None,
+            })
+            .unwrap();
+        let geometry = editor.geometry().unwrap();
+        let transform = Transform::fit(canvas, geometry, 1.0, Vec2::ZERO);
+        let fixed = transform.to_screen(geometry.points[0].position);
+        let start = transform.to_screen(geometry.points[1].position);
+        let end = start.lerp(fixed, 0.3) - Vec2::new(0.0, 35.0);
+        let hover = |editor: &mut crate::Editor, pos| {
+            frame(editor, vec![egui::Event::PointerMoved(pos)])
+                .platform_output
+                .cursor_icon
+        };
+        assert_ne!(hover(&mut editor, fixed), egui::CursorIcon::Grab);
+        assert_eq!(hover(&mut editor, start), egui::CursorIcon::Grab);
+        let press = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            pressed,
+            button: egui::PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&mut editor, vec![press(start, true)]);
+        assert_eq!(hover(&mut editor, end), egui::CursorIcon::Grabbing);
+        assert_eq!(editor.source.text(), source);
+        frame(&mut editor, vec![press(end, false)]);
+        let updated = editor.source.text();
+        assert!(updated.contains("prefer B.x = "), "{updated}");
+        assert!(!updated.contains("prefer B.y"));
+        let geometry = geomera::solve(&geomera::parse(&updated).unwrap())
+            .geometry
+            .unwrap();
+        assert!(geometry.points[1].position.y.abs() < 1e-8);
+        assert!((transform.to_screen(geometry.points[1].position).x - end.x).abs() < 1.0);
+        editor.source.undo(None, "test").unwrap().unwrap();
+        assert_eq!(editor.source.text(), source);
     }
 
     #[rstest::rstest]

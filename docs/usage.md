@@ -125,9 +125,13 @@ number in **Source**. A reference label selects its render row or entity
 declaration. Place the source cursor on a linked target or render row to
 highlight both the dimension and its geometry.
 
-Drag a point with an existing numeric assignment such as `A = (5, 10)`
-to update those numbers. An assignment such as `A.x = 5` moves only the X
-target. Escape cancels the drag, and one undo reverses a completed drag.
+Hover over a movable point until the cursor shows an open hand, then drag
+with the primary button. Try the [drag-point example](../examples/drag-point.geom).
+Its free endpoint moves horizontally while the origin stays fixed. When a
+free coordinate has no target, the editor adds a `prefer` row for that
+coordinate so the sketch keeps its existing hard constraints. A unique
+numeric target such as `A = (5, 10)` can still be edited by dragging its point.
+Escape cancels the drag, and one undo reverses a completed drag.
 The view stays in place after release. Use **Fit sketch to view** to recenter.
 If several statements set the same coordinate, right-click the point to
 inspect them.

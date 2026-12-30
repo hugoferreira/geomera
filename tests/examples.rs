@@ -32,12 +32,17 @@ fn every_gallery_sketch_solves_and_has_a_preview() {
         let source = fs::read_to_string(&sketch).unwrap();
         let ir = parse(&source).unwrap_or_else(|error| panic!("{filename}: {error}"));
         let report = solve(&ir);
+        let (status, degrees) = if filename == "drag-point.geom" {
+            (SolveStatus::Underdetermined, 1)
+        } else {
+            (SolveStatus::Solved, 0)
+        };
         assert_eq!(
-            report.status,
-            SolveStatus::Solved,
+            report.status, status,
             "{filename}: {:?}",
             report.diagnostics
         );
+        assert_eq!(report.degrees_of_freedom, Some(degrees), "{filename}");
         let svg = render_svg(&report.geometry.unwrap());
         assert!(svg.starts_with("<svg "), "{filename} did not render");
     }
