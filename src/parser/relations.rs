@@ -151,9 +151,9 @@ impl OperandReader<'_> {
     }
 
     fn supporting_line(&self, name: &str) -> Result<Locus, Diagnostic> {
-        Ok(match (K::parse(name), self.entities.get(name)) {
-            (Some(K::XAxis), None) => Locus::XAxis,
-            (Some(K::YAxis), None) => Locus::YAxis,
+        Ok(match K::parse(name) {
+            Some(K::XAxis) => Locus::XAxis,
+            Some(K::YAxis) => Locus::YAxis,
             _ => Locus::Line(self.segment(name)?),
         })
     }
@@ -273,8 +273,7 @@ impl OperandReader<'_> {
             [Word(K::Distance), point] => Measure::Distance(PointRef::Origin, p(point)?),
             [Word(K::Distance), a, b]
                 if matches!(self.entities.get(b.text()), Some(Entity::Line(_)))
-                    || (matches!(b, Word(K::XAxis | K::YAxis))
-                        && !self.entities.contains_key(b.text())) =>
+                    || matches!(b, Word(K::XAxis | K::YAxis)) =>
             {
                 Measure::Offset(p(a)?, self.supporting_line(b.text())?)
             }

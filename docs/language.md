@@ -26,7 +26,9 @@ with `#` are ignored.
 
 Names are case sensitive and start with an ASCII letter or underscore.
 Subsequent characters can also include digits. All entities share one namespace.
-References can point forward within the sketch.
+The built-in references `origin`, `x_axis`, and `y_axis` are reserved in
+that namespace. Other keywords can be entity names. References can point
+forward within the sketch.
 
 `units mm`, `units cm`, `units m`, and `units in` set the document's
 coordinate and dimension units. The default is `mm`. Values use decimal or
@@ -135,8 +137,7 @@ close a profile.
 A point reference is a point name, `origin`, a line or arc's `.start` or
 `.end`, or a circle or arc's `.center`. Arc point references and line
 endpoint references resolve to their declared points. The built-in `origin`
-reference is available when a point of that
-name has not been declared. `A = origin` always fixes `A` at `(0, 0)`.
+always denotes `(0, 0)`.
 
 | Entry | Effect |
 | --- | --- |
@@ -161,8 +162,7 @@ name has not been declared. `A = origin` always fixes `A` at `(0, 0)`.
 
 Lengths and distances use sketch units. Projection follows the named line
 from start to end, or the positive direction of `x_axis` or `y_axis`.
-A declared name takes precedence over a built-in axis name. Angles are
-in degrees, clockwise when positive and counterclockwise when negative.
+Angles are in degrees, clockwise when positive and counterclockwise when negative.
 They run from the first direction to the second.
 With one direction, the first direction is the sketch's positive X axis.
 
@@ -264,6 +264,8 @@ entities where hard constraints leave room for movement.
 
 Without dimension rows, annotations are off by default. Construction
 geometry is also off by default.
+Each switch applies to the whole sketch. Repeating a switch with the same
+value is allowed. Opposing values are an error, even in separate blocks.
 
 | Entry within `render` | Effect |
 | --- | --- |

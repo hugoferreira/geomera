@@ -1524,11 +1524,11 @@ mod preview_tests {
     }
 
     #[test]
-    fn rename_that_shadows_a_builtin_axis_changes_the_numeric_inputs() {
+    fn switching_from_an_axis_to_a_named_line_changes_the_numeric_inputs() {
         let source = "sketch alias\n    point A, B, C\n    line Guide = A -- B\n    constrain\n        A = origin\n        B = (0, 20)\n        C = (4, 0)\n        on C x_axis\n";
         let mut solver = PreviewSolver::default();
         assert!(solver.solve(parse(source).unwrap()).status.is_feasible());
-        let sketch = parse(&source.replace("Guide", "x_axis")).unwrap();
+        let sketch = parse(&source.replace("on C x_axis", "on C Guide")).unwrap();
         let preview = solver.solve(sketch.clone());
         let fresh = solve(&sketch);
         assert_eq!(preview.status, SolveStatus::Unresolved);

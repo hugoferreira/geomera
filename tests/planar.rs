@@ -256,15 +256,15 @@ fn zero_distance_fixes_both_coordinates_without_welding_profiles() {
 }
 
 #[test]
-fn declared_axes_take_precedence_over_builtin_directions() {
+fn distance_to_a_named_line_preserves_the_signed_offset() {
     let report = solve_body(
         r"sketch names
     point A, B, P
-    construction line x_axis=A--B
+    construction line Guide=A--B
     constrain
         A=origin
         B=(0,4)
-        distance P x_axis=2
+        distance P Guide=2
         P.y=3
 ",
     );

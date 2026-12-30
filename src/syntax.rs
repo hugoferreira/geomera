@@ -186,14 +186,8 @@ impl Keyword {
                 "Preserve a group's shape and handedness while letting it move and rotate.",
             ),
             Self::Origin => ("A = origin", "Use the point at (0, 0)."),
-            Self::XAxis => (
-                "on P x_axis",
-                "Refer to the built-in horizontal axis when no entity has this name.",
-            ),
-            Self::YAxis => (
-                "on P y_axis",
-                "Refer to the built-in vertical axis when no entity has this name.",
-            ),
+            Self::XAxis => ("on P x_axis", "Use the built-in horizontal axis."),
+            Self::YAxis => ("on P y_axis", "Use the built-in vertical axis."),
             Self::Horizontal => (
                 "horizontal AB",
                 "Give the endpoints of a segment, or two named points, the same Y coordinate.",

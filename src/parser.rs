@@ -20,6 +20,12 @@ enum Block {
     Render { indent: Option<usize> },
 }
 
+#[derive(Default)]
+struct RenderSwitches {
+    dimensions: Option<(bool, usize)>,
+    construction: Option<(bool, usize)>,
+}
+
 struct PendingLine<'a> {
     line: usize,
     declaration: Declaration,
@@ -104,7 +110,7 @@ fn parse_sketch(
     let mut pending_dimensions = Vec::new();
     let mut pending_drafting = Vec::new();
     let mut pending_hatches = Vec::new();
-    let mut dimension_visibility = None;
+    let mut render_switches = RenderSwitches::default();
     let mut body_indent = None;
     let mut block = None;
     let mut seen_units = false;
@@ -182,12 +188,7 @@ fn parse_sketch(
                         }
                         pending_hatches.push((line, tokens));
                     } else {
-                        parse_render_option(
-                            &mut sketch.render,
-                            &mut dimension_visibility,
-                            line,
-                            &tokens,
-                        )?;
+                        parse_render_option(&mut render_switches, line, &tokens)?;
                     }
                 }
                 None => return Err(syntax(line, "unexpected indentation")),
@@ -441,7 +442,10 @@ fn parse_sketch(
             style: chord.style,
         });
     }
-    sketch.render.dimensions = dimension_visibility.unwrap_or(!pending_dimensions.is_empty());
+    sketch.render.dimensions = render_switches
+        .dimensions
+        .map_or(!pending_dimensions.is_empty(), |(on, _)| on);
+    sketch.render.construction = render_switches.construction.is_some_and(|(on, _)| on);
     let link_dimensions =
         !pending_dimensions.is_empty() || source_map.is_some() && sketch.render.dimensions;
     let source_lines =
@@ -643,8 +647,7 @@ fn collect_constraint<'a>(
 }
 
 fn parse_render_option(
-    render: &mut RenderOptions,
-    dimension_visibility: &mut Option<bool>,
+    switches: &mut RenderSwitches,
     line: usize,
     tokens: &[Token<'_>],
 ) -> Result<(), Diagnostic> {
@@ -659,10 +662,23 @@ fn parse_render_option(
         Word(K::Off) => false,
         _ => return Err(syntax(line, "expected 'on' or 'off'")),
     };
-    match option {
-        Word(K::Dimensions) => *dimension_visibility = Some(on),
-        Word(K::Construction) => render.construction = on,
+    let setting = match option {
+        Word(K::Dimensions) => &mut switches.dimensions,
+        Word(K::Construction) => &mut switches.construction,
         _ => return Err(syntax(line, "unknown render option")),
+    };
+    let (first_value, first_line) = *setting.get_or_insert((on, line));
+    if first_value != on {
+        return Err(syntax(
+            line,
+            format!(
+                "'{} {}' conflicts with '{} {}' on line {first_line}.",
+                option.text(),
+                value.text(),
+                option.text(),
+                Word(if first_value { K::On } else { K::Off }).text(),
+            ),
+        ));
     }
     Ok(())
 }
@@ -687,6 +703,12 @@ fn declare(
 ) -> Result<(), Diagnostic> {
     if !identifier(name) {
         return Err(syntax(line, format!("invalid entity name '{name}'")));
+    }
+    if matches!(K::parse(name), Some(K::Origin | K::XAxis | K::YAxis)) {
+        return Err(syntax(
+            line,
+            format!("'{name}' is a built-in sketch reference. Choose another entity name."),
+        ));
     }
     if entities.len() == MAX_DECLARATIONS {
         return Err(diagnostic(

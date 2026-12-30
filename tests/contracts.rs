@@ -3,6 +3,35 @@ use proptest::prelude::*;
 use rstest::rstest;
 
 #[rstest]
+#[case("point A, origin", "origin")]
+#[case("construction circle x_axis", "x_axis")]
+#[case("line y_axis = A -- B", "y_axis")]
+#[case("arc origin = A -- B around C", "origin")]
+fn entities_cannot_shadow_builtin_references(#[case] declaration: &str, #[case] name: &str) {
+    let error = parse(&format!("sketch origin\n    {declaration}")).unwrap_err();
+    assert_eq!(error.line, Some(2));
+    assert_eq!(
+        error.message,
+        format!("'{name}' is a built-in sketch reference. Choose another entity name.")
+    );
+}
+
+#[test]
+fn builtin_references_work_with_contextual_and_mixed_case_names() {
+    let sketch = parse(
+        "sketch origin\n    point Origin, parallel\n    constrain\n        Origin = origin\n        on parallel y_axis\n        distance parallel origin = 10\n",
+    )
+    .unwrap();
+    let report = solve(&sketch);
+    assert_eq!(report.status, SolveStatus::Solved);
+    let geometry = report.geometry.unwrap();
+    assert_eq!(geometry.points[0].position, Position { x: 0.0, y: 0.0 });
+    let position = geometry.points[1].position;
+    assert!(position.x.abs() < 1e-6);
+    assert!((position.y.abs() - 10.0).abs() < 1e-6);
+}
+
+#[rstest]
 #[case("grid 0.125", GridShape::Square)]
 #[case("grid .125 square", GridShape::Square)]
 #[case("grid 1.25e-1 triangular", GridShape::Triangular)]

@@ -19,7 +19,7 @@ fn geometry(source: &str) -> Geometry {
 #[case("    render\n        dimensions off\n        dimension length AB\n", 0)]
 #[case("    render\n        dimension length AB\n        dimensions off\n", 0)]
 #[case(
-    "    render\n        dimensions off\n        dimension length AB\n        dimensions on\n",
+    "    render\n        dimensions on\n        dimension length AB\n    render\n        dimensions on\n",
     1
 )]
 fn rows_select_dimensions_and_the_toggle_controls_visibility(
@@ -39,6 +39,28 @@ fn rows_select_dimensions_and_the_toggle_controls_visibility(
     assert_eq!(
         geometry.dimension_annotations.len(),
         usize::from(render.contains("dimension length"))
+    );
+}
+
+#[rstest]
+#[case("dimensions", "on", "off", "")]
+#[case("dimensions", "off", "on", "    render\n")]
+#[case("construction", "on", "off", "    render\n")]
+#[case("construction", "off", "on", "")]
+fn opposing_render_switches_report_both_settings(
+    #[case] option: &str,
+    #[case] first: &str,
+    #[case] second: &str,
+    #[case] block: &str,
+) {
+    let source = format!(
+        "sketch toggles\n    render\n        {option} {first}\n{block}        {option} {second}\n"
+    );
+    let error = parse(&source).unwrap_err();
+    assert_eq!(error.line, Some(source.lines().count()));
+    assert_eq!(
+        error.message,
+        format!("'{option} {second}' conflicts with '{option} {first}' on line 3.")
     );
 }
 
