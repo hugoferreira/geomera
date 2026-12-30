@@ -3,8 +3,8 @@ use eframe::egui::{self, Painter, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec
 use egui_pop_core::theme::Tokens;
 use geomera::{ConstraintKind, ConstraintSource, Geometry, Position, SourceEntity};
 
-const GLYPH: f32 = 18.0;
-const HIT: f32 = 24.0;
+const BADGE_SIZE: f32 = 18.0;
+const MARKER_GAP: f32 = 6.0;
 
 #[derive(Default)]
 pub(super) struct Overlay {
@@ -75,7 +75,7 @@ impl Overlay {
             return (Vec::new(), 0);
         }
         let mut occupied: Vec<_> = occupied.into_iter().collect();
-        let search = viewport.expand(HIT);
+        let search = viewport.expand(BADGE_SIZE + MARKER_GAP);
         occupied.extend(
             geometry
                 .points
@@ -121,15 +121,15 @@ fn reserve_marker(anchors: &[Pos2], viewport: Rect, occupied: &mut Vec<Rect>) ->
     for distance in [18.0, 32.0, 46.0] {
         for &anchor in anchors {
             for (x, y) in directions {
-                let rect = Rect::from_center_size(
+                let bounds = Rect::from_center_size(
                     anchor + Vec2::new(x, y).normalized() * distance,
-                    Vec2::splat(HIT),
+                    Vec2::splat(BADGE_SIZE + MARKER_GAP),
                 );
-                if viewport.contains_rect(rect)
-                    && occupied.iter().all(|other| !other.intersects(rect))
+                if viewport.contains_rect(bounds)
+                    && occupied.iter().all(|other| !other.intersects(bounds))
                 {
-                    occupied.push(rect);
-                    return Some(rect);
+                    occupied.push(bounds);
+                    return Some(bounds.shrink(MARKER_GAP / 2.0));
                 }
             }
         }
@@ -271,42 +271,39 @@ pub(super) fn paint(
         let name = format!("{strength} {} · line {}", source.kind.label(), line + 1);
         response
             .widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, &name));
-        let glyph = Rect::from_center_size(marker.rect.center(), Vec2::splat(GLYPH));
-        let active = response.hovered() || response.has_focus();
-        let ink = if selected {
-            tokens.text.strong
-        } else if source.soft {
+        let ink = if source.soft {
             tokens.text.muted
         } else {
             tokens.accent.default
         };
         painter.rect_filled(
-            glyph,
+            marker.rect,
             tokens.radius.widget,
-            if selected || active {
+            if response.hovered() {
                 tokens.surface.hover
             } else {
                 tokens.surface.panel
             },
         );
         painter.rect_stroke(
-            glyph,
+            marker.rect,
             tokens.radius.widget,
-            Stroke::new(
-                1.0,
-                if active {
-                    tokens.accent.default
-                } else {
-                    tokens.border.default
-                },
-            ),
+            if selected {
+                Stroke::new(1.5, tokens.accent.default)
+            } else if response.has_focus() || response.hovered() {
+                Stroke::new(1.0, tokens.border.strong)
+            } else {
+                Stroke::new(1.0, tokens.border.default)
+            },
             StrokeKind::Inside,
         );
-        Icon::Constraint(source.kind).paint(painter, glyph.shrink(1.0), ink);
+        Icon::Constraint(source.kind).paint(painter, marker.rect.shrink(1.0), ink);
         if response.clicked() {
             picked = Some(line);
         }
-        response.on_hover_text(name);
+        response.on_hover_text(format!(
+            "{name}\nClick to select this statement in the editor"
+        ));
     }
     picked
 }
@@ -316,16 +313,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn clicking_a_marker_selects_the_associated_source_line() {
+    fn adjacent_markers_keep_their_glyph_and_source_line_when_selected() {
         let (_, map) = geomera::parse_with_source_map(geomera::BRACKET).unwrap();
-        let source = &map.constraints()[0];
-        let pos = Pos2::new(100.0, 100.0);
-        let marker = Marker {
-            source,
-            rect: Rect::from_center_size(pos, Vec2::splat(HIT)),
-        };
+        let [vertical, parallel] =
+            [ConstraintKind::Vertical, ConstraintKind::Parallel].map(|kind| {
+                map.constraints()
+                    .iter()
+                    .find(|source| source.kind == kind)
+                    .unwrap()
+            });
+        let markers = [vertical, parallel]
+            .into_iter()
+            .enumerate()
+            .map(|(index, source)| Marker {
+                source,
+                rect: Rect::from_center_size(
+                    Pos2::new(100.0, 100.0 + (BADGE_SIZE + MARKER_GAP) * index as f32),
+                    Vec2::splat(BADGE_SIZE),
+                ),
+            })
+            .collect::<Vec<_>>();
         let ctx = egui::Context::default();
-        let frame = |events| {
+        let frame = |events, selected| {
             let mut picked = None;
             let mut output = ctx.run_ui(
                 egui::RawInput {
@@ -334,30 +343,57 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
+                    ui.allocate_response(ui.available_size(), Sense::click_and_drag());
                     picked = paint(
                         ui,
                         &ui.painter().clone(),
                         &Tokens::of(&ctx),
-                        std::slice::from_ref(&marker),
-                        None,
+                        &markers,
+                        selected,
                     );
                 },
             );
             output.textures_delta.clear();
-            picked
+            let glyphs = output
+                .shapes
+                .into_iter()
+                .map(|shape| shape.shape)
+                .filter(|shape| matches!(shape, egui::Shape::Path(_) | egui::Shape::Circle(_)))
+                .collect::<Vec<_>>();
+            (picked, glyphs)
         };
-        let button = |pressed| egui::Event::PointerButton {
+        let button = |pos, pressed| egui::Event::PointerButton {
             pos,
             button: egui::PointerButton::Primary,
             pressed,
             modifiers: egui::Modifiers::NONE,
         };
-        frame(Vec::new());
-        assert_eq!(
-            frame(vec![egui::Event::PointerMoved(pos), button(true)]),
-            None
+        let (_, original_glyphs) = frame(Vec::new(), None);
+        assert!(!original_glyphs.is_empty());
+        let gap = markers[0].rect.center().lerp(markers[1].rect.center(), 0.5);
+        frame(
+            vec![egui::Event::PointerMoved(gap), button(gap, true)],
+            None,
         );
-        assert_eq!(frame(vec![button(false)]), Some(source.statement.line));
+        assert_eq!(frame(vec![button(gap, false)], None).0, None);
+        let mut selected = None;
+        for marker in [&markers[0], &markers[1], &markers[0]] {
+            let pos = marker.rect.center();
+            assert_eq!(
+                frame(
+                    vec![egui::Event::PointerMoved(pos), button(pos, true)],
+                    selected
+                )
+                .0,
+                None
+            );
+            assert_eq!(
+                frame(vec![button(pos, false)], selected).0,
+                Some(marker.source.statement.line)
+            );
+            selected = Some(marker.source);
+            assert_eq!(frame(Vec::new(), selected).1, original_glyphs);
+        }
     }
 
     #[test]
