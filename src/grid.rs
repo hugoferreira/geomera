@@ -208,6 +208,11 @@ impl Grid {
             point
         })
     }
+
+    /// Whether both coordinates belong to the same grid site within grid tolerance.
+    pub fn contains(self, position: Position) -> bool {
+        self.nearest(position, [false, false]).is_some()
+    }
     /// Smallest spacing that leaves room for half-step offsets near this coordinate magnitude.
     pub fn minimum_spacing_at(magnitude: f64) -> f64 {
         8.0 * (magnitude.next_up() - magnitude)

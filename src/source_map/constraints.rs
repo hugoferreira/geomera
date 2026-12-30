@@ -41,6 +41,7 @@ constraint_kinds! {
     Diameter => "Diameter",
     Angle => "Angle",
     Sweep => "Arc sweep",
+    Snap => "On grid",
     Gap => "Clearance",
     Tangent => "Tangent",
 }
@@ -175,6 +176,10 @@ fn operands(relation: &Relation) -> (ConstraintKind, Vec<Entity>) {
         R::Diameter(index, _) => {
             push(Some(Entity::Circle(index)));
             Kind::Diameter
+        }
+        R::Snap(ref points) => {
+            points.iter().copied().map(point_entity).for_each(&mut push);
+            Kind::Snap
         }
         R::Planar(ref planar) => planar_operands(planar, &mut push),
     };

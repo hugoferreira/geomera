@@ -47,7 +47,28 @@ distance between neighboring sites, in sketch units.
 Square is the default and can also be written explicitly as `grid 5 square`.
 The grid controls the editor canvas and **Snap while dragging** when enabled.
 Declaring one leaves the sketch's constraints and degrees of freedom unchanged.
-See the [triangular grid example](../examples/triangular-grid.geom).
+
+Use `snap` inside `constrain` to require grid membership for specific point
+references. It accepts a comma-separated list such as `snap A, B, Hole.center`.
+The editor's drag toggle affects gestures. The source constraint applies to
+every solution, including CLI and MCP results.
+
+```geomera
+sketch rail
+    grid 5
+    point A, B
+    line AB = A -- B
+    constrain
+        A = origin
+        horizontal AB
+        length AB = 10
+        snap B
+```
+
+`B` can land at either horizontal site 10 units from the origin. Changing the
+length to 7 leaves no site that meets the specified span on this grid.
+See the [triangular grid example](../examples/triangular-grid.geom) for a
+profile with all three vertices constrained.
 
 ## Design principles
 

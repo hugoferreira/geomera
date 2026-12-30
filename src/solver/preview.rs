@@ -56,6 +56,9 @@ fn reuse_report(
     previous: &Sketch,
     sketch: &Sketch,
 ) -> Option<Arc<SolveReport>> {
+    if previous.grid != sketch.grid && sketch.has_grid_constraints() {
+        return None;
+    }
     if same_solve_inputs(previous, sketch) {
         if same_render_settings(previous, sketch) {
             return Some(Arc::clone(report));
@@ -205,12 +208,7 @@ fn reuse_independent_radii(
         for &(circle, radius) in &radii {
             geometry.circles[circle].radius = radius;
         }
-        parameters.clear();
-        fill_parameters(geometry, graph.scale, &mut parameters);
-        let residual = graph.metrics(&parameters, 0.0).hard_max;
-        if residual > FEASIBILITY || !graph.valid_geometry(&parameters) {
-            return None;
-        }
+        let residual = graph.checked_geometry(geometry, &mut parameters)?.hard_max;
         // An independent affine radius row keeps its rank and leaves the
         // other dimensions and preference costs unchanged on every branch.
         primary_residual.get_or_insert(residual);
@@ -226,20 +224,6 @@ fn reuse_independent_radii(
         labels_changed,
         boundaries_changed,
     )
-}
-
-fn fill_parameters(geometry: &Geometry, scale: f64, result: &mut Vec<f64>) {
-    for point in &geometry.points {
-        result.extend([point.position.x / scale, point.position.y / scale]);
-    }
-    for circle in &geometry.circles {
-        result.extend([
-            circle.center.x / scale,
-            circle.center.y / scale,
-            circle.radius / scale,
-        ]);
-    }
-    result.extend(geometry.arcs.iter().map(|arc| arc.sweep));
 }
 
 fn refresh_metadata(
@@ -288,7 +272,7 @@ fn refresh_metadata(
 }
 
 fn has_solver_line(diagnostic: &Diagnostic) -> bool {
-    matches!(diagnostic.code, "redundant" | "residual") && diagnostic.line.is_some()
+    matches!(diagnostic.code, "redundant" | "residual" | "grid_search") && diagnostic.line.is_some()
 }
 
 fn refresh_presentation(

@@ -792,6 +792,28 @@ impl OperandReader<'_> {
             _ => Relation::Planar(Planar::FixPoint(target, position)),
         };
         let relation = match tokens {
+            [Word(K::Snap), points @ ..] if !matches!(points.first(), Some(Punct(S::Equal))) => {
+                if self.sketch.grid.is_none() {
+                    return Err(self.error("'snap' requires a grid declaration"));
+                }
+                if points.is_empty() || points.len() % 2 == 0 {
+                    return Err(self.error(
+                        "expected a comma-separated list of point references after 'snap'",
+                    ));
+                }
+                let mut references = Vec::new();
+                for (index, token) in points.iter().enumerate() {
+                    if index % 2 == 0 {
+                        let point = p(token)?;
+                        if !references.contains(&point) {
+                            references.push(point);
+                        }
+                    } else if *token != Punct(S::Comma) {
+                        return Err(self.error("expected a comma between point references"));
+                    }
+                }
+                return Ok(Relation::Snap(references));
+            }
             [point, Punct(S::Equal), Word(K::Origin)] => {
                 return Ok(fixed(p(point)?, Position::new(0.0, 0.0)));
             }

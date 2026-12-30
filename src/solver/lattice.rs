@@ -1,0 +1,332 @@
+//! Bounded search over joint lattice positions, refined by the continuous solver.
+use super::*;
+
+const SITES_PER_POINT: usize = 9;
+const ASSIGNMENTS_PER_SEED: usize = 16;
+const TRIAL_LIMIT: usize = 48;
+const BRANCH_LIMIT: usize = 8;
+
+struct SnapGroup {
+    points: Vec<PointRef>,
+    line: usize,
+    fixed: Option<Position>,
+}
+
+struct Assignment {
+    positions: Vec<Position>,
+    distance: f64,
+}
+
+struct Candidate {
+    report: SolveReport,
+    mobility: Vec<[bool; 2]>,
+    parameters: Vec<f64>,
+    cost: f64,
+    sites: Vec<Position>,
+}
+
+pub(super) fn solve(
+    sketch: &Sketch,
+    cancelled: &impl Fn() -> bool,
+    point_mobility: Option<&mut Vec<[bool; 2]>>,
+) -> Option<SolveReport> {
+    if cancelled() {
+        return None;
+    }
+    let grid = sketch.grid.expect("snap must have a declared grid");
+    let vertices = planar::coincident_vertices(sketch);
+    let groups = groups(sketch, &vertices);
+    let mut relaxed = sketch.clone();
+    relaxed
+        .constraints
+        .retain(|constraint| !matches!(constraint.relation, Relation::Snap(_)));
+    if let Some(conflict) = contradiction(&relaxed, &vertices) {
+        return Some(failure(SolveStatus::Inconsistent, conflict));
+    }
+    for group in &groups {
+        if let Some(fixed) = group.fixed
+            && !grid.contains(fixed)
+        {
+            return Some(if grid.nearest(fixed, [true; 2]).is_some() {
+                failure(
+                    SolveStatus::Inconsistent,
+                    diagnostic(
+                        "inconsistent",
+                        Some(group.line),
+                        "fixed position is off the declared grid",
+                    ),
+                )
+            } else {
+                failure(
+                    SolveStatus::Unresolved,
+                    diagnostic(
+                        "grid_search",
+                        Some(group.line),
+                        "grid sites cannot be resolved at the fixed position",
+                    ),
+                )
+            });
+        }
+    }
+
+    if let Some(positions) = groups
+        .iter()
+        .map(|group| group.fixed)
+        .collect::<Option<Vec<_>>>()
+    {
+        let (trial, pins) = with_pins(&relaxed, &groups, &positions);
+        let mut mobility = Vec::new();
+        let mut report = solve_continuous(&trial, cancelled, Some(&mut mobility), None, &pins)?;
+        if let Some(geometry) = &report.geometry {
+            let graph = Graph::new(sketch, &vertices);
+            let mut parameters = Vec::new();
+            let Some(metrics) = graph.checked_geometry(geometry, &mut parameters) else {
+                return Some(exhausted(groups[0].line));
+            };
+            report.max_residual = Some(metrics.hard_max);
+            report
+                .alternatives
+                .retain(|branch| graph.checked_geometry(branch, &mut parameters).is_some());
+            if let Some(axes) = point_mobility {
+                *axes = mobility;
+            }
+        }
+        discard_pin_warnings(&mut report, &groups);
+        return Some(report);
+    }
+
+    let guide = solve_continuous(&relaxed, cancelled, None, None, &[])?;
+    if !guide.status.is_feasible() {
+        return Some(guide);
+    }
+    let proposals: Vec<_> = guide
+        .geometry
+        .iter()
+        .chain(&guide.alternatives)
+        .map(|hint| (hint, assignments(grid, &groups, hint)))
+        .collect();
+    let graph = Graph::new(sketch, &vertices);
+    let mut candidates: Vec<Candidate> = Vec::new();
+    let mut tried = 0;
+    'search: for round in 0..ASSIGNMENTS_PER_SEED {
+        for (hint, options) in &proposals {
+            if tried >= TRIAL_LIMIT {
+                break 'search;
+            }
+            let Some(option) = options.get(round) else {
+                continue;
+            };
+            if cancelled() {
+                return None;
+            }
+            tried += 1;
+            let (trial, pins) = with_pins(&relaxed, &groups, &option.positions);
+            let mut mobility = Vec::new();
+            let mut report =
+                solve_continuous(&trial, cancelled, Some(&mut mobility), Some(hint), &pins)?;
+            if let Some(geometry) = &report.geometry {
+                let mut parameters = Vec::new();
+                let Some(metrics) = graph.checked_geometry(geometry, &mut parameters) else {
+                    continue;
+                };
+                let unique = !candidates.iter().any(|existing| {
+                    existing.sites == option.positions
+                        && existing
+                            .parameters
+                            .iter()
+                            .zip(&parameters)
+                            .all(|(a, b)| (a - b).abs() <= 1e-5)
+                });
+                if unique {
+                    report.max_residual = Some(metrics.hard_max);
+                    candidates.push(Candidate {
+                        report,
+                        mobility,
+                        parameters,
+                        cost: metrics.soft_cost,
+                        sites: option.positions.clone(),
+                    });
+                }
+            }
+        }
+    }
+    candidates.sort_by(|a, b| a.cost.total_cmp(&b.cost));
+    let mut candidates = candidates.into_iter();
+    let Some(mut selected) = candidates.next() else {
+        return Some(exhausted(groups[0].line));
+    };
+    if selected.report.status == SolveStatus::Solved {
+        selected.report.alternatives.extend(
+            candidates
+                .filter(|candidate| candidate.report.status == SolveStatus::Solved)
+                .filter_map(|candidate| candidate.report.geometry)
+                .take(BRANCH_LIMIT - 1),
+        );
+    }
+    if let Some(axes) = point_mobility {
+        *axes = selected.mobility;
+    }
+    discard_pin_warnings(&mut selected.report, &groups);
+    Some(selected.report)
+}
+
+fn discard_pin_warnings(report: &mut SolveReport, groups: &[SnapGroup]) {
+    // The solver sees individual pins, while the author wrote a single relation
+    // that may still constrain a different point from the same list.
+    report.diagnostics.retain(|item| {
+        item.code != "redundant" || !groups.iter().any(|group| item.line == Some(group.line))
+    });
+}
+
+pub(super) fn matches_grid(sketch: &Sketch, geometry: &Geometry) -> bool {
+    let Some(grid) = sketch.grid else {
+        return true;
+    };
+    sketch.constraints.iter().all(|constraint| {
+        let Relation::Snap(points) = &constraint.relation else {
+            return true;
+        };
+        points
+            .iter()
+            .all(|&point| grid.contains(world_position(geometry, point)))
+    })
+}
+
+fn world_position(geometry: &Geometry, point: PointRef) -> Position {
+    match point {
+        PointRef::Point(index) => geometry.points[index].position,
+        PointRef::Center(index) => geometry.circles[index].center,
+        PointRef::Origin => Position::new(0.0, 0.0),
+    }
+}
+
+fn exhausted(line: usize) -> SolveReport {
+    failure(
+        SolveStatus::Unresolved,
+        diagnostic(
+            "grid_search",
+            Some(line),
+            "bounded grid search found no feasible assignment",
+        ),
+    )
+}
+
+fn groups(sketch: &Sketch, vertices: &[usize]) -> Vec<SnapGroup> {
+    let mut fixed = vec![None; vertices.len()];
+    fixed[vertices[PointRef::Origin.slot(sketch)]] = Some(Position::new(0.0, 0.0));
+    for (point, position) in sketch
+        .constraints
+        .iter()
+        .filter(|c| !c.soft)
+        .flat_map(|c| c.relation.point_locks())
+    {
+        fixed[vertices[point.slot(sketch)]] = Some(position);
+    }
+    let mut groups: Vec<SnapGroup> = Vec::new();
+    let mut owner = vec![None::<usize>; vertices.len()];
+    for constraint in &sketch.constraints {
+        let Relation::Snap(points) = &constraint.relation else {
+            continue;
+        };
+        for &point in points {
+            let vertex = vertices[point.slot(sketch)];
+            if let Some(index) = owner[vertex] {
+                if !groups[index].points.contains(&point) {
+                    groups[index].points.push(point);
+                }
+            } else {
+                owner[vertex] = Some(groups.len());
+                groups.push(SnapGroup {
+                    points: vec![point],
+                    line: constraint.line,
+                    fixed: fixed[vertex],
+                });
+            }
+        }
+    }
+    groups
+}
+
+fn assignments(grid: Grid, groups: &[SnapGroup], hint: &Geometry) -> Vec<Assignment> {
+    let mut options = vec![Assignment {
+        positions: Vec::new(),
+        distance: 0.0,
+    }];
+    for group in groups {
+        if let Some(position) = group.fixed {
+            for option in &mut options {
+                option.positions.push(position);
+            }
+            continue;
+        }
+        let target = world_position(hint, group.points[0]);
+        let Some(site) = grid.nearest(target, [true; 2]) else {
+            return Vec::new();
+        };
+        let spacing = grid.spacing();
+        let reach = Position::new(spacing, spacing);
+        let bounds = Bounds {
+            min: site.minus(reach),
+            max: site.plus(reach),
+        };
+        let mut sites: Vec<_> = grid
+            .sites_in(bounds)
+            .map(|(_, candidate)| {
+                let distance = candidate.minus(target).scaled(spacing.recip()).norm();
+                (candidate, distance.powi(2))
+            })
+            .collect();
+        sites.sort_by(|a, b| a.1.total_cmp(&b.1));
+        sites.truncate(SITES_PER_POINT);
+        options = options
+            .iter()
+            .flat_map(|option| {
+                sites.iter().map(move |&(position, cost)| {
+                    let mut positions = option.positions.clone();
+                    positions.push(position);
+                    Assignment {
+                        positions,
+                        distance: option.distance + cost,
+                    }
+                })
+            })
+            .collect();
+        options.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+        options.truncate(ASSIGNMENTS_PER_SEED);
+    }
+    options
+}
+
+fn with_pins(
+    relaxed: &Sketch,
+    groups: &[SnapGroup],
+    positions: &[Position],
+) -> (Sketch, Vec<(PointRef, Position)>) {
+    let mut trial = relaxed.clone();
+    let mut pins = Vec::new();
+    for (group, &position) in groups.iter().zip(positions) {
+        for &point in &group.points {
+            if point == PointRef::Origin {
+                continue;
+            }
+            pins.push((point, position));
+            trial.constraints.push(Constraint {
+                line: group.line,
+                soft: false,
+                relation: Relation::Planar(Planar::FixPoint(point, position)),
+            });
+        }
+    }
+    (trial, pins)
+}
+
+fn failure(status: SolveStatus, diagnostic: Diagnostic) -> SolveReport {
+    SolveReport {
+        status,
+        degrees_of_freedom: None,
+        max_residual: None,
+        diagnostics: vec![diagnostic],
+        geometry: None,
+        alternatives: Vec::new(),
+    }
+}

@@ -451,6 +451,9 @@ fn parse_sketch(
                 )
             }
         };
+        if soft && matches!(relation, Relation::Snap(_)) {
+            return Err(syntax(line, "'snap' is a hard constraint"));
+        }
         if let (Some(map), Some(lines)) = (&mut source_map, &source_lines) {
             map.map_constraint(&relation, line, members, lines, soft, &entities);
         }

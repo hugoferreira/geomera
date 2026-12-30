@@ -177,6 +177,12 @@ impl Sketch {
     pub fn grid(&self) -> Option<Grid> {
         self.grid
     }
+
+    fn has_grid_constraints(&self) -> bool {
+        self.constraints
+            .iter()
+            .any(|constraint| matches!(constraint.relation, Relation::Snap(_)))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -242,6 +248,7 @@ enum Relation {
     Center(usize, usize),
     Diameter(usize, f64),
     MinLength(usize, f64),
+    Snap(Vec<planar::PointRef>),
     Planar(Planar),
 }
 

@@ -40,7 +40,7 @@ parameters to 96.
 | `solved` | Feasible geometry with zero estimated local degrees of freedom. |
 | `underdetermined` | Feasible geometry with at least one estimated local degree of freedom. |
 | `inconsistent` | Directly conflicting hard constraints were found, such as two different lengths for the same line. |
-| `unresolved` | The numerical search failed to find feasible, nondegenerate geometry. Residual diagnostics identify unsatisfied relations from the best candidate where available. |
+| `unresolved` | The search failed to find feasible, nondegenerate geometry. Residual diagnostics identify unsatisfied continuous relations where available, and `grid_search` identifies a failed bounded lattice search. |
 
 Degrees of freedom are estimated from the rank of the hard equality Jacobian
 at the selected geometry. Soft constraints and inequalities do not reduce the
@@ -48,6 +48,9 @@ reported count. An active inequality can restrict motion to one side. Singular
 configurations can make the rank estimate differ from the actual freedom.
 A redundant constraint diagnostic means the constraint added no independent
 row at the selected geometry in source order.
+With [grid constraints](language.md#grid), degrees of freedom describe
+continuous motion for the selected sites. Other feasible site assignments can
+appear as separate solution branches.
 
 ## Topology
 

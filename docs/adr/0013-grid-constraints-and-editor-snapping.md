@@ -2,11 +2,8 @@
 
 ## Status
 
-Proposed.
-
-Implemented for source grid declarations and editor dragging, using shared
-square, triangular, and hexagonal grid geometry. Hard grid constraints remain
-pending.
+Implemented for source grid declarations, editor dragging, and bounded
+hard grid constraints on square, triangular, and hexagonal grids.
 
 ## Context
 
@@ -24,8 +21,7 @@ satisfy.
 
 Use one optional grid declaration anchored at `origin`. The spacing is the
 nearest-neighbor distance in sketch units and must be positive and finite.
-Opt individual point references in with a hard constraint. Proposed syntax for
-the remaining constraint milestone:
+Opt individual point references in with a hard constraint:
 
 ```geomera
 sketch bracket
@@ -67,8 +63,8 @@ Treat the site indices, including the hexagonal offset, as discrete variables.
 The solver can try candidate sites within its search budget and solve the
 remaining continuous geometry with those positions fixed. Check grid
 membership and the ordinary hard constraints together on every published
-candidate. Rounding a continuous
-solution can violate a length, incidence, or tangency constraint. Use a
+candidate. Rounding a continuous solution can violate a length, incidence,
+or tangency constraint. Use a
 lattice tolerance bounded relative to spacing and reject placements whose
 coordinates cannot distinguish adjacent sites. Report
 `inconsistent` when a contradiction is proven, such as a hard position
@@ -77,6 +73,11 @@ without proof. Rank feasible candidates using the existing preference rules.
 Interpret continuous degrees of freedom within a fixed lattice assignment.
 Other feasible index assignments can produce distinct solution branches.
 [Solver diagnostics](../solver.md#diagnostics)
+
+The solver generates nearby joint site assignments from a continuous
+relaxation. For each attempted assignment it holds the chosen sites fixed
+while refining the remaining parameters. The search is bounded and uses a
+dedicated diagnostic when it cannot find a feasible assignment.
 
 The library owns these semantics for the editor, CLI, MCP, and exports. A
 spacing or shape edit invalidates the solve components with grid constraints.

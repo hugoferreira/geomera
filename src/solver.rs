@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
+mod lattice;
 mod preview;
 pub use preview::PreviewSolver;
 
@@ -71,7 +72,13 @@ impl<'a> Graph<'a> {
             })
         });
         let edges = intrinsic
-            .chain(sketch.constraints.iter().map(Cow::Borrowed))
+            .chain(
+                sketch
+                    .constraints
+                    .iter()
+                    .filter(|constraint| !matches!(constraint.relation, Relation::Snap(_)))
+                    .map(Cow::Borrowed),
+            )
             .map(|constraint| {
                 let point = |index| [2 * index, 2 * index + 1];
                 let line = |index: usize| {
@@ -96,6 +103,7 @@ impl<'a> Graph<'a> {
                     }
                     Relation::Center(circle, p) => [center(circle), point(p)].concat(),
                     Relation::Diameter(circle, _) => vec![sketch.circle_offset(circle) + 2],
+                    Relation::Snap(_) => unreachable!("site membership is checked in world space"),
                     Relation::Planar(ref relation) => relation.parameters(sketch),
                 };
                 parameters.sort_unstable();
@@ -204,6 +212,7 @@ impl<'a> Graph<'a> {
                     equality_count: 0,
                 };
             }
+            Relation::Snap(_) => unreachable!("site membership is checked in world space"),
         };
         Residuals::equalities(equalities)
     }
@@ -314,9 +323,16 @@ impl<'a> Graph<'a> {
                 })
     }
 
-    fn geometry(&self, x: &[f64]) -> (Geometry, Vec<Diagnostic>) {
+    fn geometry(&self, x: &[f64], pins: &[(PointRef, Position)]) -> (Geometry, Vec<Diagnostic>) {
         let sketch = self.sketch;
         let coordinate = |offset| {
+            // Preserve the chosen world-space site through normalization.
+            if let Some((_, target)) = pins
+                .iter()
+                .find(|(point, _)| point.offset(sketch) == Some(offset))
+            {
+                return *target;
+            }
             let p = position(x, offset);
             Position::new(p.x * self.scale, p.y * self.scale)
         };
@@ -399,6 +415,34 @@ impl<'a> Graph<'a> {
         diagnostics.extend_from_slice(&geometry.hatch_diagnostics);
         (geometry, diagnostics)
     }
+
+    fn write_parameters(&self, geometry: &Geometry, result: &mut Vec<f64>) {
+        result.clear();
+        for point in &geometry.points {
+            result.extend([point.position.x / self.scale, point.position.y / self.scale]);
+        }
+        for circle in &geometry.circles {
+            result.extend([
+                circle.center.x / self.scale,
+                circle.center.y / self.scale,
+                circle.radius / self.scale,
+            ]);
+        }
+        result.extend(geometry.arcs.iter().map(|arc| arc.sweep));
+    }
+
+    fn checked_geometry(&self, geometry: &Geometry, parameters: &mut Vec<f64>) -> Option<Metrics> {
+        self.write_parameters(geometry, parameters);
+        let metrics = self.metrics(parameters, 0.0);
+        (metrics.hard_max <= FEASIBILITY
+            && self.valid_geometry(parameters)
+            && lattice::matches_grid(self.sketch, geometry))
+        .then_some(metrics)
+    }
+}
+
+fn point_pair(offset: usize) -> [usize; 2] {
+    [offset, offset + 1]
 }
 
 fn position(x: &[f64], index: usize) -> Position {
@@ -525,6 +569,7 @@ struct SolverWorkspace {
     normal: Vec<f64>,
     rhs: Vec<f64>,
     candidate: Vec<f64>,
+    pinned: Vec<usize>,
 }
 
 impl SolverWorkspace {
@@ -553,6 +598,16 @@ impl SolverWorkspace {
                 break;
             }
             self.assemble(graph, &x, soft_weight, damping);
+            // The site is a discrete choice. Hold its coordinates fixed
+            // while refining the remaining continuous variables.
+            for &index in &self.pinned {
+                self.normal[index * n..(index + 1) * n].fill(0.0);
+                for row in self.normal.chunks_exact_mut(n) {
+                    row[index] = 0.0;
+                }
+                self.normal[index * n + index] = 1.0;
+                self.rhs[index] = 0.0;
+            }
             if !eliminate(&mut self.normal, &mut self.rhs) {
                 break;
             }
@@ -855,6 +910,19 @@ fn solve_until(
     cancelled: &impl Fn() -> bool,
     point_mobility: Option<&mut Vec<[bool; 2]>>,
 ) -> Option<SolveReport> {
+    if sketch.has_grid_constraints() {
+        return lattice::solve(sketch, cancelled, point_mobility);
+    }
+    solve_continuous(sketch, cancelled, point_mobility, None, &[])
+}
+
+fn solve_continuous(
+    sketch: &Sketch,
+    cancelled: &impl Fn() -> bool,
+    point_mobility: Option<&mut Vec<[bool; 2]>>,
+    hint: Option<&Geometry>,
+    pins: &[(PointRef, Position)],
+) -> Option<SolveReport> {
     if cancelled() {
         return None;
     }
@@ -873,9 +941,29 @@ fn solve_until(
     let has_preferences = sketch.constraints.iter().any(|constraint| constraint.soft);
     let mut candidates: Vec<(Vec<f64>, f64)> = Vec::new();
     let mut best_trial = (f64::INFINITY, Vec::new());
-    let mut workspace = SolverWorkspace::default();
-    for attempt in 0..8 {
-        let mut x = workspace.improve(&graph, seed(&graph, attempt), 0.0, 80, cancelled)?;
+    let mut workspace = SolverWorkspace {
+        pinned: pins
+            .iter()
+            .filter_map(|(point, _)| point.offset(sketch))
+            .flat_map(point_pair)
+            .collect(),
+        ..Default::default()
+    };
+    for attempt in 0..if hint.is_some() { 1 } else { 8 } {
+        let mut initial = if let Some(hint) = hint {
+            let mut initial = Vec::new();
+            graph.write_parameters(hint, &mut initial);
+            initial
+        } else {
+            seed(&graph, attempt)
+        };
+        for &(point, target) in pins {
+            if let Some(offset) = point.offset(sketch) {
+                initial[offset] = target.x / graph.scale;
+                initial[offset + 1] = target.y / graph.scale;
+            }
+        }
+        let mut x = workspace.improve(&graph, initial, 0.0, 80, cancelled)?;
         let mut metrics = graph.metrics(&x, 0.0);
         if has_preferences {
             let mut preferred = x.clone();
@@ -952,7 +1040,7 @@ fn solve_until(
     let (x, _) = &candidates[0];
     let (equality_rank, mut diagnostics) = rank(&graph, x, point_mobility);
     let degrees = x.len() - equality_rank;
-    let (geometry, topology_diagnostics) = graph.geometry(x);
+    let (geometry, topology_diagnostics) = graph.geometry(x, pins);
     diagnostics.extend(topology_diagnostics);
     let (status, alternatives) = if degrees == 0 {
         let mut alternatives = Vec::new();
@@ -961,7 +1049,7 @@ fn solve_until(
                 return None;
             }
             if rank(&graph, values, None).0 == values.len() {
-                alternatives.push(graph.geometry(values).0);
+                alternatives.push(graph.geometry(values, pins).0);
             }
         }
         (SolveStatus::Solved, alternatives)
@@ -1026,6 +1114,21 @@ mod preview_tests {
         }
         let cleared = reuse_without_search(&mut solver, parse(BRACKET).unwrap());
         assert!(cleared.geometry.as_ref().unwrap().grid.is_none());
+    }
+
+    #[test]
+    fn hard_snap_invalidates_cached_geometry_when_grid_spacing_or_shape_changes() {
+        let source = "sketch lattice\n    grid 5\n    point P\n    constrain\n        P = (0, 5)\n        snap P";
+        let mut solver = PreviewSolver::default();
+        let accepted = solver.solve(parse(source).unwrap());
+        assert!(accepted.status.is_feasible());
+        for replacement in ["grid 4", "grid 5 hexagonal"] {
+            let changed = parse(&source.replace("grid 5", replacement)).unwrap();
+            let report = solver.solve(changed);
+            assert_eq!(report.status, SolveStatus::Inconsistent);
+            assert!(report.geometry.is_none());
+            assert!(solver.solve(parse(source).unwrap()).status.is_feasible());
+        }
     }
 
     #[test]

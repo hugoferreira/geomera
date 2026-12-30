@@ -36,6 +36,7 @@ spellings!(Keyword {
     Sketch => "sketch",
     Units => "units",
     Grid => "grid",
+    Snap => "snap",
     Square => SQUARE,
     Triangular => TRIANGULAR,
     Hexagonal => HEXAGONAL,
@@ -95,6 +96,10 @@ impl Keyword {
             Self::Grid => (
                 "grid 5",
                 "Set the grid spacing in sketch units. The default shape is square.",
+            ),
+            Self::Snap => (
+                "snap A, B, Hole.center",
+                "Require the listed point references to lie on the declared grid.",
             ),
             Self::Square => ("grid 5 square", "Use the default square grid."),
             Self::Triangular => (

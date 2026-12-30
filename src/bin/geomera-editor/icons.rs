@@ -170,6 +170,14 @@ impl Icon {
                 dot(15.0, 17.0);
             }
             Self::Constraint(kind) => match kind {
+                Kind::Snap => {
+                    for x in [7.0, 17.0] {
+                        for y in [7.0, 17.0] {
+                            dot(x, y);
+                        }
+                    }
+                    dot(12.0, 12.0);
+                }
                 Kind::Fixed | Kind::Rigid => {
                     path(&[
                         (7.0, 10.0),

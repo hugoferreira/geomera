@@ -11,5 +11,6 @@ sketch triangular_grid
         length Base = 32
         angle Right = -120
         length Right = length Base
+        snap A, B, C
     render
         dimension length Base below
