@@ -2,9 +2,30 @@ use eframe::egui::{self, Align2, FontId, Painter, Pos2, Rect, Stroke, StrokeKind
 use egui_pop_core::theme::Tokens;
 use geomera::{Geometry, LineStyle, Position, SolvedArc, SourceEntity};
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum GridMode {
+    #[default]
+    Lines,
+    Points,
+    Off,
+}
+
+impl GridMode {
+    pub(super) const ALL: [Self; 3] = [Self::Lines, Self::Points, Self::Off];
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Lines => "Lines",
+            Self::Points => "Points",
+            Self::Off => "Off",
+        }
+    }
+}
+
 pub(super) struct View {
     zoom: f32,
     pan: Vec2,
+    pub(super) grid: GridMode,
 }
 
 impl Default for View {
@@ -12,6 +33,7 @@ impl Default for View {
         Self {
             zoom: 1.0,
             pan: Vec2::ZERO,
+            grid: GridMode::default(),
         }
     }
 }
@@ -23,6 +45,11 @@ impl View {
 
     pub(super) fn zoom_by(&mut self, factor: f32) {
         self.zoom = (self.zoom * factor).clamp(0.1, 30.0);
+    }
+
+    pub(super) fn fit(&mut self) {
+        self.zoom = 1.0;
+        self.pan = Vec2::ZERO;
     }
 
     pub(super) fn show(
@@ -55,7 +82,7 @@ impl View {
         let drawing = painter.with_clip_rect(rect.shrink(1.0));
         if let Some(geometry) = geometry {
             let transform = Transform::fit(rect, geometry, self.zoom, self.pan);
-            let spacing = draw_grid(&drawing, rect, &transform, &tokens);
+            let spacing = draw_grid(&drawing, rect, &transform, &tokens, self.grid);
             draw_geometry(&drawing, geometry, &transform, &tokens);
             if let Some(selection) = selection {
                 draw_selection(&drawing, geometry, &transform, &tokens, selection);
@@ -79,15 +106,17 @@ impl View {
                     }
                 }
             }
-            let legend = format!("Grid {} {}", readable_number(spacing), geometry.units);
-            draw_label(
-                &drawing,
-                rect.left_bottom() + Vec2::new(12.0, -12.0),
-                Align2::LEFT_BOTTOM,
-                &legend,
-                tokens.text.muted,
-                background,
-            );
+            if let Some(spacing) = spacing {
+                let legend = format!("Grid {} {}", readable_number(spacing), geometry.units);
+                draw_label(
+                    &drawing,
+                    rect.left_bottom() + Vec2::new(12.0, -12.0),
+                    Align2::LEFT_BOTTOM,
+                    &legend,
+                    tokens.text.muted,
+                    background,
+                );
+            }
             if let Some(pointer) = pointer {
                 let world = transform.to_world(pointer);
                 let coordinates = format!(
@@ -164,7 +193,25 @@ impl Transform {
     }
 }
 
-fn draw_grid(painter: &Painter, rect: Rect, transform: &Transform, tokens: &Tokens) -> f64 {
+fn grid_positions(range: egui::Rangef, origin: f32, step: f32) -> impl Iterator<Item = f32> {
+    let first = range.min + (origin - range.min).rem_euclid(step);
+    std::iter::successors(first.is_finite().then_some(first), move |&position| {
+        let next = position + step;
+        (next > position).then_some(next)
+    })
+    .take_while(move |&position| position < range.max)
+}
+
+fn draw_grid(
+    painter: &Painter,
+    rect: Rect,
+    transform: &Transform,
+    tokens: &Tokens,
+    mode: GridMode,
+) -> Option<f64> {
+    if mode == GridMode::Off {
+        return None;
+    }
     let target = 22.0 / transform.scale;
     let decade = 10_f64.powf(target.log10().floor());
     let spacing = [1.0, 2.0, 5.0, 10.0]
@@ -174,20 +221,28 @@ fn draw_grid(painter: &Painter, rect: Rect, transform: &Transform, tokens: &Toke
         .unwrap_or(10.0 * decade);
     let step_px = (spacing * transform.scale) as f32;
     let origin = transform.to_screen(Position { x: 0.0, y: 0.0 });
+    if !step_px.is_finite() || step_px <= 0.0 || !origin.is_finite() {
+        return None;
+    }
     let background = tokens.surface.sunken;
     let grid = background.lerp_to_gamma(tokens.border.strong, 0.36);
     let major = background.lerp_to_gamma(tokens.border.strong, 0.72);
-    if step_px.is_finite() && step_px > 0.0 && origin.is_finite() {
-        for (step, color) in [(step_px, grid), (step_px * 5.0, major)] {
-            let mut x = rect.left() + (origin.x - rect.left()).rem_euclid(step);
-            while x < rect.right() {
+    for (step, color, radius) in [(step_px, grid, 1.25), (step_px * 5.0, major, 1.75)] {
+        let columns = grid_positions(rect.x_range(), origin.x, step);
+        let rows = grid_positions(rect.y_range(), origin.y, step);
+        if mode == GridMode::Lines {
+            for x in columns {
                 painter.vline(x, rect.y_range(), Stroke::new(1.0, color));
-                x += step;
             }
-            let mut y = rect.top() + (origin.y - rect.top()).rem_euclid(step);
-            while y < rect.bottom() {
+            for y in rows {
                 painter.hline(rect.x_range(), y, Stroke::new(1.0, color));
-                y += step;
+            }
+        } else {
+            let rows: Vec<_> = rows.collect();
+            for x in columns {
+                for &y in &rows {
+                    painter.circle_filled(Pos2::new(x, y), radius, color);
+                }
             }
         }
     }
@@ -215,7 +270,7 @@ fn draw_grid(painter: &Painter, rect: Rect, transform: &Transform, tokens: &Toke
             background,
         );
     }
-    spacing
+    Some(spacing)
 }
 
 fn draw_geometry(painter: &Painter, geometry: &Geometry, transform: &Transform, tokens: &Tokens) {
@@ -519,6 +574,69 @@ fn readable_number(value: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grid_modes_draw_lines_points_or_nothing_on_the_same_lattice() {
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_max(Pos2::new(15.0, 15.0), Pos2::new(185.0, 185.0));
+        let transform = Transform {
+            screen_center: Pos2::new(-5.0, -3.0),
+            world_center: Position { x: 0.0, y: 0.0 },
+            scale: 10.0,
+        };
+        let render = |mode, transform: &Transform| {
+            let mut spacing = None;
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                spacing = draw_grid(ui.painter(), rect, transform, &Tokens::of(ui.ctx()), mode);
+            });
+            output.textures_delta.clear();
+            (spacing, output.shapes)
+        };
+
+        let (spacing, lines) = render(GridMode::Lines, &transform);
+        assert_eq!(spacing, Some(5.0));
+        assert!(lines.iter().any(|shape| matches!(
+            shape.shape,
+            egui::Shape::LineSegment { points: [a, b], .. } if a.x == 45.0 && b.x == 45.0
+        )));
+        assert!(lines.iter().any(|shape| matches!(
+            shape.shape,
+            egui::Shape::LineSegment { points: [a, b], .. } if a.y == 47.0 && b.y == 47.0
+        )));
+
+        let (spacing, points) = render(GridMode::Points, &transform);
+        assert_eq!(spacing, Some(5.0));
+        assert!(points.iter().any(|shape| matches!(
+            &shape.shape,
+            egui::Shape::Circle(circle) if circle.center == Pos2::new(45.0, 47.0)
+        )));
+        assert!(
+            !points
+                .iter()
+                .any(|shape| matches!(shape.shape, egui::Shape::LineSegment { .. }))
+        );
+
+        let centered = Transform {
+            screen_center: rect.center(),
+            ..transform
+        };
+        let (spacing, hidden) = render(GridMode::Off, &centered);
+        assert_eq!(spacing, None);
+        assert!(hidden.is_empty());
+    }
+
+    #[test]
+    fn fit_resets_the_transform_and_preserves_grid_mode() {
+        let mut view = View {
+            zoom: 2.0,
+            pan: Vec2::new(20.0, 30.0),
+            grid: GridMode::Points,
+        };
+        view.fit();
+        assert_eq!(view.zoom_percent(), 100);
+        assert_eq!(view.pan, Vec2::ZERO);
+        assert!(view.grid == GridMode::Points);
+    }
 
     const SHAPES: &str = "sketch selection
     point A, B, O

@@ -233,7 +233,7 @@ impl Editor {
                 .on_hover_text("Fit the entire sketch")
                 .clicked()
             {
-                self.view = canvas::View::default();
+                self.view.fit();
             }
             Frame::new()
                 .inner_margin(Margin::symmetric(5, 2))
@@ -267,6 +267,16 @@ impl Editor {
                     }
                 });
         });
+        egui::ComboBox::from_id_salt("grid")
+            .width(88.0)
+            .selected_text(format!("Grid: {}", self.view.grid.label()))
+            .show_ui(ui, |ui| {
+                for mode in canvas::GridMode::ALL {
+                    ui.selectable_value(&mut self.view.grid, mode, mode.label());
+                }
+            })
+            .response
+            .on_hover_text("Grid display");
         let branch_count = self
             .current_report()
             .map_or(0, |report| report.alternatives.len() + 1);

@@ -93,11 +93,12 @@ to find text in **Source**, which also supports replace, undo, and folding by
 indentation. Hover over a gutter marker or open **Diagnostics** in the status
 bar to see solver messages.
 
-The preview grid is anchored at the sketch origin and shows the pointer
-coordinates in sketch units. Drag to pan, scroll to zoom around the pointer,
-or use the zoom controls and **Fit** in the preview header. A branch selector
-appears when alternatives are available. Use **Copy** in the document bar to
-copy the sketch source or the selected preview as SVG or DXF.
+Use **Grid** in the preview header to show **Lines**, **Points**, or **Off**.
+The grid is anchored at the sketch origin. **Off** hides the grid and axes while
+keeping the pointer coordinates visible. Drag to pan, scroll to zoom around
+the pointer, or use the zoom controls and **Fit**. A branch selector appears
+when alternatives are available. Use **Copy** in the document bar to copy
+the sketch source or the selected preview as SVG or DXF.
 
 Click a point or the stroke of a line, arc, or circle in **Preview** to select
 its name in **Source**. Point handles take priority over strokes. Click again
