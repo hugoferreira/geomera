@@ -2,6 +2,7 @@
 use super::*;
 use crate::solver::Residuals;
 use std::cell::RefCell;
+use std::f64::consts::TAU;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(tag = "kind", content = "index", rename_all = "snake_case")]
@@ -37,6 +38,8 @@ pub(super) enum Locus {
     Line(usize),
     Segment(usize),
     Circle(usize),
+    Arc(usize),
+    SupportingArc(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -62,6 +65,9 @@ pub(super) enum Measure {
     Projection(PointRef, PointRef, Locus),
     Radius(usize),
     Diameter(usize),
+    ArcLength(usize),
+    ArcRadius(usize),
+    ArcDiameter(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -116,6 +122,82 @@ pub(super) enum Gap {
         second: usize,
         branch: CircleBranch,
     },
+    LineArc {
+        line: usize,
+        arc: usize,
+        side: Side,
+        supporting: bool,
+    },
+    Curves {
+        first: RoundCurve,
+        second: RoundCurve,
+        branch: CircleBranch,
+        supporting: bool,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", content = "index", rename_all = "snake_case")]
+pub(super) enum RoundCurve {
+    Circle(usize),
+    Arc(usize),
+}
+
+impl RoundCurve {
+    pub(super) fn center(self, sketch: &Sketch) -> PointRef {
+        match self {
+            Self::Circle(index) => PointRef::Center(index),
+            Self::Arc(index) => PointRef::Point(sketch.arcs[index].center),
+        }
+    }
+}
+
+impl Gap {
+    fn round_pair(self) -> Option<(RoundCurve, RoundCurve, CircleBranch)> {
+        match self {
+            Self::Circles {
+                first,
+                second,
+                branch,
+            } => Some((
+                RoundCurve::Circle(first),
+                RoundCurve::Circle(second),
+                branch,
+            )),
+            Self::Curves {
+                first,
+                second,
+                branch,
+                ..
+            } => Some((first, second, branch)),
+            _ => None,
+        }
+    }
+
+    fn line_curve(self) -> Option<(usize, RoundCurve, Side)> {
+        match self {
+            Self::LineCircle { line, circle, side } => {
+                Some((line, RoundCurve::Circle(circle), side))
+            }
+            Self::LineArc {
+                line, arc, side, ..
+            } => Some((line, RoundCurve::Arc(arc), side)),
+            _ => None,
+        }
+    }
+
+    fn bounded_arc(self) -> bool {
+        matches!(
+            self,
+            Self::LineArc {
+                supporting: false,
+                ..
+            } | Self::Curves {
+                supporting: false,
+                ..
+            }
+        )
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -198,6 +280,9 @@ pub(super) enum Planar {
     Rigid(RigidPose),
     Coincident(PointRef, PointRef),
     Midpoint(PointRef, PointRef, PointRef),
+    ArcMidpoint(PointRef, usize),
+    CircularArc(usize),
+    Sweep(usize, f64),
     On(PointRef, Locus),
     CoordinateDifference(Axis, PointRef, PointRef, f64),
     CollinearPoints(PointRef, PointRef, PointRef),
@@ -215,6 +300,28 @@ pub(super) enum Planar {
 }
 
 impl Planar {
+    pub(super) fn contradicts(&self, other: &Self) -> bool {
+        let constant_size = |measure: Measure, target: MeasureTarget| match measure {
+            Measure::ArcRadius(index) if target.measure.is_none() => Some((index, target.offset)),
+            Measure::ArcDiameter(index) if target.measure.is_none() => {
+                Some((index, target.offset / 2.0))
+            }
+            _ => None,
+        };
+        match (self, other) {
+            (Self::Sweep(a, p), Self::Sweep(b, q)) => a == b && p != q,
+            (Self::Measure(a, p), Self::Measure(b, q)) => {
+                let sizes = constant_size(*a, *p).zip(constant_size(*b, *q));
+                sizes.is_some_and(|((a, p), (b, q))| a == b && p != q)
+                    || matches!((a, b), (Measure::ArcLength(a), Measure::ArcLength(b)) if a == b)
+                        && p.measure.is_none()
+                        && q.measure.is_none()
+                        && p.offset != q.offset
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn dimension_scale(&self) -> Option<f64> {
         let value = match self {
             Self::Measure(_, target) => target.offset,
@@ -226,22 +333,14 @@ impl Planar {
 
     pub(super) fn valid(&self, state: &Evaluation<'_>) -> bool {
         match *self {
-            Self::Tangent {
-                pair:
-                    Gap::Circles {
-                        first,
-                        second,
-                        branch: CircleBranch::Internal,
-                    },
-                ..
-            } => {
-                state.radius(first) > state.radius(second)
-                    && state
-                        .point(PointRef::Center(first))
-                        .minus(state.point(PointRef::Center(second)))
-                        .norm()
-                        * state.scale
-                        > 1e-9
+            Self::Tangent { pair, .. } => {
+                pair.round_pair().is_none_or(|(first, second, branch)| {
+                    branch != CircleBranch::Internal || {
+                        let (a, ra) = state.curve(first);
+                        let (b, rb) = state.curve(second);
+                        ra > rb && a.minus(b).norm() * state.scale > 1e-9
+                    }
+                })
             }
             Self::Rigid(ref pose) => pose.valid(state),
             _ => true,
@@ -301,22 +400,19 @@ impl Planar {
                 );
             }
             Self::Gap(gap, value) => {
-                let mut rows = state.gap(*gap);
-                let bound = match *gap {
-                    Gap::LineCircle {
-                        circle,
-                        side: Side::Left | Side::Right,
-                        ..
-                    } => Some((rows[0] + state.radius(circle)).min(0.0)),
-                    Gap::Circles {
-                        first,
-                        second,
-                        branch: CircleBranch::Internal,
-                    } => Some((state.radius(first) - state.radius(second)).min(0.0)),
-                    _ => None,
-                };
+                let (mut rows, contact) = state.clearance(*gap);
+                let mut bounds = Vec::new();
+                if let Some((_, curve, Side::Left | Side::Right)) = gap.line_curve() {
+                    bounds.push((rows[0] + state.curve(curve).1).min(0.0));
+                }
+                if let Some((first, second, CircleBranch::Internal)) = gap.round_pair() {
+                    bounds.push((state.curve(first).1 - state.curve(second).1).min(0.0));
+                }
+                if gap.bounded_arc() {
+                    bounds.extend(contact.arc_bounds(state));
+                }
                 rows[0] -= value / state.scale;
-                return Residuals::equalities(rows).with_bounds(bound);
+                return Residuals::equalities(rows).with_bounds(bounds);
             }
             Self::Tangent {
                 pair,
@@ -337,6 +433,12 @@ impl Planar {
             Self::FixPoint(p, target) => pair(point(*p).minus(target.scaled(1.0 / state.scale))),
             Self::Coincident(a, b) => pair(point(*a).minus(point(*b))),
             Self::Midpoint(p, a, b) => pair(point(*p).minus(point(*a).midpoint(point(*b)))),
+            Self::ArcMidpoint(p, index) => pair(point(*p).minus(state.arc(*index).midpoint())),
+            Self::CircularArc(index) => {
+                let arc = state.arc(*index);
+                vec![arc.from.norm() - arc.to.norm()]
+            }
+            Self::Sweep(index, degrees) => vec![state.arc(*index).sweep() - degrees.to_radians()],
             Self::On(p, locus) => return state.incidence(point(*p), *locus),
             Self::CoordinateDifference(axis, a, b, value) => {
                 let delta = point(*b).minus(point(*a));
@@ -385,6 +487,85 @@ pub(super) struct Evaluation<'a> {
     pub read: &'a dyn Fn(usize) -> f64,
 }
 
+#[derive(Clone, Copy)]
+struct ArcSample {
+    center: Position,
+    from: Position,
+    to: Position,
+    direction: ArcDirection,
+}
+
+impl ArcSample {
+    fn radius(self) -> f64 {
+        self.from.norm()
+    }
+
+    fn sweep(self) -> f64 {
+        self.direction.sign() * self.direction.angle(self.from, self.to)
+    }
+
+    fn midpoint(self) -> Position {
+        let (sin, cos) = (self.sweep() / 2.0).sin_cos();
+        self.center.plus(Position::new(
+            self.from.x * cos - self.from.y * sin,
+            self.from.x * sin + self.from.y * cos,
+        ))
+    }
+
+    fn outside(self, radial: Position) -> f64 {
+        let phase = self.direction.angle(self.from, radial);
+        (phase - self.sweep().abs()).min(TAU - phase).max(0.0)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Contact {
+    None,
+    Line {
+        point: Position,
+        along: f64,
+        length: f64,
+        curve: RoundCurve,
+        radial: Position,
+    },
+    Curves {
+        point: Position,
+        first: RoundCurve,
+        first_radial: Position,
+        second: RoundCurve,
+        second_radial: Position,
+    },
+}
+
+impl Contact {
+    fn point(self) -> Option<Position> {
+        match self {
+            Self::None => None,
+            Self::Line { point, .. } | Self::Curves { point, .. } => Some(point),
+        }
+    }
+
+    fn arc_bounds(self, state: &Evaluation<'_>) -> impl Iterator<Item = f64> {
+        let bound = |curve, radial| match curve {
+            RoundCurve::Circle(_) => None,
+            RoundCurve::Arc(index) => Some(state.arc(index).outside(radial)),
+        };
+        match self {
+            Self::None => [None, None],
+            Self::Line { curve, radial, .. } => [bound(curve, radial), None],
+            Self::Curves {
+                first,
+                first_radial,
+                second,
+                second_radial,
+                ..
+            } => [bound(first, first_radial), bound(second, second_radial)],
+        }
+        .into_iter()
+        .flatten()
+    }
+}
+
 impl Evaluation<'_> {
     fn point(&self, reference: PointRef) -> Position {
         match reference.offset(self.sketch) {
@@ -395,6 +576,27 @@ impl Evaluation<'_> {
 
     fn radius(&self, circle: usize) -> f64 {
         (self.read)(self.sketch.circle_offset(circle) + 2)
+    }
+
+    fn arc(&self, index: usize) -> ArcSample {
+        let arc = &self.sketch.arcs[index];
+        let center = self.point(PointRef::Point(arc.center));
+        ArcSample {
+            center,
+            from: self.point(PointRef::Point(arc.start)).minus(center),
+            to: self.point(PointRef::Point(arc.end)).minus(center),
+            direction: arc.direction,
+        }
+    }
+
+    fn curve(&self, curve: RoundCurve) -> (Position, f64) {
+        match curve {
+            RoundCurve::Circle(index) => (self.point(PointRef::Center(index)), self.radius(index)),
+            RoundCurve::Arc(index) => {
+                let arc = self.arc(index);
+                (arc.center, arc.radius())
+            }
+        }
     }
 
     fn radii_residual(&self, pose: &Pose) -> Vec<f64> {
@@ -421,7 +623,9 @@ impl Evaluation<'_> {
                 let (a, b) = self.endpoints(line);
                 (a, b.minus(a).unit())
             }
-            Locus::Circle(_) => unreachable!("a circle has no supporting line"),
+            Locus::Circle(_) | Locus::Arc(_) | Locus::SupportingArc(_) => {
+                unreachable!("a round curve has no supporting line")
+            }
         }
     }
 
@@ -442,6 +646,12 @@ impl Evaluation<'_> {
             }
             Measure::Radius(index) => self.radius(index),
             Measure::Diameter(index) => 2.0 * self.radius(index),
+            Measure::ArcLength(index) => {
+                let arc = self.arc(index);
+                arc.radius() * arc.sweep().abs()
+            }
+            Measure::ArcRadius(index) => self.arc(index).radius(),
+            Measure::ArcDiameter(index) => 2.0 * self.arc(index).radius(),
         }
     }
 
@@ -468,73 +678,137 @@ impl Evaluation<'_> {
                 let radial = at.minus(self.point(PointRef::Center(circle))).unit();
                 Position::new(-radial.y, radial.x)
             }
+            Locus::Arc(index) | Locus::SupportingArc(index) => {
+                let arc = self.arc(index);
+                let radial = at.minus(arc.center).unit();
+                Position::new(-radial.y, radial.x).scaled(arc.direction.sign())
+            }
             _ => self.frame(locus).1,
         }
     }
 
-    fn gap(&self, gap: Gap) -> Vec<f64> {
-        match gap {
-            Gap::Lines { first, second } => {
-                let (a, direction) = self.frame(Locus::Line(first));
-                let (b, other) = self.frame(Locus::Line(second));
-                vec![direction.cross(b.minus(a)), direction.cross(other)]
-            }
-            Gap::LineCircle { line, circle, side } => {
-                let (a, direction) = self.frame(Locus::Line(line));
-                let offset = direction.cross(self.point(PointRef::Center(circle)).minus(a));
-                let offset = match side {
-                    Side::Either => offset.abs(),
-                    Side::Left => offset,
-                    Side::Right => -offset,
-                };
-                vec![offset - self.radius(circle)]
-            }
-            Gap::Circles {
-                first,
-                second,
-                branch,
-            } => {
-                let a = self.point(PointRef::Center(first));
-                let b = self.point(PointRef::Center(second));
-                let distance = b.minus(a).norm();
-                vec![match branch {
-                    CircleBranch::External => distance - self.radius(first) - self.radius(second),
-                    CircleBranch::Internal => self.radius(first) - self.radius(second) - distance,
-                }]
-            }
+    fn clearance(&self, gap: Gap) -> (Vec<f64>, Contact) {
+        if let Some((line, curve, side)) = gap.line_curve() {
+            let (a, b) = self.endpoints(line);
+            let edge = b.minus(a);
+            let direction = edge.unit();
+            let (center, radius) = self.curve(curve);
+            let relative = center.minus(a);
+            let offset = direction.cross(relative);
+            let sign = match side {
+                Side::Either => offset.signum(),
+                Side::Left => 1.0,
+                Side::Right => -1.0,
+            };
+            let along = direction.dot(relative);
+            return (
+                vec![sign * offset - radius],
+                Contact::Line {
+                    point: a.plus(direction.scaled(along)),
+                    along,
+                    length: edge.norm(),
+                    curve,
+                    radial: Position::new(direction.y, -direction.x).scaled(sign),
+                },
+            );
         }
+        if let Some((first, second, branch)) = gap.round_pair() {
+            let (a, ra) = self.curve(first);
+            let (b, rb) = self.curve(second);
+            let delta = b.minus(a);
+            let distance = delta.norm();
+            let axis = if distance * self.scale <= 1e-9 {
+                self.concentric_axis(first, second, branch)
+            } else {
+                delta.unit()
+            };
+            let (value, second_radial) = match branch {
+                CircleBranch::External => (distance - ra - rb, axis.scaled(-1.0)),
+                CircleBranch::Internal => (ra - rb - distance, axis),
+            };
+            return (
+                vec![value],
+                Contact::Curves {
+                    point: a.plus(axis.scaled(ra)),
+                    first,
+                    first_radial: axis,
+                    second,
+                    second_radial,
+                },
+            );
+        }
+        let Gap::Lines { first, second } = gap else {
+            unreachable!()
+        };
+        let (a, direction) = self.frame(Locus::Line(first));
+        let (b, other) = self.frame(Locus::Line(second));
+        (
+            vec![direction.cross(b.minus(a)), direction.cross(other)],
+            Contact::None,
+        )
+    }
+
+    fn concentric_axis(
+        &self,
+        first: RoundCurve,
+        second: RoundCurve,
+        branch: CircleBranch,
+    ) -> Position {
+        let sign = if branch == CircleBranch::Internal {
+            1.0
+        } else {
+            -1.0
+        };
+        let first = match first {
+            RoundCurve::Arc(index) => Some(self.arc(index)),
+            RoundCurve::Circle(_) => None,
+        };
+        let second = match second {
+            RoundCurve::Arc(index) => Some(self.arc(index)),
+            RoundCurve::Circle(_) => None,
+        };
+        // In a coincident-center branch the clearance has no preferred radial direction.
+        // If both intervals overlap, at least one endpoint direction is shared.
+        first
+            .into_iter()
+            .flat_map(|arc| [arc.from, arc.to])
+            .chain(
+                second
+                    .into_iter()
+                    .flat_map(|arc| [arc.from.scaled(sign), arc.to.scaled(sign)]),
+            )
+            .min_by(|a, b| {
+                let violation = |radial: Position| {
+                    first.map_or(0.0, |arc| arc.outside(radial))
+                        + second.map_or(0.0, |arc| arc.outside(radial.scaled(sign)))
+                };
+                violation(*a).total_cmp(&violation(*b))
+            })
+            .map_or_else(|| Position::new(0.0, 0.0), Position::unit)
     }
 
     fn tangent(&self, pair: Gap, contact: Option<PointRef>, bounded: bool) -> Residuals {
-        let mut rows = self.gap(pair);
-        match pair {
-            Gap::LineCircle { line, circle, .. } => {
-                let (a, b) = self.endpoints(line);
-                let edge = b.minus(a);
-                let dir = edge.unit();
-                let along = dir.dot(self.point(PointRef::Center(circle)).minus(a));
-                if let Some(point) = contact {
-                    let delta = self.point(point).minus(a.plus(dir.scaled(along)));
-                    rows.extend([delta.x, delta.y]);
-                }
-                if bounded {
-                    return Residuals::equalities(rows)
-                        .with_bounds([along.min(0.0), (along - edge.norm()).max(0.0)]);
-                }
-            }
-            Gap::Circles { first, second, .. } => {
-                if let Some(point) = contact {
-                    let a = self.point(PointRef::Center(first));
-                    let b = self.point(PointRef::Center(second));
-                    let delta = self
-                        .point(point)
-                        .minus(a.plus(b.minus(a).unit().scaled(self.radius(first))));
-                    rows.extend([delta.x, delta.y]);
-                }
-            }
-            Gap::Lines { .. } => unreachable!("line-line tangency uses collinearity"),
+        let (mut rows, witness) = self.clearance(pair);
+        if let Some((reference, point)) = contact.zip(witness.point()) {
+            let delta = self.point(reference).minus(point);
+            rows.extend([delta.x, delta.y]);
         }
-        Residuals::equalities(rows)
+        let residual = Residuals::equalities(rows);
+        if !bounded {
+            return residual;
+        }
+        let line_bounds = match witness {
+            Contact::Line { along, length, .. } => {
+                Some([along.min(0.0), (along - length).max(0.0)])
+            }
+            _ => None,
+        };
+        residual.with_bounds(
+            line_bounds
+                .into_iter()
+                .flatten()
+                .chain(witness.arc_bounds(self)),
+        )
     }
 
     fn incidence(&self, point: Position, locus: Locus) -> Residuals {
@@ -542,6 +816,13 @@ impl Evaluation<'_> {
             Locus::Circle(circle) => {
                 let center = self.point(PointRef::Center(circle));
                 vec![point.minus(center).norm() - self.radius(circle)]
+            }
+            Locus::Arc(index) | Locus::SupportingArc(index) => {
+                let arc = self.arc(index);
+                let radial = point.minus(arc.center);
+                let rows = Residuals::equalities(vec![radial.norm() - arc.radius()]);
+                return rows
+                    .with_bounds(matches!(locus, Locus::Arc(_)).then(|| arc.outside(radial)));
             }
             Locus::Segment(line) => {
                 let (a, b) = self.endpoints(line);

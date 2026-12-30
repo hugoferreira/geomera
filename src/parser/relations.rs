@@ -7,7 +7,7 @@ use crate::syntax::{
 use crate::{Diagnostic, Planar, Position, Relation, Sketch, planar};
 use planar::{
     Angle, AngleTarget, Axis, CircleBranch, Gap, Locus, Measure, MeasureTarget, PointRef, Pose,
-    RigidPose, Side, Symmetry,
+    RigidPose, RoundCurve, Side, Symmetry,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -36,16 +36,46 @@ impl OperandReader<'_> {
         }
     }
 
+    fn curve(&self, name: &str) -> Option<RoundCurve> {
+        match self.entities.get(name) {
+            Some(Entity::Circle(index)) => Some(RoundCurve::Circle(*index)),
+            Some(Entity::Arc(index)) => Some(RoundCurve::Arc(*index)),
+            _ => None,
+        }
+    }
+
+    fn arc(&self, name: &str) -> Result<usize, Diagnostic> {
+        match self.entities.get(name) {
+            Some(Entity::Arc(index)) => Ok(*index),
+            _ => Err(self.error(format!("expected a declared arc named '{name}'"))),
+        }
+    }
+
     fn point_ref(&self, name: &str) -> Result<PointRef, Diagnostic> {
         if let Some((name, Property::Center)) = Property::split(name) {
-            return Ok(PointRef::Center(self.circle(name)?));
+            return self
+                .curve(name)
+                .map(|curve| curve.center(self.sketch))
+                .ok_or_else(|| {
+                    self.error(format!("expected a declared circle or arc named '{name}'"))
+                });
         }
-        if let Some((line, endpoint @ (Property::Start | Property::End))) = Property::split(name) {
-            let line = &self.sketch.lines[self.segment(line)?];
+        if let Some((entity, endpoint @ (Property::Start | Property::End))) = Property::split(name)
+        {
+            let (start, end) = match self.entities.get(entity) {
+                Some(Entity::Arc(index)) => {
+                    let arc = &self.sketch.arcs[*index];
+                    (arc.start, arc.end)
+                }
+                _ => {
+                    let line = &self.sketch.lines[self.segment(entity)?];
+                    (line.start, line.end)
+                }
+            };
             return Ok(PointRef::Point(if endpoint == Property::Start {
-                line.start
+                start
             } else {
-                line.end
+                end
             }));
         }
         if let Some(Entity::Point(index)) = self.entities.get(name) {
@@ -69,6 +99,14 @@ impl OperandReader<'_> {
         match self.entities.get(name) {
             Some(Entity::Line(index)) => Ok(Locus::Segment(*index)),
             Some(Entity::Circle(index)) => Ok(Locus::Circle(*index)),
+            Some(Entity::Arc(index)) => Ok(Locus::Arc(*index)),
+            _ => self.supporting_line(name),
+        }
+    }
+
+    fn supporting_locus(&self, name: &str) -> Result<Locus, Diagnostic> {
+        match self.entities.get(name) {
+            Some(Entity::Arc(index)) => Ok(Locus::SupportingArc(*index)),
             _ => self.supporting_line(name),
         }
     }
@@ -115,7 +153,27 @@ impl OperandReader<'_> {
                     symmetry,
                 ))
             }
-            _ if reversed => Err(self.error("'reversed' requires two lines")),
+            (Some(Entity::Arc(a)), Some(Entity::Arc(b))) => {
+                let (a, b) = (&self.sketch.arcs[*a], &self.sketch.arcs[*b]);
+                let flips_direction = matches!(symmetry, Symmetry::Mirror(_)) != reversed;
+                if (a.direction != b.direction) != flips_direction {
+                    return Err(self.error("arc directions do not match the selected symmetry"));
+                }
+                let (start, end) = if reversed {
+                    (b.end, b.start)
+                } else {
+                    (b.start, b.end)
+                };
+                let pairs = [(a.start, start), (a.end, end), (a.center, b.center)];
+                Ok(Planar::Symmetric(
+                    pairs
+                        .into_iter()
+                        .map(|(a, b)| (PointRef::Point(a), PointRef::Point(b)))
+                        .collect(),
+                    symmetry,
+                ))
+            }
+            _ if reversed => Err(self.error("'reversed' requires two lines or two arcs")),
             _ => Ok(Planar::Symmetric(
                 vec![(self.point_ref(a)?, self.point_ref(b)?)],
                 symmetry,
@@ -126,7 +184,10 @@ impl OperandReader<'_> {
     fn measure(&self, tokens: &[Token<'_>]) -> Result<Measure, Diagnostic> {
         let p = |name: &Token<'_>| self.point_ref(name.text());
         Ok(match tokens {
-            [Word(K::Length), name] => Measure::Length(self.segment(name.text())?),
+            [Word(K::Length), name] => match self.entities.get(name.text()) {
+                Some(Entity::Arc(index)) => Measure::ArcLength(*index),
+                _ => Measure::Length(self.segment(name.text())?),
+            },
             [Word(K::Distance), point] => Measure::Distance(PointRef::Origin, p(point)?),
             [Word(K::Distance), a, b]
                 if matches!(self.entities.get(b.text()), Some(Entity::Line(_)))
@@ -139,11 +200,26 @@ impl OperandReader<'_> {
             [Word(K::Distance), a, b, Word(K::Along), axis] => {
                 Measure::Projection(p(a)?, p(b)?, self.supporting_line(axis.text())?)
             }
-            [property] => match Property::circle_size(property.text()) {
-                Some((name, Property::Radius)) => Measure::Radius(self.circle(name)?),
-                Some((name, Property::Diameter)) => Measure::Diameter(self.circle(name)?),
-                _ => return Err(self.error("expected a length, distance, radius or diameter")),
-            },
+            [property] => {
+                let Some((name, kind)) = Property::circle_size(property.text()) else {
+                    return Err(self.error("expected a length, distance, radius or diameter"));
+                };
+                match (self.curve(name), kind) {
+                    (Some(RoundCurve::Circle(index)), Property::Radius) => Measure::Radius(index),
+                    (Some(RoundCurve::Circle(index)), Property::Diameter) => {
+                        Measure::Diameter(index)
+                    }
+                    (Some(RoundCurve::Arc(index)), Property::Radius) => Measure::ArcRadius(index),
+                    (Some(RoundCurve::Arc(index)), Property::Diameter) => {
+                        Measure::ArcDiameter(index)
+                    }
+                    _ => {
+                        return Err(
+                            self.error(format!("expected a declared circle or arc named '{name}'"))
+                        );
+                    }
+                }
+            }
             _ => return Err(self.error("expected a length, distance, radius or diameter")),
         })
     }
@@ -188,7 +264,12 @@ impl OperandReader<'_> {
                     }
                     _ => {}
                 }
-                let value = self.number(number.text())?;
+                let value = match measure {
+                    Measure::ArcLength(_) | Measure::ArcRadius(_) | Measure::ArcDiameter(_) => {
+                        self.dimension(number.text())?
+                    }
+                    _ => self.number(number.text())?,
+                };
                 if matches!(measure, Measure::Distance(..)) && value < 0.0 {
                     return Err(self.error("point distance must be nonnegative"));
                 }
@@ -233,46 +314,84 @@ impl OperandReader<'_> {
     }
 
     fn gap(&self, operands: &[Token<'_>]) -> Result<Gap, Diagnostic> {
-        let [a, b, modifiers @ ..] = operands else {
-            return Err(self.error("expected two lines or circles"));
-        };
-        match (self.entities.get(a.text()), self.entities.get(b.text())) {
-            (Some(Entity::Line(first)), Some(Entity::Line(second))) if modifiers.is_empty() => {
-                Ok(Gap::Lines {
-                    first: *first,
-                    second: *second,
-                })
+        if let [keyword @ Word(K::Supporting), rest @ ..] = operands {
+            if self.entities.contains_key(keyword.text())
+                && let Ok(pair) = self.gap_pair(operands, false)
+            {
+                return Ok(pair);
             }
-            (Some(Entity::Line(line)), Some(Entity::Circle(circle)))
-            | (Some(Entity::Circle(circle)), Some(Entity::Line(line))) => {
-                let side = match modifiers {
-                    [] => Side::Either,
-                    [Word(K::Left)] => Side::Left,
-                    [Word(K::Right)] => Side::Right,
-                    _ => return Err(self.error("expected optional 'left' or 'right'")),
-                };
-                Ok(Gap::LineCircle {
-                    line: *line,
-                    circle: *circle,
-                    side,
-                })
-            }
-            (Some(Entity::Circle(first)), Some(Entity::Circle(second))) if first != second => {
-                let branch = match modifiers {
-                    [Word(K::External)] => CircleBranch::External,
-                    [Word(K::Internal)] => CircleBranch::Internal,
-                    _ => {
-                        return Err(self.error("expected 'external' or 'internal' between circles"));
-                    }
-                };
-                Ok(Gap::Circles {
-                    first: *first,
-                    second: *second,
-                    branch,
-                })
-            }
-            _ => Err(self.error("expected a compatible pair of distinct lines or circles")),
+            return self.gap_pair(rest, true);
         }
+        self.gap_pair(operands, false)
+    }
+
+    fn gap_pair(&self, operands: &[Token<'_>], supporting: bool) -> Result<Gap, Diagnostic> {
+        let [a, b, modifiers @ ..] = operands else {
+            return Err(self.error("expected two lines, circles or arcs"));
+        };
+        let a_name = a.text();
+        let b_name = b.text();
+        let a_curve = self.curve(a_name);
+        let b_curve = self.curve(b_name);
+        let branches = || match modifiers {
+            [Word(K::External)] => Ok(CircleBranch::External),
+            [Word(K::Internal)] => Ok(CircleBranch::Internal),
+            _ => Err(self.error("expected 'external' or 'internal' between round curves")),
+        };
+        let segment = |name| match self.entities.get(name) {
+            Some(Entity::Line(index)) => Some(*index),
+            _ => None,
+        };
+        let a_line = segment(a_name);
+        let b_line = segment(b_name);
+        if let Some((first, second)) = a_line.zip(b_line)
+            && modifiers.is_empty()
+            && !supporting
+        {
+            return Ok(Gap::Lines { first, second });
+        }
+        if let Some((line, curve)) = a_line.zip(b_curve).or_else(|| b_line.zip(a_curve)) {
+            let side = match modifiers {
+                [] => Side::Either,
+                [Word(K::Left)] => Side::Left,
+                [Word(K::Right)] => Side::Right,
+                _ => return Err(self.error("expected optional 'left' or 'right'")),
+            };
+            return match curve {
+                RoundCurve::Circle(circle) if !supporting => {
+                    Ok(Gap::LineCircle { line, circle, side })
+                }
+                RoundCurve::Arc(arc) => Ok(Gap::LineArc {
+                    line,
+                    arc,
+                    side,
+                    supporting,
+                }),
+                _ => Err(self.error("'supporting' gap requires an arc")),
+            };
+        }
+        if let Some((first, second)) = a_curve.zip(b_curve).filter(|(a, b)| a != b) {
+            let branch = branches()?;
+            return match (first, second) {
+                (RoundCurve::Circle(first), RoundCurve::Circle(second)) if !supporting => {
+                    Ok(Gap::Circles {
+                        first,
+                        second,
+                        branch,
+                    })
+                }
+                (RoundCurve::Circle(_), RoundCurve::Circle(_)) => {
+                    Err(self.error("'supporting' gap requires an arc"))
+                }
+                _ => Ok(Gap::Curves {
+                    first,
+                    second,
+                    branch,
+                    supporting,
+                }),
+            };
+        }
+        Err(self.error("expected a compatible pair of distinct lines, circles or arcs"))
     }
 
     fn tangent(&self, operands: &[Token<'_>]) -> Result<Planar, Diagnostic> {
@@ -284,11 +403,11 @@ impl OperandReader<'_> {
             [rest @ .., Word(K::At), point] => (rest, Some(self.point_ref(point.text())?)),
             tokens => (tokens, None),
         };
-        let pair = self.gap(operands)?;
+        let pair = self.gap_pair(operands, false)?;
         match pair {
             Gap::Lines { .. } => return Err(self.error("use 'collinear' for two lines")),
             Gap::Circles { .. } if !bounded => {
-                return Err(self.error("'supporting' requires a line"));
+                return Err(self.error("'supporting' requires a line or arc"));
             }
             _ => {}
         }
@@ -305,6 +424,18 @@ impl OperandReader<'_> {
 
     fn fixed(&self, name: &str, values: &[Token<'_>]) -> Result<Planar, Diagnostic> {
         let mut pose = Pose::default();
+        let (values, center) = match values {
+            [
+                rest @ ..,
+                Word(K::Around),
+                Punct(S::Open),
+                x,
+                Punct(S::Comma),
+                y,
+                Punct(S::Close),
+            ] => (rest, Some(self.position(x.text(), y.text())?)),
+            _ => (values, None),
+        };
         match values {
             [
                 Punct(S::Open),
@@ -319,16 +450,26 @@ impl OperandReader<'_> {
                 v,
                 Punct(S::Close),
             ] => {
-                let line = &self.sketch.lines[self.segment(name)?];
                 let a = self.position(x.text(), y.text())?;
                 let b = self.position(u.text(), v.text())?;
+                let (start, end) = if let Some(center) = center {
+                    let arc = &self.sketch.arcs[self.arc(name)?];
+                    let ra = a.minus(center).norm();
+                    let rb = b.minus(center).norm();
+                    if ra <= 1e-9 || rb <= 1e-9 || (ra - rb).abs() > 1e-8 * ra.max(rb).max(1.0) {
+                        return Err(self.error("fixed arc endpoints must be on the same circle"));
+                    }
+                    pose.points.push((PointRef::Point(arc.center), center));
+                    (arc.start, arc.end)
+                } else {
+                    let line = &self.sketch.lines[self.segment(name)?];
+                    (line.start, line.end)
+                };
                 if b.minus(a).norm() <= 1e-9 {
-                    return Err(self.error("a fixed line must have distinct endpoints"));
+                    return Err(self.error("a fixed line or arc must have distinct endpoints"));
                 }
-                pose.points = vec![
-                    (PointRef::Point(line.start), a),
-                    (PointRef::Point(line.end), b),
-                ];
+                pose.points
+                    .extend([(PointRef::Point(start), a), (PointRef::Point(end), b)]);
             }
             [
                 Punct(S::Open),
@@ -338,14 +479,14 @@ impl OperandReader<'_> {
                 Punct(S::Close),
                 Word(K::Radius),
                 radius,
-            ] => {
+            ] if center.is_none() => {
                 let circle = self.circle(name)?;
                 pose.points
                     .push((PointRef::Center(circle), self.position(x.text(), y.text())?));
                 pose.radii.push((circle, self.dimension(radius.text())?));
             }
             _ => {
-                return Err(self.error("expected two line endpoints or a circle center and radius"));
+                return Err(self.error("expected line endpoints, arc endpoints and center, or a circle center and radius"));
             }
         }
         Ok(Planar::Fixed(pose))
@@ -452,6 +593,24 @@ impl OperandReader<'_> {
                 [property] if Property::circle_size(property.text()).is_some() => {
                     return self.measure_relation(lhs, rhs);
                 }
+                [property]
+                    if let Some((name, Property::Sweep)) = Property::split(property.text()) =>
+                {
+                    let index = self.arc(name)?;
+                    let [sweep] = rhs else {
+                        return Err(self.error("expected a signed sweep angle in degrees"));
+                    };
+                    let degrees = self.number(sweep.text())?;
+                    if !(0.0 < degrees.abs() && degrees.abs() < 360.0) {
+                        return Err(
+                            self.error("the sweep magnitude must be between 0 and 360 degrees")
+                        );
+                    }
+                    if degrees.signum() != self.sketch.arcs[index].direction.sign() {
+                        return Err(self.error("the sweep sign must match the arc direction"));
+                    }
+                    return Ok(Relation::Planar(Planar::Sweep(index, degrees)));
+                }
                 _ => {}
             }
         }
@@ -505,6 +664,14 @@ impl OperandReader<'_> {
                 }
                 (target, a, b) => Planar::Midpoint(target, a, b),
             },
+            [
+                target,
+                Punct(S::Equal),
+                Word(K::Midpoint),
+                Punct(S::Open),
+                arc,
+                Punct(S::Close),
+            ] => Planar::ArcMidpoint(p(target)?, self.arc(arc.text())?),
             [attribute, Punct(S::Equal), value]
                 if matches!(
                     Property::split(attribute.text()),
@@ -537,7 +704,7 @@ impl OperandReader<'_> {
             }
             [Word(K::On), point, name] => Planar::On(p(point)?, self.locus(name.text())?),
             [Word(K::On), point, Word(K::Supporting), name] => {
-                Planar::On(p(point)?, Locus::Line(line(name)?))
+                Planar::On(p(point)?, self.supporting_locus(name.text())?)
             }
             [axis @ (Word(K::Horizontal) | Word(K::Vertical)), a, b] => {
                 Planar::CoordinateDifference(

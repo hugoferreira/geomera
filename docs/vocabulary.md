@@ -5,21 +5,25 @@
 | Sketch source | One named sketch in the Geomera text language. | [Sketch language](language.md) |
 | Typed IR | A validated sketch whose entity names have been resolved to typed references. | `Sketch` in [the library](../src/lib.rs) |
 | Constraint graph | Geometric parameters and the constraints that refer to them. | `Graph` in [the solver](../src/solver.rs) |
-| Entity | A declared point, line, or circle. A line is the finite segment between two named points. | [Sketch language](language.md#entities) |
-| Line style | The presentation of a segment's stroke, independent of its constraint, profile, and construction behavior. | `LineStyle` in [the library](../src/lib.rs) |
-| Construction geometry | An entity marked as a reference. It participates in solving. Construction lines and circles do not contribute boundaries. | [Sketch language](language.md#entities) |
+| Entity | A declared point, line, circle, or circular arc. A line is the finite segment between two named points. | [Sketch language](language.md#entities) |
+| Circular arc | A bounded portion of a circle between named endpoints, with a named center and a chosen direction. | [Sketch language](language.md#entities) |
+| Sweep | An arc's signed angle from start to end about its center. Counterclockwise is positive in the sketch plane. | [Sketch language](language.md#dimensions-and-angles) |
+| Chord | The straight segment between an arc's endpoints. | [Sketch language](language.md#dimensions-and-angles) |
+| Line style | The presentation of a line or arc stroke, independent of its constraint, profile, and construction behavior. | `LineStyle` in [the library](../src/lib.rs) |
+| Construction geometry | An entity marked as a reference. It participates in solving and is excluded from profile boundaries. | [Sketch language](language.md#entities) |
 | Hard constraint | A geometric requirement a feasible solution must satisfy within solver tolerance. | [Hard constraints](language.md#hard-constraints) |
 | Soft constraint | A preference used to choose among feasible configurations without changing the feasibility test. | [Soft constraints](language.md#soft-constraints) |
 | Degrees of freedom | An estimate of the number of independent local coordinates after applying hard equalities. | [Solver diagnostics](solver.md#diagnostics) |
 | Solution branch | A distinct sampled feasible configuration with zero estimated local degrees of freedom. | [Solver search](solver.md#search) |
-| Boundary | A simple closed chain of shared-endpoint lines or a circle. | `Boundary` in [the library](../src/lib.rs) |
+| Boundary | A simple closed chain of shared-endpoint lines and arcs, or a circle. | `Boundary` in [the library](../src/lib.rs) |
 | Profile | A region specified by an outer boundary and its immediate holes. | `Profile` in [the library](../src/lib.rs) |
 | Hole | A boundary nested directly inside a profile's outer boundary. | [Topology](solver.md#topology) |
 | CAD sketch JSON | Geomera's versioned export of the typed IR and selected solved geometry. | [Export formats](usage.md#export-a-sketch) |
-| Point reference | An operand that identifies a point, line endpoint, circle center, or the sketch origin. | [Sketch language](language.md#placement-and-connectivity) |
+| Point reference | An operand that identifies a point, line endpoint, arc endpoint or center, circle center, or the sketch origin. | [Sketch language](language.md#placement-and-connectivity) |
 | Coincidence | A constraint that requires two point references to have the same position. Hard coincidence joins endpoint identities in profile detection. | [Sketch language](language.md#placement-and-connectivity) |
-| Incidence | A constraint that requires a point reference to lie on a specified axis, line, segment, or circle. | [Sketch language](language.md#placement-and-connectivity) |
+| Incidence | A constraint that requires a point reference to lie on a specified axis, line, segment, circle, or arc. | [Sketch language](language.md#placement-and-connectivity) |
 | Supporting line | The infinite line through a segment's endpoints. | [Sketch language](language.md#placement-and-connectivity) |
+| Supporting circle | The full circle containing a circular arc. | [Sketch language](language.md#placement-and-connectivity) |
 | Driving dimension | A prescribed value or expression that supplies the target of a dimensional constraint. | [ADR 0006](adr/0006-planar-sketch-constraint-coverage.md#constraint-modes-and-geomera-extensions) |
 | Reference dimension | A proposed measurement of solved geometry that contributes no solver residual. | [ADR 0006](adr/0006-planar-sketch-constraint-coverage.md#constraint-modes-and-geomera-extensions) |
 | Branch condition | A condition that restricts a relation to a valid geometric configuration, such as internal circle tangency. | [Contact and clearance](language.md#contact-and-clearance) |

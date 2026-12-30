@@ -33,15 +33,22 @@ invocation and run without prompts. SVG is the default export format.
 
 | Format | Contents |
 | --- | --- |
-| `svg` | A standalone image with line and circle elements, isolated points, and optional dimension labels. |
-| `dxf` | A text drawing with model units, line and circle entities, isolated points, and optional text labels. Construction entities use a separate layer. |
+| `svg` | A standalone image with lines, circles, arc paths, isolated points, and optional dimension labels. |
+| `dxf` | A text drawing with model units, line, circle, and arc entities, isolated points, and optional text labels. Construction entities use a separate layer. |
 | `cad-json` | A versioned Geomera interchange object with `schema_version`, `branch`, `sketch` (typed IR), and `geometry`. Geometry includes y-up coordinates, connectivity and profile nesting. The sketch retains the input relations. Import into a particular CAD application requires an adapter. |
 
-Line endpoints and profile boundary members in CAD sketch JSON use zero-based
+Line and arc point references and profile boundary members in CAD sketch JSON use zero-based
 indices into their respective geometry arrays. The typed IR stores separate
-point, line, and circle arrays in declaration order, and its constraint operands
+point, line, circle, and arc arrays in declaration order, and its constraint operands
 refer to entries by index. Branch zero selects the preferred geometry.
 Positive indices select from the alternatives in report order.
+
+An arc records the point indices `start`, `end`, and `center`. A solved arc
+also records `radius` in sketch units and signed `sweep` in radians.
+Profiles that include arcs use a boundary with `kind: "path"` and an ordered
+`edges` array. Each edge refers to a line or arc by index and records whether
+traversal reverses its declared direction. Sketches without arcs omit the
+`arcs` arrays. See the [rounded slot](../examples/rounded-slot.geom).
 
 When explicit hard coincidence joins named points, `geometry.point_vertices`
 maps each original point index to its profile vertex index. It is omitted
@@ -49,8 +56,8 @@ when every point is its own vertex. New planar constraints use the `planar`
 tag with a nested relation and typed operands. Existing tags retain their
 operand formats.
 
-A segment declared with `---` uses a dashed line style in SVG and DXF. Its
-typed IR and solved line records carry `"style": "dashed"` in CAD sketch
+A line or arc declared with `---` uses a dashed line style in SVG and DXF. Its
+typed IR and solved records carry `"style": "dashed"` in CAD sketch
 JSON. An omitted `style` field uses the default stroke.
 
 | CLI exit status | Meaning |

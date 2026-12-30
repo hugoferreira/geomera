@@ -14,7 +14,10 @@ share typed measurement operands, and angular comparisons preserve direction.
 contact, signed offsets, and internal and external circle branches.
 [Fixed entities and rigid groups](../language.md#fixed-entities-and-rigid-groups)
 reuse coordinates and circle dimensions to describe an absolute or reference pose.
-Circular arcs and the later constraint modes remain open.
+The second milestone implements [circular arcs](../language.md#entities)
+with signed sweeps, bounded incidence and contact, dimensions, and connected
+profiles. Arc point references resolve to named points. Conics, splines, and
+the later constraint modes remain open.
 
 ## Context
 
@@ -148,9 +151,13 @@ valid operands, invalid operand pairs,
 independent residuals, local degrees of freedom, and conflicting constraints.
 Test both feasible solutions of branch-sensitive relations, including
 internal/external circle tangency and positive/negative signed offsets.
+The [arc tests](../../tests/arcs.rs) cover signed sweeps, bounded and
+supporting incidence, contact angles, tangency branches, measurements,
+symmetry, fixed arcs, and profile closure through explicit coincidence.
+The [CLI and MCP tests](../../tests/interfaces.rs) solve and export a
+[rounded slot](../../examples/rounded-slot.geom) and check its arc sweeps,
+closed profile, and CAD sketch JSON relations. See the
+[solver guide](../solver.md#topology) for profile construction rules.
+
 Verify that a reference dimension leaves feasibility and degrees of freedom
-unchanged. Check a profile closed through explicit coincidence alongside an
-otherwise identical profile whose endpoints merely happen to touch. For arcs,
-solve and export a rounded slot and check the contact points, arc sweeps,
-closed profile, and CAD sketch JSON relations. These checks remain pending
-until their relations are implemented.
+unchanged when reference dimensions are implemented.

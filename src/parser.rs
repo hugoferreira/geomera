@@ -18,6 +18,7 @@ enum Entity {
     Point(usize),
     Line(usize),
     Circle(usize),
+    Arc(usize),
 }
 
 enum Block {
@@ -31,6 +32,12 @@ struct PendingLine<'a> {
     start: &'a str,
     end: &'a str,
     style: LineStyle,
+}
+
+struct PendingArc<'a> {
+    chord: PendingLine<'a>,
+    center: &'a str,
+    direction: ArcDirection,
 }
 
 enum PendingConstraint<'a> {
@@ -73,11 +80,13 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
         points: Vec::new(),
         lines: Vec::new(),
         circles: Vec::new(),
+        arcs: Vec::new(),
         constraints: Vec::new(),
         render: RenderOptions::default(),
     };
     let mut entities = HashMap::new();
     let mut pending_lines = Vec::new();
+    let mut pending_arcs = Vec::new();
     let mut pending_constraints = Vec::new();
     let mut body_indent = None;
     let mut block = None;
@@ -184,11 +193,6 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
                     Entity::Line(pending_lines.len()),
                     line,
                 )?;
-                let style = if matches!(operator, Punct(S::DashedLine)) {
-                    LineStyle::Dashed
-                } else {
-                    LineStyle::Default
-                };
                 pending_lines.push(PendingLine {
                     line,
                     declaration: Declaration {
@@ -197,13 +201,50 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
                     },
                     start: start.text(),
                     end: end.text(),
-                    style,
+                    style: stroke_style(*operator),
+                });
+            }
+            [
+                Word(K::Arc),
+                name,
+                Punct(S::Equal),
+                start,
+                operator @ (Punct(S::Line) | Punct(S::DashedLine)),
+                end,
+                Word(K::Around),
+                center,
+                direction @ ..,
+            ] => {
+                let direction = match direction {
+                    [] => ArcDirection::Counterclockwise,
+                    [Word(K::Clockwise)] => ArcDirection::Clockwise,
+                    _ => return Err(syntax(line, "expected optional 'clockwise'")),
+                };
+                declare(
+                    &mut entities,
+                    name.text(),
+                    Entity::Arc(pending_arcs.len()),
+                    line,
+                )?;
+                pending_arcs.push(PendingArc {
+                    chord: PendingLine {
+                        line,
+                        declaration: Declaration {
+                            name: name.text().into(),
+                            construction,
+                        },
+                        start: start.text(),
+                        end: end.text(),
+                        style: stroke_style(*operator),
+                    },
+                    center: center.text(),
+                    direction,
                 });
             }
             _ => {
                 return Err(syntax(
                     line,
-                    "expected units, point, line, circle, constrain or render",
+                    "expected units, point, line, circle, arc, constrain or render",
                 ));
             }
         }
@@ -228,6 +269,31 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
             style,
         });
     }
+    for PendingArc {
+        chord,
+        center,
+        direction,
+    } in pending_arcs
+    {
+        let start = point(&entities, chord.start, chord.line)?;
+        let end = point(&entities, chord.end, chord.line)?;
+        let center = point(&entities, center, chord.line)?;
+        if start == end || start == center || end == center {
+            return Err(syntax(
+                chord.line,
+                "an arc needs distinct start, end and center points",
+            ));
+        }
+        sketch.arcs.push(Arc {
+            source_line: chord.line,
+            declaration: chord.declaration,
+            start,
+            end,
+            center,
+            direction,
+            style: chord.style,
+        });
+    }
     for (line, pending) in pending_constraints {
         let reader = OperandReader {
             entities: &entities,
@@ -248,6 +314,14 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
         });
     }
     Ok(sketch)
+}
+
+fn stroke_style(operator: Token<'_>) -> LineStyle {
+    if matches!(operator, Punct(S::DashedLine)) {
+        LineStyle::Dashed
+    } else {
+        LineStyle::Default
+    }
 }
 
 fn collect_constraint<'a>(

@@ -30,11 +30,19 @@ a tangency branch. Keep solver and rendering details out of the sketch.
 | `line AB = A -- B` | Declare a segment with two distinct point names. Reusing a point name connects segments in the topology. |
 | `line AB = A --- B` | Declare a segment with a dashed line style. It participates in constraints and profiles like `--`. |
 | `circle H` | Declare a circle with unknown center and radius. Lists such as `circle H, J` also work. |
-| `construction line Diagonal = A -- C` | Mark the line as construction geometry. The prefix also works with points and circles. |
+| `arc Cap = A -- B around O` | Declare a circular arc with distinct named start, end, and center points. |
+| `construction line Diagonal = A -- C` | Mark the line as construction geometry. The prefix also works with points, circles, and arcs. |
 
 Use `construction` on any entity declaration to mark it as construction
 geometry. For example, `construction line Diagonal = A --- C` combines
 construction visibility with an explicit dashed line style.
+
+An arc turns counterclockwise from `A` to `B` about `O`. Add `clockwise`
+after the center name to take the other sweep. Both endpoints stay the same
+distance from the center. The endpoints must have distinct positions. Use a
+circle for a full turn. As with a line, `---` gives the arc a dashed stroke.
+See the [rounded slot](../examples/rounded-slot.geom) for a closed profile
+made from arcs and lines.
 
 ## Hard constraints
 
@@ -51,19 +59,22 @@ construction visibility with an explicit dashed line style.
 
 ### Placement and connectivity
 
-A point reference is a point name, `origin`, a line's `.start` or `.end`,
-or a circle's `.center`. An endpoint reference resolves to its declared
-point. The built-in `origin` reference is available when a point of that
+A point reference is a point name, `origin`, a line or arc's `.start` or
+`.end`, or a circle or arc's `.center`. Arc point references and line
+endpoint references resolve to their declared points. The built-in `origin`
+reference is available when a point of that
 name has not been declared. `A = origin` always fixes `A` at `(0, 0)`.
 
 | Entry | Effect |
 | --- | --- |
-| `A = BC.start` | Give the point references the same position. A hard coincidence joins line endpoints in profile detection. |
-| `H.center = J.center` | Give two circles the same center. |
+| `A = BC.start` | Give the point references the same position. A hard coincidence joins line and arc endpoints in profile detection. |
+| `H.center = Cap.center` | Give the circle and arc the same center. |
 | `M = midpoint(AB.start, AB.end)` | Place a point reference halfway between two point references. |
+| `M = midpoint(Cap)` | Place `M` halfway along the arc's sweep. |
 | `on P supporting AB` | Place `P` on the infinite supporting line of `AB`. |
 | `on P AB` | Place `P` between the endpoints of `AB`, including the endpoints. |
 | `on P H` | Place `P` on the circumference. |
+| `on P Cap` or `on P supporting Cap` | Place `P` on the bounded arc or anywhere on its supporting circle. Arc endpoints belong to the bounded arc. |
 | `on P x_axis` or `on P y_axis` | Place `P` on a sketch axis. Two `on` constraints can locate an intersection. |
 | `horizontal A B` or `vertical A B` | Give two point references equal Y or X coordinates. |
 | `P.x = 5` or `P.y = -3` | Fix one coordinate relative to the origin. |
@@ -71,6 +82,7 @@ name has not been declared. `A = origin` always fixes `A` at `(0, 0)`.
 | `symmetric A B about AB` | Reflect `A` across the supporting line of `AB` to get `B`. The mirror can also be `x_axis` or `y_axis`. |
 | `symmetric A B around M` | Place `M` halfway between `A` and `B` with central symmetry. |
 | `symmetric AB CD about x_axis reversed` | Mirror one segment onto the other. The default matches start to start and end to end. `reversed` exchanges the second segment's endpoints. Segment symmetry also accepts `around M`. |
+| `symmetric Cap Other about x_axis` | Mirror two arcs, including their centers. A mirror flips their directions. Central symmetry with `around M` preserves their directions. Adding `reversed` exchanges the second arc's endpoints and flips the required direction. |
 
 ### Dimensions and angles
 
@@ -87,7 +99,9 @@ With one direction, the first direction is the sketch's positive X axis.
 | `distance A B along x_axis = -5` | Set the signed projection of `B - A`. Use `y_axis` or a named line for other directions. |
 | `length AB = length CD` | Set two lengths equal. The same comparison works for distances, radii, and diameters. |
 | `length AB = 2 * length CD` or `length AB = length CD + 5` | Compare one measurement with a scaled or offset measurement. Put spaces around `*`, `+`, and `-`. The multiplier has no units. |
-| `H.radius = 5` or `H.radius = J.radius` | Set a radius or relate it to another circle's radius. The `.diameter` property uses the same comparison form. |
+| `H.radius = 5` or `H.radius = Cap.radius` | Set a radius or relate circle and arc radii. The `.diameter` property uses the same comparison form. |
+| `Cap.sweep = -90` | Set a clockwise arc's sweep to 90 degrees. Use positive degrees for a counterclockwise arc. The magnitude is strictly between 0 and 360 degrees. |
+| `length Cap = 2 * length AB` | Compare the length along the curved arc with a segment or another arc. Use `distance Cap.start Cap.end` to measure the chord. |
 | `angle AB = 30` or `angle AB CD = -45` | Set the bearing or angle between directions. Use 0° for the same heading and 180° for opposite headings. |
 | `angle AB CD = angle EF GH` | Require two directed angles to agree. |
 
@@ -95,26 +109,35 @@ With one direction, the first direction is the sketch's positive X axis.
 
 | Entry | Effect |
 | --- | --- |
-| `angle AB H at P = 90` | Put `P` on both entities and set the directed angle between their tangents there. A circle's tangent is counterclockwise. A line refers to its bounded segment. |
+| `angle AB Cap at P = 90` | Put `P` on both entities and set the directed angle between their tangents there. The arc tangent follows its declared sweep. A circle's tangent is counterclockwise. A line refers to its bounded segment. |
 | `tangent AB H` | Make a circle tangent to a line segment on either side. |
 | `tangent AB H left at P` | Require the circle center on the left of AB and name the contact point. `right` selects the opposite side. Both qualifiers are optional. |
 | `tangent supporting AB H` | Allow contact anywhere on the supporting line. |
-| `tangent H J external` or `tangent H J internal` | Select circle contact with center distance equal to the radii sum or difference. For internal contact, the first circle encloses the second. Append `at P` to name the contact point. |
+| `tangent Cap H external` or `tangent Cap H internal` | Select round-curve contact with center distance equal to the radii sum or difference. For internal contact, the first supporting circle encloses the second. Use `at Cap.start` or `at P` for a specific contact point. |
 | `gap AB CD = -3` | Make two supporting lines parallel and set the signed offset of CD from AB. Left of AB is positive. |
 | `gap AB H right = 3` | Set the clearance between the supporting line and the circle. The optional side limits the circle center to that half-plane. Zero is contact and negative clearance crosses the line. |
 | `gap H J external = 3` or `gap H J internal = 3` | Set the boundary clearance in the selected configuration. External clearance is center distance minus both radii. Internal clearance is the first radius minus the second radius and the center distance. |
+
+Tangency accepts arcs with lines, other arcs, or circles. It checks each
+bounded operand at the contact. `tangent supporting AB Cap` allows contact
+on the supporting line and circle. Clearance with an arc uses the same
+signed rules as clearance with a circle. Its normal or center-line witness
+must fall on the arc's sweep. `gap supporting AB Cap = 3` uses the supporting
+circle directly. Clearance with a line uses the line's supporting direction.
 
 ### Fixed entities and rigid groups
 
 Use `fix AB = (0, 0) -- (5, 0)` to fix both endpoints in declaration order,
 or `fix H = (2, 3) radius 1` to fix a circle's center and radius. A point
 already accepts `A = (0, 0)`.
+Use `fix Cap = (4, 0) -- (0, 4) around (0, 0)` to fix an arc's two endpoints
+and center. Its direction comes from the declaration.
 
 Use a `rigid` block inside `constrain` to describe a shape in its own
 reference pose. The group moves and rotates as one shape, preserving point
 distances and handedness. For a line, give its two
 points or endpoint references. For a whole circle, give its center and
-radius or diameter.
+radius or diameter. For an arc, give its start, end, and center references.
 
 ```geomera
     constrain
@@ -144,8 +167,8 @@ Both render options default to `off`.
 
 | Entry within `render` | Effect |
 | --- | --- |
-| `dimensions on` | Show computed lengths of visible segments and diameters of visible circles. |
-| `construction on` | Show construction entities. A visible segment uses both endpoints even when one of them is a construction point. |
+| `dimensions on` | Show computed line lengths, arc radii, and circle diameters. |
+| `construction on` | Show construction entities. A visible line or arc uses its endpoints even when those points are construction geometry. |
 
-See [topology](solver.md#topology) for how connected lines and nested
+See [topology](solver.md#topology) for how connected curves and nested
 boundaries become profiles.

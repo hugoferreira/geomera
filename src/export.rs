@@ -1,4 +1,6 @@
 use super::*;
+use crate::arc_geometry::{angle_travel, point_on_circle};
+use std::f64::consts::FRAC_PI_2;
 use std::fmt::Write as _;
 
 pub fn view_bounds(geometry: &Geometry) -> Bounds {
@@ -39,6 +41,18 @@ pub fn view_bounds(geometry: &Geometry) -> Bounds {
             circle.center.y + circle.radius,
         ));
     }
+    for arc in visible_arcs(geometry) {
+        let start_angle = arc.start_angle(geometry);
+        include(geometry.points[arc.start].position);
+        include(geometry.points[arc.end].position);
+        let center = geometry.points[arc.center].position;
+        for quadrant in 0..4 {
+            let angle = f64::from(quadrant) * FRAC_PI_2;
+            if angle_travel(start_angle, arc.sweep, angle) <= arc.sweep.abs() {
+                include(point_on_circle(center, arc.radius, angle));
+            }
+        }
+    }
     if !bounds.min.x.is_finite() {
         return Bounds {
             min: Position::new(-1.0, -1.0),
@@ -55,6 +69,14 @@ pub fn visible_isolated_point(geometry: &Geometry, index: usize) -> bool {
             (geometry.render.construction || !line.construction)
                 && (line.start == index || line.end == index)
         })
+        && !visible_arcs(geometry).any(|arc| arc.start == index || arc.end == index)
+}
+
+fn visible_arcs(geometry: &Geometry) -> impl Iterator<Item = &SolvedArc> {
+    geometry
+        .arcs
+        .iter()
+        .filter(|arc| geometry.render.construction || !arc.construction)
 }
 
 pub fn render_svg(geometry: &Geometry) -> String {
@@ -126,6 +148,29 @@ pub fn render_svg(geometry: &Geometry) -> String {
             )
             .unwrap();
         }
+        for arc in visible_arcs(geometry).filter(|arc| arc.construction == construction) {
+            let a = geometry.points[arc.start].position;
+            let b = geometry.points[arc.end].position;
+            let large = u8::from(arc.sweep.abs() > std::f64::consts::PI);
+            let clockwise = u8::from(arc.sweep < 0.0);
+            let dash = if !construction && arc.style == LineStyle::Dashed {
+                &dash_pattern
+            } else {
+                ""
+            };
+            writeln!(
+                svg,
+                "<path id=\"{}\" d=\"M {} {} A {} {} 0 {large} {clockwise} {} {}\"{dash}/>",
+                xml(&arc.name),
+                a.x,
+                -a.y,
+                arc.radius,
+                arc.radius,
+                b.x,
+                -b.y,
+            )
+            .unwrap();
+        }
         for (index, point) in geometry.points.iter().enumerate().filter(|(index, point)| {
             point.construction == construction && visible_isolated_point(geometry, *index)
         }) {
@@ -185,11 +230,7 @@ pub fn dimensions(geometry: &Geometry, text_height: f64) -> Vec<(Position, Strin
         let mid = a.midpoint(b);
         let text = format!("{} {}", dimension_number(length), geometry.units);
         let normal = Position::new(edge.y / length, -edge.x / length);
-        let width = text.chars().count() as f64 * 0.65 * text_height;
-        let offset =
-            0.5 * (normal.x.abs() * width + normal.y.abs() * text_height) + 0.55 * text_height;
-        let label = Position::new(mid.x + offset * normal.x, mid.y + offset * normal.y);
-        labels.push((label, text));
+        labels.push((offset_label(mid, normal, &text, text_height), text));
     }
     for circle in geometry
         .circles
@@ -208,7 +249,20 @@ pub fn dimensions(geometry: &Geometry, text_height: f64) -> Vec<(Position, Strin
             ),
         ));
     }
+    for arc in visible_arcs(geometry) {
+        let mid = arc.point_at(geometry, 0.5);
+        let (y, x) = (arc.start_angle(geometry) + arc.sweep * 0.5).sin_cos();
+        let text = format!("R{} {}", dimension_number(arc.radius), geometry.units);
+        let label = offset_label(mid, Position::new(x, y), &text, text_height);
+        labels.push((label, text));
+    }
     labels
+}
+
+fn offset_label(mid: Position, normal: Position, text: &str, text_height: f64) -> Position {
+    let width = text.chars().count() as f64 * 0.65 * text_height;
+    let offset = 0.5 * (normal.x.abs() * width + normal.y.abs() * text_height) + 0.55 * text_height;
+    Position::new(mid.x + offset * normal.x, mid.y + offset * normal.y)
 }
 
 fn dimension_number(value: f64) -> String {
@@ -244,6 +298,7 @@ pub fn render_dxf(geometry: &Geometry) -> String {
     if visible_lines
         .clone()
         .any(|line| line.style == LineStyle::Dashed)
+        || visible_arcs(geometry).any(|arc| arc.style == LineStyle::Dashed)
     {
         let stroke = span.x.max(span.y).max(1e-6) * 0.003;
         let (dash, gap) = (5.0 * stroke, 4.0 * stroke);
@@ -294,6 +349,32 @@ pub fn render_dxf(geometry: &Geometry) -> String {
         ));
         coordinates(&mut dxf, circle.center, 10);
         writeln!(dxf, "40\n{}", circle.radius).unwrap();
+    }
+    for arc in visible_arcs(geometry) {
+        dxf.push_str(&entity(
+            "ARC",
+            "AcDbCircle",
+            layer(arc.construction),
+            arc.style,
+        ));
+        coordinates(&mut dxf, geometry.points[arc.center].position, 10);
+        let start = arc.start_angle(geometry);
+        let end = start + arc.sweep;
+        // DXF traverses counterclockwise around +Z. Exchange the endpoints for clockwise arcs.
+        let (start, end) = if arc.sweep < 0.0 {
+            (end, start)
+        } else {
+            (start, end)
+        };
+        let degrees = |angle: f64| angle.to_degrees().rem_euclid(360.0);
+        writeln!(
+            dxf,
+            "40\n{}\n100\nAcDbArc\n50\n{}\n51\n{}",
+            arc.radius,
+            degrees(start),
+            degrees(end)
+        )
+        .unwrap();
     }
     for (index, point) in geometry
         .points

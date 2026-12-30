@@ -90,6 +90,84 @@ fn cad_json_exports_planar_relations_and_profile_vertex_aliases() {
 }
 
 #[test]
+fn rounded_slot_exports_native_arcs_and_a_closed_cad_path() {
+    let source = include_str!("../examples/rounded-slot.geom");
+    let cad = run(&["export", "-", "--format", "cad-json"], source);
+    assert!(
+        cad.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cad.stderr)
+    );
+    let cad: Value = serde_json::from_slice(&cad.stdout).unwrap();
+    let geometry = &cad["geometry"];
+    let arcs = geometry["arcs"].as_array().unwrap();
+    assert_eq!(arcs.len(), 2);
+    for (arc, direction) in arcs.iter().zip([-1.0, 1.0]) {
+        assert!((arc["radius"].as_f64().unwrap() - 5.0).abs() < 1e-6);
+        assert!((arc["sweep"].as_f64().unwrap() - direction * std::f64::consts::PI).abs() < 1e-6);
+    }
+    assert_eq!(
+        geometry["profiles"],
+        json!([{
+            "boundary": {"kind": "path", "edges": [
+                {"kind": "line", "line": 0, "reversed": false},
+                {"kind": "arc", "arc": 0, "reversed": false},
+                {"kind": "line", "line": 1, "reversed": false},
+                {"kind": "arc", "arc": 1, "reversed": true}
+            ]},
+            "holes": []
+        }])
+    );
+    assert!(
+        cad["sketch"]["constraints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|constraint| {
+                constraint["kind"] == "planar"
+                    && constraint["operands"]["kind"] == "tangent"
+                    && constraint["operands"]["operands"]["contact"]
+                        == json!({"kind": "point", "index": 1})
+            })
+    );
+
+    let svg = run(&["export", "-", "--format", "svg"], source);
+    assert!(svg.status.success());
+    let svg = String::from_utf8(svg.stdout).unwrap();
+    for (name, clockwise) in [("Right", "1"), ("Left", "0")] {
+        let prefix = format!("<path id=\"{name}\" d=\"");
+        let (_, path) = svg.split_once(&prefix).unwrap();
+        let coordinates: Vec<_> = path.split_once('"').unwrap().0.split_whitespace().collect();
+        assert_eq!(coordinates[3], "A");
+        assert_eq!(coordinates[8], clockwise);
+    }
+    let dxf = run(&["export", "-", "--format", "dxf"], source);
+    assert!(dxf.status.success());
+    let dxf = String::from_utf8(dxf.stdout).unwrap();
+    assert_eq!(dxf.matches("\n0\nARC\n").count(), 2);
+    assert_eq!(dxf.matches("\n100\nAcDbArc\n50\n").count(), 2);
+
+    let request = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+        "name": "export_sketch", "arguments": {"source": source, "format": "cad-json"}
+    }});
+    let initialize = json!({"jsonrpc": "2.0", "id": "init", "method": "initialize", "params": {
+        "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "test", "version": "0.1"}
+    }});
+    let initialized = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+    let mcp = run(
+        &["mcp"],
+        &format!("{initialize}\n{initialized}\n{request}\n"),
+    );
+    assert!(mcp.status.success());
+    let stdout = String::from_utf8(mcp.stdout).unwrap();
+    let mcp: Value = serde_json::from_str(stdout.lines().last().unwrap()).unwrap();
+    assert_eq!(mcp["result"]["isError"], false);
+    let artifact: Value =
+        serde_json::from_str(mcp["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(artifact, cad);
+}
+
+#[test]
 fn mcp_initializes_lists_tools_and_calls_them_over_stdio() {
     let input = [
         json!({"jsonrpc": "2.0", "id": "init", "method": "initialize", "params": {

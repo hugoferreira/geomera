@@ -230,6 +230,38 @@ fn draw_geometry(painter: &Painter, geometry: &Geometry, transform: &Transform, 
             painter.line_segment([center - Vec2::Y * 4.0, center + Vec2::Y * 4.0], guide);
         }
     }
+    for arc in geometry
+        .arcs
+        .iter()
+        .filter(|arc| geometry.render.construction || !arc.construction)
+    {
+        // Keep the curve smooth on high-density displays at the current zoom.
+        let screen_radius = arc.radius * transform.scale;
+        let step = (1.0 - 0.15 / screen_radius).clamp(0.0, 1.0).acos() * 2.0;
+        let count = (arc.sweep.abs() / step).ceil().clamp(2.0, 4096.0) as u32;
+        let points: Vec<_> = (0..=count)
+            .map(|i| transform.to_screen(arc.point_at(geometry, f64::from(i) / f64::from(count))))
+            .collect();
+        if arc.construction || arc.style == LineStyle::Dashed {
+            painter.extend(egui::Shape::dashed_line(
+                &points,
+                stroke(arc.construction),
+                5.0,
+                4.0,
+            ));
+        } else {
+            painter.add(egui::Shape::line(points, outline));
+        }
+        if !arc.construction {
+            for endpoint in [arc.start, arc.end] {
+                painter.circle_filled(
+                    transform.to_screen(geometry.points[endpoint].position),
+                    2.75,
+                    outline.color,
+                );
+            }
+        }
+    }
     for (index, point) in geometry.points.iter().enumerate() {
         if geomera::visible_isolated_point(geometry, index) {
             painter.circle_filled(

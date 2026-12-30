@@ -1,27 +1,40 @@
 use super::*;
+use crate::arc_geometry::{angle_travel, point_on_circle};
+use std::f64::consts::{FRAC_PI_2, TAU};
 
 pub(crate) fn profiles(geometry: &Geometry, vertices: &[usize]) -> (Vec<Profile>, Vec<Diagnostic>) {
-    let ends = |line: &SolvedLine| [vertices[line.start], vertices[line.end]];
-    let mut adjacency = vec![Vec::new(); geometry.points.len()];
-    for (index, line) in geometry
+    let edges: Vec<_> = geometry
         .lines
         .iter()
         .enumerate()
         .filter(|(_, line)| !line.construction)
-    {
-        for vertex in ends(line) {
+        .map(|(line, _)| PathEdge::Line {
+            line,
+            reversed: false,
+        })
+        .chain(
+            geometry
+                .arcs
+                .iter()
+                .enumerate()
+                .filter(|(_, arc)| !arc.construction)
+                .map(|(arc, _)| PathEdge::Arc {
+                    arc,
+                    reversed: false,
+                }),
+        )
+        .collect();
+    let canonical_ends = |edge: &PathEdge| ends(geometry, edge).map(|point| vertices[point]);
+    let mut adjacency = vec![Vec::new(); geometry.points.len()];
+    for (index, edge) in edges.iter().enumerate() {
+        for vertex in canonical_ends(edge) {
             adjacency[vertex].push(index);
         }
     }
-    let mut seen = vec![false; geometry.lines.len()];
+    let mut seen = vec![false; edges.len()];
     let mut boundaries = Vec::new();
     let mut diagnostics = Vec::new();
-    for (index, line) in geometry
-        .lines
-        .iter()
-        .enumerate()
-        .filter(|(_, line)| !line.construction)
-    {
+    for (index, edge) in edges.iter().enumerate() {
         if seen[index] {
             continue;
         }
@@ -29,9 +42,8 @@ pub(crate) fn profiles(geometry: &Geometry, vertices: &[usize]) -> (Vec<Profile>
         seen[index] = true;
         let mut cursor = 0;
         let mut closed = true;
-        while let Some(&edge) = component.get(cursor) {
-            let edge = &geometry.lines[edge];
-            for vertex in ends(edge) {
+        while let Some(&member) = component.get(cursor) {
+            for vertex in canonical_ends(&edges[member]) {
                 closed &= adjacency[vertex].len() == 2;
                 for &neighbor in &adjacency[vertex] {
                     if !seen[neighbor] {
@@ -42,20 +54,21 @@ pub(crate) fn profiles(geometry: &Geometry, vertices: &[usize]) -> (Vec<Profile>
             }
             cursor += 1;
         }
-        if !closed || component.len() < 3 {
+        let curved = component
+            .iter()
+            .any(|&index| matches!(edges[index], PathEdge::Arc { .. }));
+        let (kind, name) = edge_name(geometry, edge);
+        if !closed || component.len() < if curved { 2 } else { 3 } {
             diagnostics.push(diagnostic(
                 "open_profile",
                 None,
-                format!(
-                    "line '{}' belongs to an open or branched component",
-                    line.name
-                ),
+                format!("{kind} '{name}' belongs to an open or branched component"),
             ));
             continue;
         }
-        let [start, end] = ends(line);
+        let [start, end] = canonical_ends(edge);
         let mut points = vec![start];
-        let mut lines = vec![index];
+        let mut path = vec![directed(edge, false)];
         let mut previous = index;
         let mut vertex = end;
         while vertex != start {
@@ -65,41 +78,62 @@ pub(crate) fn profiles(geometry: &Geometry, vertices: &[usize]) -> (Vec<Profile>
                 .copied()
                 .find(|&edge| edge != previous)
                 .expect("degree two");
-            lines.push(next);
-            let [a, b] = ends(&geometry.lines[next]);
-            vertex = if vertex == a { b } else { a };
+            let [a, b] = canonical_ends(&edges[next]);
+            let reversed = vertex != a;
+            path.push(directed(&edges[next], reversed));
+            vertex = if reversed { a } else { b };
             previous = next;
         }
-        let boundary = Boundary::Lines { points, lines };
-        let segments = segments(geometry, &boundary);
-        let intersection = segments.iter().enumerate().any(|(i, &(a, b))| {
-            segments.iter().enumerate().skip(i + 1).any(|(j, &(c, d))| {
+
+        let position = |vertex: usize| geometry.points[vertex].position;
+        let curves: Vec<_> = path
+            .iter()
+            .zip(points.iter().zip(points.iter().cycle().skip(1)))
+            .map(|(edge, (&a, &b))| match *edge {
+                PathEdge::Line { .. } => Curve::Segment(position(a), position(b)),
+                PathEdge::Arc { arc, reversed } => {
+                    Curve::Round(Round::arc(geometry, &geometry.arcs[arc], reversed))
+                }
+            })
+            .collect();
+        let intersection = curves.iter().enumerate().any(|(i, &left)| {
+            curves.iter().enumerate().skip(i + 1).any(|(j, &right)| {
+                let mut joints = [Position::new(0.0, 0.0); 2];
+                let mut count = 0;
                 if j == i + 1 {
-                    return overlaps_at_joint(a, b, d);
+                    joints[count] = position(points[j]);
+                    count += 1;
                 }
-                if i == 0 && j == segments.len() - 1 {
-                    return overlaps_at_joint(c, d, b);
+                if i == 0 && j == points.len() - 1 {
+                    joints[count] = position(points[0]);
+                    count += 1;
                 }
-                segments_touch(a, b, c, d)
+                touches(left, right, &joints[..count])
             })
         });
-        let origin = segments[0].0;
-        let twice_area: f64 = segments
-            .iter()
-            .map(|&(a, b)| a.minus(origin).cross(b.minus(origin)))
-            .sum();
+        let origin = position(start);
+        let twice_area: f64 = curves.iter().map(|curve| curve.twice_area(origin)).sum();
         if intersection || twice_area.abs() <= f64::EPSILON {
             diagnostics.push(diagnostic(
                 "invalid_profile",
                 None,
-                format!(
-                    "loop through '{}' intersects itself or has zero area",
-                    line.name
-                ),
+                format!("loop through '{name}' intersects itself or has zero area"),
             ));
-        } else {
-            boundaries.push(boundary);
+            continue;
         }
+        let boundary = if curved {
+            Boundary::Path { edges: path }
+        } else {
+            let lines = path
+                .iter()
+                .map(|edge| match *edge {
+                    PathEdge::Line { line, .. } => line,
+                    PathEdge::Arc { .. } => unreachable!("linear path"),
+                })
+                .collect();
+            Boundary::Lines { points, lines }
+        };
+        boundaries.push((boundary, curves));
     }
     boundaries.extend(
         geometry
@@ -107,14 +141,20 @@ pub(crate) fn profiles(geometry: &Geometry, vertices: &[usize]) -> (Vec<Profile>
             .iter()
             .enumerate()
             .filter(|(_, circle)| !circle.construction)
-            .map(|(circle, _)| Boundary::Circle { circle }),
+            .map(|(circle, entity)| {
+                let curve = Round::circle(entity.center, entity.radius);
+                (Boundary::Circle { circle }, vec![Curve::Round(curve)])
+            }),
     );
 
     let mut excluded = vec![false; boundaries.len()];
     let mut contains = vec![vec![false; boundaries.len()]; boundaries.len()];
     for (i, a) in boundaries.iter().enumerate() {
         for (j, b) in boundaries.iter().enumerate().skip(i + 1) {
-            if boundaries_touch(geometry, a, b) {
+            if a.1
+                .iter()
+                .any(|&edge| b.1.iter().any(|&other| touches(edge, other, &[])))
+            {
                 excluded[i] = true;
                 excluded[j] = true;
                 diagnostics.push(diagnostic(
@@ -122,13 +162,13 @@ pub(crate) fn profiles(geometry: &Geometry, vertices: &[usize]) -> (Vec<Profile>
                     None,
                     format!(
                         "boundaries '{}' and '{}' touch or cross",
-                        name(geometry, a),
-                        name(geometry, b)
+                        name(geometry, &a.0),
+                        name(geometry, &b.0)
                     ),
                 ));
             } else {
-                contains[i][j] = inside(geometry, a, sample(geometry, b));
-                contains[j][i] = inside(geometry, b, sample(geometry, a));
+                contains[i][j] = inside(&a.1, b.1[0].sample());
+                contains[j][i] = inside(&b.1, a.1[0].sample());
             }
         }
     }
@@ -153,10 +193,10 @@ pub(crate) fn profiles(geometry: &Geometry, vertices: &[usize]) -> (Vec<Profile>
                 .iter()
                 .enumerate()
                 .filter(|(_, parent)| **parent == Some(index))
-                .map(|(hole, _)| boundaries[hole].clone())
+                .map(|(hole, _)| boundaries[hole].0.clone())
                 .collect();
             profiles.push(Profile {
-                boundary: boundary.clone(),
+                boundary: boundary.0.clone(),
                 holes,
             });
         }
@@ -164,81 +204,248 @@ pub(crate) fn profiles(geometry: &Geometry, vertices: &[usize]) -> (Vec<Profile>
     (profiles, diagnostics)
 }
 
+fn edge_name<'a>(geometry: &'a Geometry, edge: &PathEdge) -> (&'static str, &'a str) {
+    match *edge {
+        PathEdge::Line { line, .. } => ("line", &geometry.lines[line].name),
+        PathEdge::Arc { arc, .. } => ("arc", &geometry.arcs[arc].name),
+    }
+}
+
 fn name<'a>(geometry: &'a Geometry, boundary: &Boundary) -> &'a str {
     match boundary {
         Boundary::Lines { lines, .. } => &geometry.lines[lines[0]].name,
+        Boundary::Path { edges } => edge_name(geometry, &edges[0]).1,
         Boundary::Circle { circle } => &geometry.circles[*circle].name,
     }
 }
 
-fn sample(geometry: &Geometry, boundary: &Boundary) -> Position {
-    match boundary {
-        Boundary::Lines { points, .. } => geometry.points[points[0]].position,
-        Boundary::Circle { circle } => {
-            let circle = &geometry.circles[*circle];
-            Position::new(circle.center.x + circle.radius, circle.center.y)
+fn ends(geometry: &Geometry, edge: &PathEdge) -> [usize; 2] {
+    match *edge {
+        PathEdge::Line { line, .. } => [geometry.lines[line].start, geometry.lines[line].end],
+        PathEdge::Arc { arc, .. } => [geometry.arcs[arc].start, geometry.arcs[arc].end],
+    }
+}
+
+fn directed(edge: &PathEdge, reversed: bool) -> PathEdge {
+    match *edge {
+        PathEdge::Line { line, .. } => PathEdge::Line { line, reversed },
+        PathEdge::Arc { arc, .. } => PathEdge::Arc { arc, reversed },
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Curve {
+    Segment(Position, Position),
+    Round(Round),
+}
+
+#[derive(Clone, Copy)]
+struct Round {
+    center: Position,
+    radius: f64,
+    start: f64,
+    sweep: f64,
+    endpoints: [Position; 2],
+}
+
+impl Round {
+    fn arc(geometry: &Geometry, arc: &SolvedArc, reversed: bool) -> Self {
+        let mut start = arc.start_angle(geometry);
+        let mut sweep = arc.sweep;
+        let mut endpoints = [arc.start, arc.end].map(|index| geometry.points[index].position);
+        if reversed {
+            start += sweep;
+            sweep = -sweep;
+            endpoints.reverse();
+        }
+        Self {
+            center: geometry.points[arc.center].position,
+            radius: arc.radius,
+            start,
+            sweep,
+            endpoints,
+        }
+    }
+
+    fn circle(center: Position, radius: f64) -> Self {
+        Self {
+            center,
+            radius,
+            start: 0.0,
+            sweep: TAU,
+            endpoints: [point_on_circle(center, radius, 0.0); 2],
+        }
+    }
+
+    fn at(self, travel: f64) -> Position {
+        point_on_circle(
+            self.center,
+            self.radius,
+            self.start + travel * self.sweep.signum(),
+        )
+    }
+
+    fn covers(self, point: Position, tolerance: f64) -> bool {
+        let radial = point.minus(self.center);
+        let travel = angle_travel(self.start, self.sweep, radial.y.atan2(radial.x));
+        let angular = tolerance / self.radius;
+        travel <= self.sweep.abs() + angular || travel >= TAU - angular
+    }
+
+    fn crossings(self, point: Position) -> usize {
+        let sweep = self.sweep.abs();
+        let mut cuts = [0.0, sweep, sweep, sweep];
+        for (slot, angle) in cuts[2..].iter_mut().zip([FRAC_PI_2, -FRAC_PI_2]) {
+            *slot = angle_travel(self.start, self.sweep, angle).min(sweep);
+        }
+        cuts.sort_by(f64::total_cmp);
+        let vertical = point.y - self.center.y;
+        let radial_x = ((self.radius - vertical.abs()) * (self.radius + vertical.abs()))
+            .max(0.0)
+            .sqrt();
+        cuts.windows(2)
+            .filter(|pair| {
+                let [lo, hi] = [pair[0], pair[1]];
+                let a = if lo == 0.0 {
+                    self.endpoints[0]
+                } else {
+                    self.at(lo)
+                };
+                let b = if hi == sweep {
+                    self.endpoints[1]
+                } else {
+                    self.at(hi)
+                };
+                let middle = self.start + ((lo + hi) * 0.5) * self.sweep.signum();
+                lo < hi
+                    && (a.y > point.y) != (b.y > point.y)
+                    && point.x < self.center.x + radial_x.copysign(middle.cos())
+            })
+            .count()
+    }
+}
+
+impl Curve {
+    fn sample(self) -> Position {
+        match self {
+            Self::Segment(a, _) => a,
+            Self::Round(round) => round.endpoints[0],
+        }
+    }
+
+    fn size(self) -> f64 {
+        match self {
+            Self::Segment(a, b) => b.minus(a).norm(),
+            Self::Round(round) => round.radius,
+        }
+    }
+
+    fn twice_area(self, origin: Position) -> f64 {
+        match self {
+            Self::Segment(a, b) => a.minus(origin).cross(b.minus(origin)),
+            Self::Round(round) => {
+                let [a, b] = round.endpoints.map(|point| point.minus(origin));
+                a.cross(b) + round.radius.powi(2) * (round.sweep - round.sweep.sin())
+            }
         }
     }
 }
 
-fn segments(geometry: &Geometry, boundary: &Boundary) -> Vec<(Position, Position)> {
-    match boundary {
-        Boundary::Lines { points, .. } => points
+fn inside(boundary: &[Curve], point: Position) -> bool {
+    let crossings: usize = boundary
+        .iter()
+        .map(|&edge| match edge {
+            Curve::Segment(a, b) => usize::from(
+                (a.y > point.y) != (b.y > point.y)
+                    && point.x < a.x + (b.x - a.x) * (point.y - a.y) / (b.y - a.y),
+            ),
+            Curve::Round(round) => round.crossings(point),
+        })
+        .sum();
+    crossings % 2 == 1
+}
+
+fn touches(a: Curve, b: Curve, joints: &[Position]) -> bool {
+    let tolerance = 1e-8 * a.size().max(b.size());
+    let unexpected = |p: Position| {
+        !joints
             .iter()
-            .zip(points.iter().cycle().skip(1))
-            .map(|(&a, &b)| (geometry.points[a].position, geometry.points[b].position))
-            .collect(),
-        Boundary::Circle { .. } => Vec::new(),
-    }
-}
-
-fn inside(geometry: &Geometry, boundary: &Boundary, point: Position) -> bool {
-    match boundary {
-        Boundary::Lines { .. } => {
-            segments(geometry, boundary)
-                .into_iter()
-                .filter(|&(a, b)| {
-                    (a.y > point.y) != (b.y > point.y)
-                        && point.x < a.x + (b.x - a.x) * (point.y - a.y) / (b.y - a.y)
-                })
-                .count()
-                % 2
-                == 1
-        }
-        Boundary::Circle { circle } => {
-            let circle = &geometry.circles[*circle];
-            point.minus(circle.center).norm() < circle.radius
-        }
-    }
-}
-
-fn boundaries_touch(geometry: &Geometry, a: &Boundary, b: &Boundary) -> bool {
+            .any(|&joint| p.minus(joint).norm() <= tolerance)
+    };
     match (a, b) {
-        (Boundary::Circle { circle: a }, Boundary::Circle { circle: b }) => {
-            let (a, b) = (&geometry.circles[*a], &geometry.circles[*b]);
-            let distance = a.center.minus(b.center).norm();
-            let tolerance = 1e-8 * a.radius.max(b.radius);
-            distance <= a.radius + b.radius + tolerance
-                && distance >= (a.radius - b.radius).abs() - tolerance
+        (Curve::Segment(a, b), Curve::Segment(c, d)) => {
+            let side = |p: Position, q: Position, r: Position| q.minus(p).cross(r.minus(p));
+            let opposite = |x: f64, y: f64| (x > 0.0 && y < 0.0) || (x < 0.0 && y > 0.0);
+            if opposite(side(a, b, c), side(a, b, d)) && opposite(side(c, d, a), side(c, d, b)) {
+                return true;
+            }
+            [a, b, a.midpoint(b)]
+                .into_iter()
+                .any(|p| unexpected(p) && distance_to_segment(p, c, d) <= tolerance)
+                || [c, d]
+                    .into_iter()
+                    .any(|p| unexpected(p) && distance_to_segment(p, a, b) <= tolerance)
         }
-        (Boundary::Circle { circle }, polygon) | (polygon, Boundary::Circle { circle }) => {
-            let circle = &geometry.circles[*circle];
-            let tolerance = 1e-8 * circle.radius;
-            segments(geometry, polygon).into_iter().any(|(a, b)| {
-                distance_to_segment(circle.center, a, b) <= circle.radius + tolerance
-                    && a.minus(circle.center)
-                        .norm()
-                        .max(b.minus(circle.center).norm())
-                        >= circle.radius - tolerance
+        (Curve::Segment(a, b), Curve::Round(round))
+        | (Curve::Round(round), Curve::Segment(a, b)) => {
+            let edge = b.minus(a);
+            let length = edge.norm();
+            let unit = Position::new(edge.x / length, edge.y / length);
+            let center = round.center.minus(a);
+            let projection = unit.dot(center);
+            let distance = unit.cross(center).abs();
+            offsets(round.radius, distance, tolerance).is_some_and(|offsets| {
+                offsets.into_iter().any(|offset| {
+                    let t = projection + offset;
+                    let p = Position::new(a.x + unit.x * t, a.y + unit.y * t);
+                    t >= -tolerance
+                        && t <= length + tolerance
+                        && round.covers(p, tolerance)
+                        && unexpected(p)
+                })
             })
         }
-        _ => {
-            let other = segments(geometry, b);
-            segments(geometry, a)
-                .into_iter()
-                .any(|(a, b)| other.iter().any(|&(c, d)| segments_touch(a, b, c, d)))
+        (Curve::Round(a), Curve::Round(b)) => {
+            let delta = b.center.minus(a.center);
+            let distance = delta.norm();
+            if distance <= tolerance {
+                return (a.radius - b.radius).abs() <= tolerance
+                    && ([a.endpoints[0], a.endpoints[1], a.at(a.sweep.abs() / 2.0)]
+                        .into_iter()
+                        .any(|p| unexpected(p) && b.covers(p, tolerance))
+                        || [b.endpoints[0], b.endpoints[1], b.at(b.sweep.abs() / 2.0)]
+                            .into_iter()
+                            .any(|p| unexpected(p) && a.covers(p, tolerance)));
+            }
+            if distance > a.radius + b.radius + tolerance
+                || distance < (a.radius - b.radius).abs() - tolerance
+            {
+                return false;
+            }
+            let unit = Position::new(delta.x / distance, delta.y / distance);
+            let along = 0.5 * (distance + (a.radius - b.radius) * (a.radius + b.radius) / distance);
+            let base = Position::new(a.center.x + unit.x * along, a.center.y + unit.y * along);
+            offsets(a.radius, along.abs(), tolerance).is_some_and(|offsets| {
+                offsets.into_iter().any(|offset| {
+                    let p = Position::new(base.x - unit.y * offset, base.y + unit.x * offset);
+                    unexpected(p) && a.covers(p, tolerance) && b.covers(p, tolerance)
+                })
+            })
         }
     }
+}
+
+fn offsets(radius: f64, distance: f64, tolerance: f64) -> Option<[f64; 2]> {
+    let gap = radius - distance;
+    if gap < -tolerance {
+        return None;
+    }
+    let offset = if gap <= tolerance {
+        0.0
+    } else {
+        (gap * (radius + distance)).sqrt()
+    };
+    Some([-offset, offset])
 }
 
 fn distance_to_segment(point: Position, a: Position, b: Position) -> f64 {
@@ -246,28 +453,4 @@ fn distance_to_segment(point: Position, a: Position, b: Position) -> f64 {
     let offset = point.minus(a);
     let t = (edge.dot(offset) / edge.dot(edge)).clamp(0.0, 1.0);
     offset.minus(Position::new(t * edge.x, t * edge.y)).norm()
-}
-
-fn overlaps_at_joint(a: Position, joint: Position, b: Position) -> bool {
-    let a = a.minus(joint);
-    let b = b.minus(joint);
-    a.dot(b) > 0.0 && a.cross(b).abs() <= 1e-8 * a.norm() * b.norm()
-}
-
-fn segments_touch(a: Position, b: Position, c: Position, d: Position) -> bool {
-    let side = |p: Position, q: Position, r: Position| q.minus(p).cross(r.minus(p));
-    let tolerance = 1e-8 * b.minus(a).norm().max(d.minus(c).norm());
-    if [
-        distance_to_segment(a, c, d),
-        distance_to_segment(b, c, d),
-        distance_to_segment(c, a, b),
-        distance_to_segment(d, a, b),
-    ]
-    .into_iter()
-    .any(|distance| distance <= tolerance)
-    {
-        return true;
-    }
-    let opposite = |a: f64, b: f64| (a > 0.0 && b < 0.0) || (a < 0.0 && b > 0.0);
-    opposite(side(a, b, c), side(a, b, d)) && opposite(side(c, d, a), side(c, d, b))
 }

@@ -1,5 +1,6 @@
 use super::*;
 use planar::PointRef;
+use std::borrow::Cow;
 
 const FEASIBILITY: f64 = 1e-9;
 
@@ -45,7 +46,7 @@ struct Graph<'a> {
 }
 
 struct Edge<'a> {
-    constraint: &'a Constraint,
+    constraint: Cow<'a, Constraint>,
     parameters: Vec<usize>,
 }
 
@@ -63,14 +64,45 @@ impl<'a> Graph<'a> {
                 _ => None,
             })
             .collect();
+        if dimensions.is_empty() && !sketch.arcs.is_empty() {
+            let mut locked = vec![None; vertices.len()];
+            locked[vertices[PointRef::Origin.slot(sketch)]] = Some(Position::new(0.0, 0.0));
+            for (point, position) in sketch
+                .constraints
+                .iter()
+                .filter(|constraint| !constraint.soft)
+                .flat_map(|constraint| constraint.relation.point_locks())
+            {
+                locked[vertices[point.slot(sketch)]] = Some(position);
+            }
+            for arc in &sketch.arcs {
+                let [start, end, center] =
+                    [arc.start, arc.end, arc.center].map(|point| locked[vertices[point]]);
+                if let Some(center) = center {
+                    dimensions.extend(
+                        [start, end]
+                            .into_iter()
+                            .flatten()
+                            .map(|endpoint| endpoint.minus(center).norm())
+                            .filter(|radius| *radius > 1e-9),
+                    );
+                }
+            }
+        }
         dimensions.sort_by(f64::total_cmp);
         let scale = dimensions
             .get(dimensions.len() / 2)
             .copied()
             .unwrap_or(20.0);
-        let edges = sketch
-            .constraints
-            .iter()
+        let intrinsic = sketch.arcs.iter().enumerate().map(|(index, arc)| {
+            Cow::Owned(Constraint {
+                line: arc.source_line,
+                soft: false,
+                relation: Relation::Planar(Planar::CircularArc(index)),
+            })
+        });
+        let edges = intrinsic
+            .chain(sketch.constraints.iter().map(Cow::Borrowed))
             .map(|constraint| {
                 let point = |index| [2 * index, 2 * index + 1];
                 let line = |index: usize| {
@@ -248,6 +280,19 @@ impl<'a> Graph<'a> {
             })
             && (0..self.sketch.circles.len())
                 .all(|index| x[self.sketch.circle_offset(index) + 2] * self.scale > 1e-9)
+            && self.sketch.arcs.iter().all(|arc| {
+                let start = position(x, 2 * arc.start);
+                let end = position(x, 2 * arc.end);
+                let center = position(x, 2 * arc.center);
+                let from = start.minus(center);
+                let to = end.minus(center);
+                let sweep = arc.direction.angle(from, to);
+                sweep > 0.0
+                    && sweep < std::f64::consts::TAU
+                    && [from, to, end.minus(start)]
+                        .iter()
+                        .all(|offset| offset.norm() * self.scale > 1e-9)
+            })
             && self
                 .edges
                 .iter()
@@ -303,6 +348,25 @@ impl<'a> Graph<'a> {
                         construction: entity.construction,
                         center: coordinate(offset),
                         radius: x[offset + 2] * self.scale,
+                    }
+                })
+                .collect(),
+            arcs: sketch
+                .arcs
+                .iter()
+                .map(|arc| {
+                    let center = position(x, 2 * arc.center);
+                    let from = position(x, 2 * arc.start).minus(center);
+                    let to = position(x, 2 * arc.end).minus(center);
+                    SolvedArc {
+                        name: arc.declaration.name.clone(),
+                        start: arc.start,
+                        end: arc.end,
+                        center: arc.center,
+                        radius: from.norm() * self.scale,
+                        sweep: arc.direction.sign() * arc.direction.angle(from, to),
+                        construction: arc.declaration.construction,
+                        style: arc.style,
                     }
                 })
                 .collect(),
@@ -529,6 +593,16 @@ fn contradiction(sketch: &Sketch, vertices: &[usize]) -> Option<Diagnostic> {
             ));
         }
     }
+    for arc in &sketch.arcs {
+        let [start, end, center] = [arc.start, arc.end, arc.center].map(|index| vertices[index]);
+        if start == end || start == center || end == center {
+            return Some(diagnostic(
+                "inconsistent",
+                Some(arc.source_line),
+                format!("coincidence collapses arc '{}'", arc.declaration.name),
+            ));
+        }
+    }
     let origin = PointRef::Origin.slot(sketch);
     let mut fixed = vec![None; vertices.len()];
     fixed[vertices[origin]] = Some((Position::new(0.0, 0.0), None));
@@ -575,6 +649,7 @@ fn contradiction(sketch: &Sketch, vertices: &[usize]) -> Option<Diagnostic> {
                 (Parallel(a, b), Perpendicular(c, d)) | (Perpendicular(c, d), Parallel(a, b)) => {
                     (a == c && b == d) || (a == d && b == c)
                 }
+                (Planar(a), Planar(b)) => a.contradicts(b),
                 _ => false,
             };
             if conflicts {
@@ -593,6 +668,29 @@ fn contradiction(sketch: &Sketch, vertices: &[usize]) -> Option<Diagnostic> {
             ));
         }
         earlier.push(current);
+    }
+    for arc in &sketch.arcs {
+        let [Some((start, _)), Some((end, _)), Some((center, _))] =
+            [arc.start, arc.end, arc.center].map(|index| fixed[vertices[index]])
+        else {
+            continue;
+        };
+        let a = start.minus(center).norm();
+        let b = end.minus(center).norm();
+        let sweep = arc.direction.angle(start.minus(center), end.minus(center));
+        if a <= 1e-9
+            || b <= 1e-9
+            || start.minus(end).norm() <= 1e-9
+            || sweep <= 0.0
+            || sweep >= std::f64::consts::TAU
+            || (a - b).abs() > 1e-8 * a.max(b).max(1.0)
+        {
+            return Some(diagnostic(
+                "inconsistent",
+                Some(arc.source_line),
+                format!("fixed points do not form arc '{}'", arc.declaration.name),
+            ));
+        }
     }
     None
 }

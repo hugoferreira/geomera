@@ -7,12 +7,18 @@ geometry before it reaches an exporter or the editor.
 
 ## Search
 
-The solver normalizes coordinates by the median stated hard dimension, using
-20 sketch units when the source has no hard dimension. It uses damped nonlinear
+The solver normalizes coordinates by the median stated hard dimension. When
+the source has no hard dimension, it uses the median radius inferred from
+fixed arc centers and endpoints, or 20 sketch units if none are available.
+It uses damped nonlinear
 least squares with local finite differences and up to eight deterministic
 initial configurations. A candidate must pass each hard constraint within
 a normalized residual of `1e-9`. Parallel and perpendicular residuals use
 normalized directions. Zero-length lines and zero-radius circles are rejected.
+An arc adds an intrinsic hard equality for the distances from both endpoints
+to the center. Its three points must occupy distinct positions. Bounded arc
+incidence and contact also check that the relevant direction falls within the
+chosen sweep.
 
 For soft constraints, the solver tries progressively smaller preference weights,
 then repairs the candidate against hard constraints. It ranks feasible candidates
@@ -45,7 +51,7 @@ row at the selected geometry in source order.
 ## Topology
 
 The library uses shared endpoint identities and explicit hard coincidence to
-find closed chains of lines. Distinct entities retain their source identities.
+find closed chains of lines and circular arcs. Distinct entities retain their source identities.
 Coincident endpoint classes use the earliest declared point as the boundary
 vertex. Two endpoints that merely solve to the same coordinates remain distinct.
 A component with open ends or branches can still be drawn, with a diagnostic
@@ -54,6 +60,6 @@ intersecting boundaries, self-intersecting chains, and zero-area loops produce
 diagnostics.
 
 Nesting alternates between profile and hole. A boundary inside a hole starts
-a new profile. Construction lines and circles are excluded from topology even
+a new profile. Construction lines, circles, and arcs are excluded from topology even
 when visible. Profiles express connectivity and containment for downstream CAD
 consumers. SVG and DXF draw the individual entities and dimension labels.

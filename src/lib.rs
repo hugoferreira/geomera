@@ -1,4 +1,5 @@
 //! Parse, solve, inspect and render a Geomera sketch.
+mod arc_geometry;
 mod export;
 mod parser;
 mod planar;
@@ -114,6 +115,8 @@ pub struct Sketch {
     points: Vec<Declaration>,
     lines: Vec<Line>,
     circles: Vec<Declaration>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    arcs: Vec<Arc>,
     constraints: Vec<Constraint>,
     render: RenderOptions,
 }
@@ -147,7 +150,40 @@ struct Line {
     style: LineStyle,
 }
 
-/// Stroke styling for a line, independent of its construction status.
+#[derive(Debug, Clone, Serialize)]
+struct Arc {
+    #[serde(skip_serializing)]
+    source_line: usize,
+    declaration: Declaration,
+    start: usize,
+    end: usize,
+    center: usize,
+    direction: ArcDirection,
+    #[serde(skip_serializing_if = "LineStyle::is_default")]
+    style: LineStyle,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ArcDirection {
+    Counterclockwise,
+    Clockwise,
+}
+
+impl ArcDirection {
+    fn sign(self) -> f64 {
+        match self {
+            Self::Counterclockwise => 1.0,
+            Self::Clockwise => -1.0,
+        }
+    }
+
+    fn angle(self, from: Position, to: Position) -> f64 {
+        (self.sign() * from.cross(to).atan2(from.dot(to))).rem_euclid(std::f64::consts::TAU)
+    }
+}
+
+/// Stroke styling for a line or arc, independent of its construction status.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LineStyle {
@@ -255,6 +291,20 @@ pub struct SolvedCircle {
     pub construction: bool,
 }
 
+/// A circular arc over three named points, with sweep in radians in the y-up plane.
+#[derive(Debug, Clone, Serialize)]
+pub struct SolvedArc {
+    pub name: String,
+    pub start: usize,
+    pub end: usize,
+    pub center: usize,
+    pub radius: f64,
+    pub sweep: f64,
+    pub construction: bool,
+    #[serde(skip_serializing_if = "LineStyle::is_default")]
+    pub style: LineStyle,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Boundary {
@@ -265,6 +315,16 @@ pub enum Boundary {
     Circle {
         circle: usize,
     },
+    Path {
+        edges: Vec<PathEdge>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PathEdge {
+    Line { line: usize, reversed: bool },
+    Arc { arc: usize, reversed: bool },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -280,6 +340,8 @@ pub struct Geometry {
     pub points: Vec<SolvedPoint>,
     pub lines: Vec<SolvedLine>,
     pub circles: Vec<SolvedCircle>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub arcs: Vec<SolvedArc>,
     pub profiles: Vec<Profile>,
     /// Maps point indices to profile vertices. An empty map means identity.
     #[serde(skip_serializing_if = "Vec::is_empty")]
