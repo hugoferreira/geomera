@@ -9,9 +9,9 @@
    [ADR 0006](adr/0006-planar-sketch-constraint-coverage.md).
 3. Validate a first CAD adapter by importing the bracket, editing a dimension
    in the destination application, and checking its behavior after re-solving.
-4. Explore Markdown embedding using the same source and SVG output. Add
-   direct geometry manipulation when source updates can preserve constraints
-   and sketch intent.
+4. Explore Markdown embedding using the same source and SVG output. See
+   [ADR 0007](adr/0007-linked-source-and-canvas-editing.md) for linked
+   selection and direct geometry editing in the desktop editor.
 
 See [ADR 0002](adr/0002-sampled-constraint-solver.md) for the current solver
 boundary and backend alternatives, and [ADR 0003](adr/0003-profile-topology-and-cad-exchange.md)

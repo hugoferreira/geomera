@@ -1,0 +1,131 @@
+# 0007 Linked source and canvas editing
+
+## Status
+
+Proposed.
+
+Implementation pending.
+
+## Context
+
+The desktop editor solves sketch source in the background and displays the
+selected solution branch in a passive preview. Canvas
+dimension labels currently show computed measurements, so the label needs
+a source link to identify an editable driving dimension.
+[Editor and preview architecture](0004-local-mcp-and-editor-interfaces.md) ·
+[Source editor](0005-egui-pop-source-editor.md) ·
+[Render options](../language.md#rendering)
+
+## Decision
+
+Keep sketch source in `EditorState` as the single editable document. The
+canvas reads geometry from the selected solution branch and sends explicit
+text edits back through the source editor. Use the existing sketch syntax
+and keep the edits local to the values the author chose.
+[Sketch language design principles](../language.md#design-principles)
+
+### Selection and overlays
+
+Have the library's parser associate typed entities, point references,
+constraints, and numeric operands with exact source ranges as it resolves
+them. The desktop editor uses those ranges and the solve result from the
+same source revision. It converts byte ranges to editor cursor positions,
+including after multibyte text. The map belongs to the preview and needs
+no change to exported CAD sketch JSON.
+
+- Clicking a point highlights it on the canvas and reveals and highlights
+  its name in the declaration, including when several points share a
+  declaration. Clicking a driving-dimension label or a constraint icon
+  reveals the corresponding value or statement. Keep pointer selection
+  distinct from panning and make coincident point identities selectable.
+- Moving the cursor in the source highlights the entity or point reference
+  under it. A dimension value highlights its annotation and the measured
+  geometry. A constraint keyword or statement selection highlights the
+  constraint and its operands. Use the most specific mapped range under
+  the cursor, and clear the canvas highlight when the cursor moves outside
+  mapped text.
+- Derive constraint icons from the typed relations and solved operands.
+  Give each icon a readable name and an action to reveal its statement.
+  Provide an all-constraints toggle and filters by relation kind and
+  hard or soft constraint. Filters control the canvas overlay. Source
+  selection can still highlight the operands of a filtered constraint.
+  Keep overlapping annotations individually selectable.
+
+Source links use typed source identities, including for coincident points
+that share a profile vertex. When edits make the preview stale, it may
+remain visible with an updating indication. Start a canvas edit only when
+matching source ranges and feasible geometry are available.
+
+### Direct edits
+
+- Drag a point with an existing, unambiguous numeric position target to
+  update that target as the pointer moves in sketch coordinates. A
+  coordinate pair can change both axes. Separate coordinate locks edit
+  their own axes. Use the existing hard or soft assignments and preserve their
+  mode. Show the current solved position or diagnostics alongside the
+  requested position. Values in a rigid group's reference pose, the
+  `origin` keyword, and coordinates inferred from relationships are
+  read-only for dragging.
+  Where several constraints supply a target for the same axis, surface
+  the ambiguity and link to their source.
+- Activate a driving-dimension label on the canvas to edit the literal
+  target in sketch units or degrees, using the relation's existing sign
+  convention. Distinguish the target from the measured value and show the
+  source link. Where several constraints measure the same geometry, let
+  the author choose the specific dimension. Computed labels, reference
+  dimensions, and expression-derived targets are read-only on the canvas.
+- Make each completed drag or dimension edit one source undo operation.
+  Escape restores the text from the start of a drag or closes a dimension
+  edit. Apply replacements to the owned numeric ranges and preserve
+  surrounding formatting and comments. Validate literal input through
+  the same rules as source editing. A valid text edit that makes the sketch
+  infeasible remains in the buffer with the usual diagnostics and undo.
+
+Run drag and dimension solves off the UI thread. Coalesce drag updates and
+track the gesture's numeric ranges through its own replacements so the
+pointer can keep moving while the solver runs. Invalidate the gesture if
+an unrelated edit changes its source revision. Publish results only for
+the active document and current revision. A result requested during a
+drag also carries its gesture identity. Canvas edits use the normal
+dirty status and save workflow.
+
+## Consequences
+
+The parser supplies source identity and edit ranges. The desktop editor
+owns hit testing, overlay layout, filtering, and source edit transactions.
+Precision of the source map determines which interactions are available.
+Live drag updates need a grouped transaction in the text editor. The
+current egui-pop version records each external edit as a separate undo
+entry, so the widget integration must provide a way to show provisional
+replacements and record them together on release.
+Changing a value re-solves its relations, so moving one point or editing one
+dimension can move other geometry. A drag gives authors direct access to
+position targets already recorded in the sketch.
+
+## Verification
+
+Implementation checks are pending.
+
+- Select the middle point of `point A, B, C` on the canvas and verify that
+  only `B` is highlighted in source. Move the cursor over a point reference,
+  a dimension value, and a constraint keyword and check their corresponding
+  canvas highlights. Repeat near a multibyte comment and with distinct
+  coincident points.
+- Drag a point with `A = (5, 10)` and with a single-axis assignment such as
+  `A.x = 5`. Confirm that only eligible numbers change during the gesture.
+  Check Escape, one-step undo and redo, a computed point, ambiguous targets,
+  and a subsequent save through the normal editor command.
+- Open the bracket and edit `length AB = 80` through its canvas label.
+  Check that the literal changes and the new solve updates the drawing.
+  Check a signed dimension, invalid input, an infeasible edit that
+  publishes diagnostics, and a read-only computed label.
+  [Bracket example](../../examples/bracket.geom)
+- Toggle constraint icons and filter by relation kind and hard or soft
+  mode. Select a filtered constraint from source and verify its operand
+  highlight. Check overlapping icons and dimension labels at several zoom
+  levels.
+- Interleave an in-flight solve with a drag, a text edit, an undo, and
+  a document change. Verify that results and edit ranges from older
+  revisions cannot affect the active document. Run
+  `cargo test --locked --all-features` and exercise the interactions
+  in the desktop editor.
