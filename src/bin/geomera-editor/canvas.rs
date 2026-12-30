@@ -1,5 +1,6 @@
 use crate::{
     constraint_overlay::{self, Overlay},
+    grid::{Grid, Shape as GridShape},
     links::CanvasSelection,
     point_drag,
 };
@@ -22,7 +23,7 @@ pub(super) enum Pick {
         point: usize,
         start: Position,
         target: Position,
-        digits: usize,
+        precision: point_drag::Precision,
         finished: bool,
     },
     CancelPointDrag,
@@ -53,6 +54,8 @@ pub(super) struct View {
     pan: Vec2,
     pub(super) grid: GridMode,
     pub(super) grid_opacity: u8,
+    pub(super) grid_shape: GridShape,
+    pub(super) snap_while_dragging: bool,
     pub(super) constraints: Overlay,
     point_gesture: Option<PointGesture>,
     position_menu: Option<usize>,
@@ -66,6 +69,8 @@ impl Default for View {
             pan: Vec2::ZERO,
             grid: GridMode::default(),
             grid_opacity: 50,
+            grid_shape: GridShape::default(),
+            snap_while_dragging: false,
             constraints: Overlay::default(),
             point_gesture: None,
             position_menu: None,
@@ -142,6 +147,11 @@ impl View {
                 || self.transform(rect, geometry),
                 |gesture| gesture.transform,
             );
+            let grid = self
+                .point_gesture
+                .as_ref()
+                .and_then(|gesture| gesture.snap)
+                .unwrap_or_else(|| transform.grid(rect, self.grid_shape));
             let spacing = draw_grid(
                 &drawing,
                 rect,
@@ -149,6 +159,7 @@ impl View {
                 &tokens,
                 self.grid,
                 self.grid_opacity,
+                grid,
             );
             draw_geometry(&drawing, geometry, &transform, &tokens);
             let (dimensions, hidden_dimensions) =
@@ -292,8 +303,15 @@ impl View {
                 });
                 picked = menu.and_then(|menu| menu.inner);
             }
-            let grid_legend = spacing
-                .map(|spacing| format!("Grid {} {}", readable_number(spacing), geometry.units));
+            let snapping = self.snap_while_dragging
+                || self
+                    .point_gesture
+                    .as_ref()
+                    .is_some_and(|gesture| gesture.snap.is_some());
+            let grid_legend = spacing.or(snapping.then_some(grid.spacing)).map(|spacing| {
+                let label = if snapping { "Snap" } else { "Grid" };
+                format!("{label} {} {}", readable_number(spacing), geometry.units)
+            });
             let dimension_notice = (hidden_dimensions > 0).then(|| {
                 let noun = if hidden_dimensions == 1 {
                     "dimension"
@@ -310,8 +328,14 @@ impl View {
                 };
                 format!("{hidden_markers} {noun} hidden")
             });
+            let snap_notice = self
+                .point_gesture
+                .as_ref()
+                .filter(|gesture| gesture.snap_blocked)
+                .map(|_| "No grid sites on the fixed coordinate".to_owned());
             let legend = grid_legend
                 .into_iter()
+                .chain(snap_notice)
                 .chain(dimension_notice)
                 .chain(marker_notice)
                 .collect::<Vec<_>>()
@@ -442,6 +466,10 @@ impl View {
                     axes,
                     moved: false,
                     transform,
+                    snap: self
+                        .snap_while_dragging
+                        .then(|| transform.grid(response.rect, self.grid_shape)),
+                    snap_blocked: false,
                     bounds: self
                         .camera_bounds
                         .unwrap_or_else(|| geomera::view_bounds(geometry)),
@@ -462,11 +490,25 @@ impl View {
         // carries the final position for the gesture we already own.
         if let Some(pointer) = ui.input(|input| input.pointer.interact_pos()) {
             let delta = pointer - gesture.press;
+            let mut requested = gesture.start;
             if gesture.axes[0] {
-                gesture.target.x = gesture.start.x + f64::from(delta.x) / gesture.transform.scale;
+                requested.x += f64::from(delta.x) / gesture.transform.scale;
             }
             if gesture.axes[1] {
-                gesture.target.y = gesture.start.y - f64::from(delta.y) / gesture.transform.scale;
+                requested.y -= f64::from(delta.y) / gesture.transform.scale;
+            }
+            if let Some(grid) = gesture
+                .snap
+                .filter(|_| gesture.moved || requested != gesture.start)
+            {
+                let site = grid.nearest(requested, gesture.axes);
+                gesture.snap_blocked = site.is_none();
+                if let Some(site) = site {
+                    gesture.target = site;
+                }
+            } else {
+                gesture.snap_blocked = false;
+                gesture.target = requested;
             }
         }
         gesture.moved |= gesture.target != gesture.start;
@@ -474,10 +516,18 @@ impl View {
             point: gesture.point,
             start: gesture.start,
             target: gesture.target,
-            digits: (gesture.transform.scale * 10.0)
-                .log10()
-                .ceil()
-                .clamp(0.0, 12.0) as usize,
+            precision: if let Some(grid) = gesture.snap {
+                point_drag::Precision::Grid(
+                    (10.0 - grid.spacing.log10().floor()).clamp(0.0, 24.0) as usize
+                )
+            } else {
+                point_drag::Precision::Pointer(
+                    (gesture.transform.scale * 10.0)
+                        .log10()
+                        .ceil()
+                        .clamp(0.0, 12.0) as usize,
+                )
+            },
             finished,
         });
         if finished {
@@ -506,6 +556,8 @@ struct PointGesture {
     axes: [bool; 2],
     moved: bool,
     transform: Transform,
+    snap: Option<Grid>,
+    snap_blocked: bool,
     bounds: Bounds,
 }
 
@@ -551,6 +603,15 @@ impl Transform {
             y: self.world_center.y - f64::from(point.y - self.screen_center.y) / self.scale,
         }
     }
+
+    fn grid(self, rect: Rect, shape: GridShape) -> Grid {
+        let magnitude = [rect.left_bottom(), rect.right_top()]
+            .map(|corner| self.to_world(corner))
+            .into_iter()
+            .map(|point| point.x.abs().max(point.y.abs()))
+            .fold(0.0_f64, f64::max);
+        Grid::adaptive(shape, self.scale, magnitude)
+    }
 }
 
 fn grid_positions(range: egui::Rangef, origin: f32, step: f32) -> impl Iterator<Item = f32> {
@@ -569,29 +630,29 @@ fn draw_grid(
     tokens: &Tokens,
     mode: GridMode,
     opacity: u8,
+    grid: Grid,
 ) -> Option<f64> {
     if mode == GridMode::Off {
         return None;
     }
-    let target = 22.0 / transform.scale;
-    let decade = 10_f64.powf(target.log10().floor());
-    let spacing = [1.0, 2.0, 5.0, 10.0]
-        .into_iter()
-        .map(|step| step * decade)
-        .find(|&step| step >= target)
-        .unwrap_or(10.0 * decade);
+    let spacing = grid.spacing;
     let step_px = (spacing * transform.scale) as f32;
     let origin = transform.to_screen(Position { x: 0.0, y: 0.0 });
     if !step_px.is_finite() || step_px <= 0.0 || !origin.is_finite() {
         return None;
     }
     let background = tokens.surface.sunken;
-    if opacity > 0 {
+    if opacity > 0 && grid.shape != GridShape::Square {
+        let color =
+            background.lerp_to_gamma(tokens.border.strong, 0.36 * f32::from(opacity) / 100.0);
+        draw_oblique_grid(painter, rect, transform, mode, grid, color);
+    } else if opacity > 0 {
         let strength = f32::from(opacity) / 100.0;
-        for (step, blend, radius) in [(step_px, 0.36, 1.25), (step_px * 5.0, 0.72, 1.75)] {
+        for (world_step, blend, radius) in [(spacing, 0.36, 1.25), (spacing * 5.0, 0.72, 1.75)] {
             let color = background.lerp_to_gamma(tokens.border.strong, blend * strength);
-            let columns = grid_positions(rect.x_range(), origin.x, step);
-            let rows = grid_positions(rect.y_range(), origin.y, step);
+            let (anchor, step) = square_grid_phase(rect, transform, world_step);
+            let columns = grid_positions(rect.x_range(), anchor.x, step);
+            let rows = grid_positions(rect.y_range(), anchor.y, step);
             if mode == GridMode::Lines {
                 for x in columns {
                     painter.vline(x, rect.y_range(), Stroke::new(1.0, color));
@@ -636,6 +697,66 @@ fn draw_grid(
         );
     }
     (opacity > 0).then_some(spacing)
+}
+
+fn square_grid_phase(rect: Rect, transform: &Transform, spacing: f64) -> (Pos2, f32) {
+    // Project a nearby site before narrowing to screen coordinates. The
+    // projected world origin can be too far away to retain the grid phase.
+    let center = transform.to_world(rect.center());
+    let site = Position {
+        x: (center.x / spacing).round() * spacing,
+        y: (center.y / spacing).round() * spacing,
+    };
+    (
+        transform.to_screen(site),
+        (spacing * transform.scale) as f32,
+    )
+}
+
+fn draw_oblique_grid(
+    painter: &Painter,
+    rect: Rect,
+    transform: &Transform,
+    mode: GridMode,
+    grid: Grid,
+    color: egui::Color32,
+) {
+    let min = transform.to_world(rect.left_bottom());
+    let max = transform.to_world(rect.right_top());
+    let row_step = grid.row_step();
+    let column_step = grid.column_step();
+    let start_row = (min.y / row_step).floor() as i64;
+    let end_row = (max.y / row_step).ceil() as i64;
+    let start_column = ((min.x - 3.0 * grid.spacing) / column_step).floor() as i64;
+    let end_column = (max.x / column_step).ceil() as i64;
+    for row in start_row..=end_row {
+        let y = row as f64 * row_step;
+        for column in start_column..=end_column {
+            for (index, offset) in grid.offsets(row.rem_euclid(2) != 0).iter().enumerate() {
+                let x = column as f64 * column_step + offset * grid.spacing;
+                let site = transform.to_screen(Position { x, y });
+                if mode == GridMode::Points {
+                    painter.circle_filled(site, 1.25, color);
+                    continue;
+                }
+                let triangle = grid.shape == GridShape::Triangular;
+                let edge = |dx, dy| {
+                    let end = transform.to_screen(Position {
+                        x: x + dx,
+                        y: y + dy,
+                    });
+                    painter.line_segment([site, end], Stroke::new(1.0, color));
+                };
+                if triangle || index == 0 {
+                    edge(grid.spacing, 0.0);
+                    edge(-grid.spacing / 2.0, row_step);
+                }
+                if triangle || index == 1 {
+                    edge(grid.spacing / 2.0, row_step);
+                }
+            }
+        }
+    }
 }
 
 fn draw_geometry(painter: &Painter, geometry: &Geometry, transform: &Transform, tokens: &Tokens) {
@@ -1101,6 +1222,7 @@ mod tests {
                     &Tokens::of(ui.ctx()),
                     mode,
                     opacity,
+                    transform.grid(rect, GridShape::Square),
                 );
             });
             output.textures_delta.clear();
@@ -1157,22 +1279,39 @@ mod tests {
     }
 
     #[test]
+    fn square_grid_projects_a_nearby_snap_site_at_large_coordinates() {
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::splat(600.0));
+        let transform = Transform {
+            screen_center: rect.center(),
+            world_center: Position { x: 9e8, y: 9e8 },
+            scale: 4e8,
+        };
+        let (anchor, step) = square_grid_phase(rect, &transform, 1e-6);
+        assert_eq!(anchor, rect.center());
+        assert_eq!(
+            grid_positions(rect.x_range(), anchor.x, step).next(),
+            Some(300.0)
+        );
+    }
+
+    #[test]
     fn fit_resets_the_transform_and_preserves_grid_settings() {
         let mut view = View {
             zoom: 2.0,
             pan: Vec2::new(20.0, 30.0),
             grid: GridMode::Points,
             grid_opacity: 35,
-            constraints: Overlay::default(),
-            point_gesture: None,
-            position_menu: None,
-            camera_bounds: None,
+            grid_shape: GridShape::Hexagonal,
+            snap_while_dragging: true,
+            ..View::default()
         };
         view.fit();
         assert_eq!(view.zoom_percent(), 100);
         assert_eq!(view.pan, Vec2::ZERO);
         assert!(view.grid == GridMode::Points);
         assert_eq!(view.grid_opacity, 35);
+        assert_eq!(view.grid_shape, GridShape::Hexagonal);
+        assert!(view.snap_while_dragging);
     }
 
     const SHAPES: &str = "sketch selection
@@ -1335,14 +1474,19 @@ mod tests {
     }
 
     #[rstest::rstest]
-    #[case(false, false, false)]
-    #[case(true, false, false)]
-    #[case(false, true, false)]
-    #[case(false, false, true)]
+    #[case(false, false, false, None)]
+    #[case(true, false, false, None)]
+    #[case(false, true, false, None)]
+    #[case(false, false, true, None)]
+    #[case(false, false, false, Some(GridShape::Square))]
+    #[case(true, false, false, Some(GridShape::Triangular))]
+    #[case(false, false, false, Some(GridShape::Triangular))]
+    #[case(false, false, false, Some(GridShape::Hexagonal))]
     fn dragging_a_point_updates_provisional_source_then_commits_or_cancels(
         #[case] cancel: bool,
         #[case] one_frame: bool,
         #[case] replace_source: bool,
+        #[case] snap: Option<GridShape>,
     ) {
         let source = "sketch drag
     point A, B
@@ -1359,6 +1503,11 @@ mod tests {
             Ok((geomera::solve(&sketch).into(), map)),
         );
         editor.pending = false;
+        if let Some(shape) = snap {
+            editor.view.grid_shape = shape;
+            editor.view.snap_while_dragging = true;
+            editor.view.grid = GridMode::Off;
+        }
         let viewport = Rect::from_min_size(Pos2::ZERO, Vec2::new(1100.0, 620.0));
         let frame = |editor: &mut crate::Editor, events| {
             let mut output = ctx.run_ui(
@@ -1390,7 +1539,31 @@ mod tests {
             })
             .unwrap();
         let transform = Transform::fit(canvas, editor.geometry().unwrap(), 1.0, Vec2::ZERO);
+        let snapped = |x, y| {
+            snap.and_then(|shape| {
+                transform
+                    .grid(canvas, shape)
+                    .nearest(Position { x, y }, [true; 2])
+            })
+            .unwrap_or(Position { x, y })
+        };
+        let check_source_position = |text: &str, expected: Position| {
+            assert!(text.contains("# preserve this comment"));
+            let sketch = geomera::parse(text).unwrap();
+            let geometry = geomera::solve(&sketch).geometry.unwrap();
+            let actual = geometry.points[0].position;
+            assert!(
+                (actual.x - expected.x).hypot(actual.y - expected.y) < 1e-7,
+                "{actual:?} vs {expected:?}"
+            );
+        };
         let at = |x, y| transform.to_screen(Position { x, y });
+        // Keep the synthetic pointer away from ties that can move across
+        // a cell boundary when egui converts the screen position to f32.
+        let drag_at = |x, y| {
+            let margin = if snap.is_some() { 0.25 } else { 0.0 };
+            (at(x + margin, y + margin), snapped(x + margin, y + margin))
+        };
         let press = |pos, pressed| egui::Event::PointerButton {
             pos,
             pressed,
@@ -1398,7 +1571,13 @@ mod tests {
             modifiers: egui::Modifiers::NONE,
         };
         let start = at(5.0, 10.0);
-        let release = at(-3.0, 22.0);
+        let (release, release_target) = if snap == Some(GridShape::Square) {
+            // An active snapped drag stays snapped when returning to an
+            // off-grid press position.
+            (start, snapped(5.0, 10.0))
+        } else {
+            drag_at(-3.0, 22.0)
+        };
         if one_frame {
             frame(
                 &mut editor,
@@ -1442,22 +1621,23 @@ mod tests {
             assert_eq!(editor.source.text(), replacement);
             return;
         }
-        frame(&mut editor, vec![egui::Event::PointerMoved(at(12.0, -5.0))]);
+        let (pointer, site) = drag_at(12.0, -5.0);
+        frame(&mut editor, vec![egui::Event::PointerMoved(pointer)]);
         assert_eq!(editor.source.text(), source);
-        assert!(
-            editor
-                .drag
-                .as_ref()
-                .unwrap()
-                .edit
-                .draft
-                .text()
-                .contains("(12, -5) #")
-        );
-        let end = at(-2.0, 21.0);
+        let draft = &editor.drag.as_ref().unwrap().edit.draft;
+        check_source_position(&draft.text(), site);
+        if snap.is_some() {
+            let revision = draft.version();
+            frame(
+                &mut editor,
+                vec![egui::Event::PointerMoved(at(site.x, site.y))],
+            );
+            assert_eq!(editor.drag.as_ref().unwrap().edit.draft.version(), revision);
+            editor.view.zoom_by(2.0);
+        }
+        let (end, end_target) = drag_at(-2.0, 21.0);
         frame(&mut editor, vec![egui::Event::PointerMoved(end)]);
-        let edited = source.replace("(5, 10)", "(-2, 21)");
-        assert_eq!(editor.drag.as_ref().unwrap().edit.draft.text(), edited);
+        check_source_position(&editor.drag.as_ref().unwrap().edit.draft.text(), end_target);
         if cancel {
             frame(
                 &mut editor,
@@ -1475,14 +1655,16 @@ mod tests {
         if cancel {
             assert_eq!(editor.source.text(), source);
         } else {
-            let edited = source.replace("(5, 10)", "(-3, 22)");
-            assert_eq!(editor.source.text(), edited);
+            let edited = editor.source.text();
+            check_source_position(&edited, release_target);
             assert!(editor.pending);
             let moved = geomera::solve(&geomera::parse(&edited).unwrap())
                 .geometry
                 .unwrap();
             let camera = editor.view.transform(canvas, &moved);
-            assert!(camera.to_screen(moved.points[0].position).distance(release) < 0.1);
+            if snap.is_none() {
+                assert!(camera.to_screen(moved.points[0].position).distance(release) < 0.1);
+            }
             editor.source.undo(None, "test").unwrap().unwrap();
             assert_eq!(editor.source.text(), source);
             editor.source.redo(None, "test").unwrap().unwrap();

@@ -4,6 +4,9 @@
 
 Proposed.
 
+Implemented for editor dragging with adaptive square, triangular, and hexagonal
+grids. Source grid declarations and hard grid constraints remain pending.
+
 ## Context
 
 The editor draws an origin-aligned grid whose visible spacing changes with
@@ -95,7 +98,7 @@ Choose the nearest eligible site by Euclidean distance in sketch coordinates
 before generating numeric edits. Share site generation and membership checks
 between the library, editor, and grid renderer. For oblique grids, rounding
 the basis coordinates independently can miss the nearest site. Consider both
-hexagonal offsets and order ties by site index. Retain enough precision in
+hexagonal offsets and break ties deterministically. Retain enough precision in
 inserted numbers to represent the chosen site within the grid tolerance.
 For a single editable axis, consider sites on the line fixed by the other
 coordinate. If that line has no sites, keep the drag target unchanged and

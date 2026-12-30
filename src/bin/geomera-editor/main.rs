@@ -1,5 +1,6 @@
 mod canvas;
 mod constraint_overlay;
+mod grid;
 mod highlight;
 mod icon_study;
 mod icons;
@@ -308,7 +309,7 @@ impl Editor {
         point: usize,
         start: geomera::Position,
         target: geomera::Position,
-        digits: usize,
+        precision: point_drag::Precision,
         finished: bool,
     ) {
         if self.drag.is_none() {
@@ -322,7 +323,7 @@ impl Editor {
                         &self.source,
                         position,
                         start,
-                        digits,
+                        precision,
                     )
                 });
             let Some(edit) = edit else {
@@ -459,10 +460,10 @@ impl Editor {
                     point,
                     start,
                     target,
-                    digits,
+                    precision,
                     finished,
                 } => {
-                    self.drag_point(ui.ctx(), point, start, target, digits, finished);
+                    self.drag_point(ui.ctx(), point, start, target, precision, finished);
                     return;
                 }
                 canvas::Pick::CancelPointDrag => {
@@ -789,7 +790,14 @@ mod tests {
         editor.pending = false;
         let start = geomera::Position { x: 4.0, y: 5.0 };
         let end = geomera::Position { x: 6.0, y: 5.0 };
-        editor.drag_point(&ctx, 0, start, end, 2, false);
+        editor.drag_point(
+            &ctx,
+            0,
+            start,
+            end,
+            point_drag::Precision::Pointer(2),
+            false,
+        );
         editor.poll_preview(&ctx);
         let worker = editor.worker.take().unwrap();
         let (result, solver) = worker.result.recv_timeout(Duration::from_secs(2)).unwrap();
@@ -797,7 +805,7 @@ mod tests {
         let result = result.unwrap();
         let expected = Arc::clone(&result.as_ref().unwrap().0);
         editor.accept_preview(worker.request, result);
-        editor.drag_point(&ctx, 0, start, end, 2, true);
+        editor.drag_point(&ctx, 0, start, end, point_drag::Precision::Pointer(2), true);
         assert!(
             !editor.pending,
             "the accepted draft already solved these exact edits"
@@ -833,7 +841,7 @@ mod tests {
             0,
             start,
             geomera::Position { x: 6.0, y: 5.0 },
-            2,
+            point_drag::Precision::Pointer(2),
             false,
         );
         editor.poll_preview(&ctx);
@@ -855,7 +863,7 @@ mod tests {
             0,
             start,
             geomera::Position { x: 7.0, y: 5.0 },
-            2,
+            point_drag::Precision::Pointer(2),
             false,
         );
         editor.accept_preview(request, result);
@@ -866,7 +874,7 @@ mod tests {
             0,
             start,
             geomera::Position { x: 8.0, y: 5.0 },
-            2,
+            point_drag::Precision::Pointer(2),
             false,
         );
         let problem = Diagnostic {

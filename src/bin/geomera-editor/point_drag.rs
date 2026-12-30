@@ -37,6 +37,12 @@ struct Coordinate {
     draft: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Precision {
+    Pointer(usize),
+    Grid(usize),
+}
+
 /// Provisional text for one gesture. The original editor keeps its undo history
 /// until release, when the changed coordinates are committed together.
 pub(super) struct PointDrag {
@@ -45,7 +51,8 @@ pub(super) struct PointDrag {
     pub draft: EditorState,
     coordinates: Vec<Coordinate>,
     start: Position,
-    digits: usize,
+    last_target: Option<Position>,
+    precision: Precision,
 }
 
 impl PointDrag {
@@ -54,7 +61,7 @@ impl PointDrag {
         source: &EditorState,
         position: &PointPositionSource,
         start: Position,
-        digits: usize,
+        precision: Precision,
     ) -> Option<Self> {
         let mut coordinates = [(Axis::X, &position.x), (Axis::Y, &position.y)]
             .into_iter()
@@ -82,11 +89,16 @@ impl PointDrag {
             draft,
             coordinates,
             start,
-            digits,
+            last_target: None,
+            precision,
         })
     }
 
     pub fn update(&mut self, position: Position) -> bool {
+        if self.last_target == Some(position) {
+            return false;
+        }
+        self.last_target = Some(position);
         let mut changes = Vec::new();
         let mut previous_line = None;
         let mut offset = 0;
@@ -105,10 +117,9 @@ impl PointDrag {
             if !value.is_finite() {
                 continue;
             }
-            let text = if value == original {
-                coordinate.original.clone()
-            } else {
-                number(value, self.digits)
+            let text = match self.precision {
+                Precision::Pointer(_) if value == original => coordinate.original.clone(),
+                Precision::Pointer(digits) | Precision::Grid(digits) => number(value, digits),
             };
             if text != coordinate.draft {
                 changes.push(replace(start, &coordinate.draft, &text));
@@ -178,9 +189,36 @@ mod tests {
         let targets = map.point_position(0).unwrap();
         assert_eq!(editable_axes(targets), [false, true]);
         let source = EditorState::new("test", text);
-        let mut drag = PointDrag::new(1, &source, targets, Position { x: 2.0, y: 5.0 }, 2).unwrap();
+        let mut drag = PointDrag::new(
+            1,
+            &source,
+            targets,
+            Position { x: 2.0, y: 5.0 },
+            Precision::Pointer(2),
+        )
+        .unwrap();
         assert!(drag.update(Position { x: 9.0, y: -7.0 }));
         assert!(drag.finish(&source));
         assert_eq!(source.text(), text.replace("A.y = 5", "A.y = -7"));
+    }
+
+    #[test]
+    fn snapping_updates_soft_targets_even_when_one_solved_coordinate_is_already_on_grid() {
+        let text = "sketch test\n    point A\n    constrain\n        prefer A = (4, 7)\n";
+        let (_, map) = geomera::parse_with_source_map(text).unwrap();
+        let source = EditorState::new("test", text);
+        let mut drag = PointDrag::new(
+            1,
+            &source,
+            map.point_position(0).unwrap(),
+            Position { x: 5.0, y: 7.0 },
+            Precision::Grid(2),
+        )
+        .unwrap();
+        let site = Position { x: 5.0, y: 10.0 };
+        assert!(drag.update(site));
+        assert!(!drag.update(site));
+        assert!(drag.finish(&source));
+        assert_eq!(source.text(), text.replace("(4, 7)", "(5, 10)"));
     }
 }

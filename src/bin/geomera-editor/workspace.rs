@@ -254,6 +254,17 @@ impl Editor {
                     }
                 }
                 ui.separator();
+                ui.menu_button(format!("Shape: {}", self.view.grid_shape.label()), |ui| {
+                    for shape in super::grid::Shape::ALL {
+                        if ui
+                            .selectable_value(&mut self.view.grid_shape, shape, shape.label())
+                            .clicked()
+                        {
+                            ui.close();
+                        }
+                    }
+                });
+                ui.checkbox(&mut self.view.snap_while_dragging, "Snap while dragging");
                 ui.add_enabled_ui(self.view.grid != canvas::GridMode::Off, |ui| {
                     let label = ui.label("Grid opacity");
                     ui.add(egui::Slider::new(&mut self.view.grid_opacity, 0..=100).suffix("%"))

@@ -103,7 +103,11 @@ see solver messages.
 Use **Grid** in the top toolbar to show **Lines**, **Points**, or **Off**.
 **Grid opacity** starts at 50% and applies to lines and points for the current
 editor session. At 0%, only the axes remain. The grid is anchored at the sketch
-origin. **Off** hides the grid and axes while
+origin. Choose **Square**, **Triangular**, or **Hexagonal** under **Shape**.
+Enable **Snap while dragging** to move an editable point target to the nearest
+eligible grid site. This also works with the grid hidden. The spacing stays
+fixed during a drag and appears in the canvas legend. Snap settings do not add
+constraints to the sketch. **Off** hides the grid and axes while
 keeping the pointer coordinates visible. Drag to pan, scroll to zoom around
 the pointer, or use the zoom controls and **Fit sketch to view**. When the same constraints
 allow several configurations, the **Solution** selector switches between the ones the
