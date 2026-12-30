@@ -1,5 +1,6 @@
 //! Parse, solve, inspect and render a Geomera sketch.
 mod arc_geometry;
+mod curve_geometry;
 mod dimensions;
 mod drafting;
 mod export;
@@ -18,6 +19,7 @@ mod topology;
 use serde::Serialize;
 use std::fmt;
 
+pub use curve_geometry::{CurveShape, SolvedCurve};
 pub use dimensions::{
     DimensionAnnotation, DimensionArc, DimensionDrawing, DimensionDriver, DimensionId,
     DimensionLayout, DimensionViewport, dimension_drawings, preview_dimension_drawings,
@@ -158,6 +160,10 @@ pub struct Sketch {
     circles: Vec<Declaration>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     arcs: Vec<Arc>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    curves: Vec<curve_geometry::Curve>,
+    #[serde(skip)]
+    curve_sweeps: usize,
     constraints: Vec<Constraint>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     references: Vec<references::ReferenceDefinition>,
@@ -177,6 +183,14 @@ impl Sketch {
 
     fn arc_offset(&self, arc: usize) -> usize {
         self.circle_offset(self.circles.len()) + arc
+    }
+
+    fn curve_sweep_offset(&self, slot: usize) -> usize {
+        self.arc_offset(self.arcs.len()) + slot
+    }
+
+    fn parameter_count(&self) -> usize {
+        self.curve_sweep_offset(self.curve_sweeps)
     }
 
     pub fn name(&self) -> &str {
@@ -366,6 +380,9 @@ pub enum Boundary {
     Circle {
         circle: usize,
     },
+    Curve {
+        curve: usize,
+    },
     Path {
         edges: Vec<PathEdge>,
     },
@@ -376,6 +393,7 @@ pub enum Boundary {
 pub enum PathEdge {
     Line { line: usize, reversed: bool },
     Arc { arc: usize, reversed: bool },
+    Curve { curve: usize, reversed: bool },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -395,6 +413,8 @@ pub struct Geometry {
     pub circles: Vec<SolvedCircle>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub arcs: Vec<SolvedArc>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub curves: Vec<SolvedCurve>,
     pub profiles: Vec<Profile>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub reference_measurements: Vec<ReferenceMeasurement>,

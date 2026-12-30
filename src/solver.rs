@@ -109,7 +109,16 @@ impl<'a> Graph<'a> {
                 relation: Relation::Planar(Planar::CircularArc(index)),
             })
         });
+        let intrinsic_curves = sketch.curves.iter().enumerate().map(|(index, curve)| {
+            Cow::Owned(Constraint {
+                line: curve.source_line,
+                soft: false,
+                disabled: false,
+                relation: Relation::Planar(Planar::IntrinsicCurve(index)),
+            })
+        });
         let edges = intrinsic
+            .chain(intrinsic_curves)
             .chain(
                 sketch
                     .active_constraints()
@@ -448,6 +457,16 @@ impl<'a> Graph<'a> {
                     }
                 })
                 .collect(),
+            curves: (0..sketch.curves.len())
+                .map(|index| {
+                    planar::curves::solve_curve(
+                        sketch,
+                        index,
+                        |point| coordinate(2 * point),
+                        |slot| x[slot],
+                    )
+                })
+                .collect(),
             render: sketch.render,
             dimension_annotations: sketch.dimension_annotations.clone(),
             drafting_annotations: sketch.drafting_annotations.clone(),
@@ -504,6 +523,15 @@ fn write_parameters(geometry: &Geometry, scale: f64, result: &mut Vec<f64>) {
         ]);
     }
     result.extend(geometry.arcs.iter().map(|arc| arc.sweep));
+    result.extend(
+        geometry
+            .curves
+            .iter()
+            .filter(|curve| curve.endpoints.is_some())
+            .map(|curve| match curve.shape {
+                CurveShape::Ellipse { sweep, .. } => sweep,
+            }),
+    );
 }
 
 fn same_parameters(a: &[f64], b: &[f64]) -> bool {
@@ -546,7 +574,7 @@ impl Relation {
 
 fn seed(graph: &Graph<'_>, attempt: usize) -> Vec<f64> {
     let sketch = graph.sketch;
-    let mut x = Vec::with_capacity(sketch.arc_offset(sketch.arcs.len()));
+    let mut x = Vec::with_capacity(sketch.parameter_count());
     let count = sketch.points.len().max(3) as f64;
     let rotation = (attempt / 4) as f64 * 0.49;
     let sx = if attempt & 1 == 0 { 1.0 } else { -1.0 };
@@ -668,6 +696,7 @@ fn seed(graph: &Graph<'_>, attempt: usize) -> Vec<f64> {
             x[sketch.arc_offset(part)] = travel * direction;
         }
     }
+    planar::curves::seed_trims(sketch, &mut x, attempt);
     x
 }
 
@@ -1018,6 +1047,26 @@ fn contradiction(sketch: &Sketch, vertices: &[usize]) -> Option<Diagnostic> {
             ));
         }
     }
+    for (index, curve) in sketch.curves.iter().enumerate() {
+        let [center, major, minor] =
+            planar::curves::ellipse_tips(sketch, index).map(|point| vertices[point]);
+        if center == major || center == minor || major == minor {
+            return Some(diagnostic(
+                "inconsistent",
+                Some(curve.source_line),
+                "coincidence collapses the ellipse axes",
+            ));
+        }
+        if let Some([start, end]) = curve.definition.endpoints()
+            && vertices[start] == vertices[end]
+        {
+            return Some(diagnostic(
+                "inconsistent",
+                Some(curve.source_line),
+                "coincidence collapses the ellipse trim endpoints",
+            ));
+        }
+    }
     let origin = PointRef::Origin.slot(sketch);
     let mut fixed = vec![None; vertices.len()];
     fixed[vertices[origin]] = Some((Position::new(0.0, 0.0), None));
@@ -1135,6 +1184,62 @@ fn contradiction(sketch: &Sketch, vertices: &[usize]) -> Option<Diagnostic> {
         }
         earlier.push(current);
     }
+    for curve in &sketch.curves {
+        let crate::curve_geometry::CurveDefinition::Ellipse {
+            center,
+            major,
+            minor,
+        } = curve.definition
+        else {
+            continue;
+        };
+        let [Some((center, _)), Some((major, _)), Some((minor, _))] =
+            [center, major, minor].map(|point| fixed[vertices[point]])
+        else {
+            continue;
+        };
+        let a = major.minus(center);
+        let b = minor.minus(center);
+        if a.norm() <= 1e-9
+            || b.norm() <= 1e-9
+            || b.norm() > a.norm() * (1.0 + FEASIBILITY)
+            || a.unit().dot(b.unit()).abs() > FEASIBILITY
+        {
+            return Some(diagnostic(
+                "inconsistent",
+                Some(curve.source_line),
+                "fixed ellipse axes must be nonzero, perpendicular, and ordered major first",
+            ));
+        }
+    }
+    for constraint in sketch
+        .active_constraints()
+        .filter(|constraint| !constraint.soft)
+    {
+        let Relation::Planar(Planar::On(
+            point,
+            planar::Locus::Curve(index) | planar::Locus::SupportingCurve(index),
+        )) = constraint.relation
+        else {
+            continue;
+        };
+        let [Some((center, _)), Some((major, _)), Some((minor, _))] =
+            planar::curves::ellipse_tips(sketch, index).map(|point| fixed[vertices[point]])
+        else {
+            continue;
+        };
+        let Some((position, _)) = fixed[vertices[point.slot(sketch)]] else {
+            continue;
+        };
+        let ellipse = crate::curve_geometry::Ellipse::from_tips(center, major, minor);
+        if (ellipse.local(position).norm() - 1.0).abs() > FEASIBILITY {
+            return Some(diagnostic(
+                "inconsistent",
+                Some(constraint.line),
+                "fixed point does not lie on the supporting ellipse",
+            ));
+        }
+    }
     for arc in &sketch.arcs {
         let [Some((start, _)), Some((end, _)), Some((center, _))] =
             [arc.start, arc.end, arc.center].map(|index| fixed[vertices[index]])
@@ -1169,7 +1274,7 @@ fn contradiction(sketch: &Sketch, vertices: &[usize]) -> Option<Diagnostic> {
         .peekable();
     if extensions.peek().is_some() {
         let scale = Graph::normalization_scale(sketch, vertices);
-        let mut values = vec![None; sketch.arc_offset(sketch.arcs.len())];
+        let mut values = vec![None; sketch.parameter_count()];
         let mut record_point = |point: PointRef| {
             if let Some(offset) = point.offset(sketch)
                 && let Some((position, _)) = fixed[vertices[point.slot(sketch)]]
@@ -1257,7 +1362,7 @@ fn solve_continuous(
         .any(|constraint| constraint.soft);
     let mut candidates: Vec<(Vec<f64>, f64)> = Vec::new();
     let mut best_trial = (f64::INFINITY, Vec::new());
-    let count = sketch.arc_offset(sketch.arcs.len());
+    let count = sketch.parameter_count();
     let mut workspace = SolverWorkspace::default();
     let fixed_edges = if pins.is_empty() {
         Vec::new()

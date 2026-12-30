@@ -120,6 +120,31 @@ Change the sweep to `-90` to turn the other way. The
 [rounded slot](../examples/rounded-slot.geom) uses two arcs and two lines to
 close a profile.
 
+### Ellipses
+
+`ellipse Bore = O axes A B` declares a full ellipse. `O` is its center and
+`A` and `B` are the major and minor semiaxis tips. The two axes are
+perpendicular and the major semiaxis must be at least as long as the minor
+one. Drive or compare their lengths with `Bore.major` and `Bore.minor`.
+`Bore.center` aliases `O`. Place points at the foci with `F = Bore.focus1`
+toward the major tip and `G = Bore.focus2` on the opposite side.
+
+`ellipse Rim = Bore from P to Q` uses a full ellipse as a guide and names
+the trim's start and end points. Leave the sweep free to sample both
+branches or use `Rim.sweep = -90` to choose a counterclockwise quarter
+interval. The sweep is the angle in the ellipse's unit-circle parameter.
+On an ellipse with semiaxes 4 and 2, a counterclockwise parameter turn of
+45° from the major tip reaches `(2√2, √2)`, whose polar angle is about 26.6°.
+Moving the minor tip to the other side of the major axis preserves the
+curve and its sweep convention.
+
+`on P Rim` checks the bounded trim including endpoints. `Rim.support`
+opens the full ellipse to incidence and contact. Use `tangent Edge Rim at P`
+or `angle Edge Rim at P = 90` for contact at a named point. Mark the guide
+as construction geometry when only its trim should appear in the profile.
+[Full ellipse example](../examples/oblique-bore.geom) ·
+[Trimmed ellipse example](../examples/elliptic-trim.geom)
+
 ## Hard constraints
 
 | Entry within `constrain` | Effect |

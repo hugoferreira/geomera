@@ -183,6 +183,16 @@ fn assign_mobility(sketch: &Sketch, mobile: &[bool], axes: &mut SketchMobility) 
     axes.arc_sweeps = (0..sketch.arcs.len())
         .map(|arc| mobile[sketch.arc_offset(arc)])
         .collect();
+    axes.curve_sweeps = sketch
+        .curves
+        .iter()
+        .map(|curve| {
+            curve
+                .definition
+                .sweep_slot()
+                .is_some_and(|slot| mobile[sketch.curve_sweep_offset(slot)])
+        })
+        .collect();
 }
 
 pub(super) fn rank(

@@ -222,6 +222,11 @@ pub(super) fn refine(
     previous_rank: &RankCache,
     cancelled: &impl Fn() -> bool,
 ) -> Option<Refined> {
+    // Curve parameters need stable layout identities before numerical
+    // refinement can be scoped. The fresh solver uses the complete graph.
+    if !previous.curves.is_empty() || !sketch.curves.is_empty() {
+        return None;
+    }
     if cancelled() || !report.status.is_feasible() {
         return None;
     }

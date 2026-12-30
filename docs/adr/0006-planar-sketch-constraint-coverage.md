@@ -16,8 +16,10 @@ contact, signed offsets, and internal and external circle branches.
 reuse coordinates and circle dimensions to describe an absolute or reference pose.
 The second milestone implements [circular arcs](../language.md#entities)
 with signed sweeps, bounded incidence and contact, dimensions, and connected
-profiles. Arc point references resolve to named points. The conic and spline
-entity work remains open.
+profiles. Arc point references resolve to named points. Full and trimmed
+ellipses now support named axes and foci, signed trim sweeps, bounded
+incidence and contact, profile topology, hatching, editor picking, and
+SVG and DXF output. Parabolas, hyperbolas, and splines remain open.
 
 Named parameters now supply [driving dimensions](../language.md#named-parameters).
 They resolve forward references and check units before lowering targets to the

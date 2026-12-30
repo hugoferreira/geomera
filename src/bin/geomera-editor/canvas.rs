@@ -14,7 +14,7 @@ use egui_pop_core::kit::{Kit, State};
 use egui_pop_core::theme::Tokens;
 use geomera::{
     Bounds, DimensionDrawing, DimensionId, Geometry, Grid, GridShape, LineStyle, Position,
-    SolvedArc, SourceEntity, SourceMap,
+    SolvedArc, SolvedCurve, SourceEntity, SourceMap,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -761,6 +761,33 @@ fn draw_geometry(painter: &Painter, geometry: &Geometry, transform: &Transform, 
             }
         }
     }
+    for curve in geometry
+        .curves
+        .iter()
+        .filter(|curve| visible(geometry, curve.construction))
+    {
+        if !parametric_screen_bounds(curve, transform)
+            .expand(outline.width)
+            .intersects(painter.clip_rect())
+        {
+            continue;
+        }
+        let points = parametric_screen_points(curve, transform);
+        if curve.construction {
+            painter.extend(egui::Shape::dashed_line(&points, guide, 5.0, 4.0));
+        } else {
+            painter.add(egui::Shape::line(points, outline));
+            if let Some(endpoints) = curve.endpoints {
+                for endpoint in endpoints {
+                    painter.circle_filled(
+                        transform.to_screen(geometry.points[endpoint].position),
+                        2.75,
+                        outline.color,
+                    );
+                }
+            }
+        }
+    }
     for (point, isolated) in geometry
         .points
         .iter()
@@ -864,6 +891,22 @@ fn arc_screen_points(geometry: &Geometry, arc: &SolvedArc, transform: &Transform
     })
 }
 
+fn parametric_screen_points(curve: &SolvedCurve, transform: &Transform) -> Vec<Pos2> {
+    curve
+        .polyline(0.15 / transform.scale)
+        .into_iter()
+        .map(|point| transform.to_screen(point))
+        .collect()
+}
+
+fn parametric_screen_bounds(curve: &SolvedCurve, transform: &Transform) -> Rect {
+    let bounds = curve.bounds();
+    Rect::from_two_pos(
+        transform.to_screen(bounds.min),
+        transform.to_screen(bounds.max),
+    )
+}
+
 fn screen_curve(
     radius: f64,
     sweep: f64,
@@ -901,12 +944,9 @@ fn entity_candidates(
         if visible(geometry, line.construction) {
             let start = to_screen(line.start);
             let end = to_screen(line.end);
-            let edge = end - start;
-            let fraction = ((pointer - start).dot(edge) / edge.length_sq().max(f32::MIN_POSITIVE))
-                .clamp(0.0, 1.0);
             add(
                 SourceEntity::Line(index),
-                pointer.distance(start + edge * fraction),
+                segment_distance(pointer, start, end),
             );
         }
     }
@@ -937,8 +977,28 @@ fn entity_candidates(
             add(SourceEntity::Arc(index), distance);
         }
     }
+    for (index, curve) in geometry.curves.iter().enumerate() {
+        if !visible(geometry, curve.construction) {
+            continue;
+        }
+        let screen = parametric_screen_bounds(curve, transform);
+        if screen.expand(STROKE_TOLERANCE).contains(pointer) {
+            let distance = parametric_screen_points(curve, transform)
+                .windows(2)
+                .map(|segment| segment_distance(pointer, segment[0], segment[1]))
+                .fold(f32::INFINITY, f32::min);
+            add(SourceEntity::Curve(index), distance);
+        }
+    }
     hits.sort_by(|(_, a), (_, b)| a.total_cmp(b));
     hits.into_iter().map(|(entity, _)| entity).collect()
+}
+
+fn segment_distance(pointer: Pos2, start: Pos2, end: Pos2) -> f32 {
+    let edge = end - start;
+    let fraction =
+        ((pointer - start).dot(edge) / edge.length_sq().max(f32::MIN_POSITIVE)).clamp(0.0, 1.0);
+    pointer.distance(start + edge * fraction)
 }
 
 fn visible(geometry: &Geometry, construction: bool) -> bool {
@@ -961,6 +1021,14 @@ fn point_candidates(
         if !arc.construction {
             visible_points[arc.start] = true;
             visible_points[arc.end] = true;
+        }
+    }
+    for curve in &geometry.curves {
+        if !curve.construction
+            && let Some([start, end]) = curve.endpoints
+        {
+            visible_points[start] = true;
+            visible_points[end] = true;
         }
     }
     let nearby: Vec<_> = geometry
@@ -1047,6 +1115,14 @@ fn draw_selection(
                 ));
             }
         }
+        SourceEntity::Curve(index) => {
+            if let Some(curve) = geometry.curves.get(index) {
+                painter.add(egui::Shape::line(
+                    parametric_screen_points(curve, transform),
+                    stroke,
+                ));
+            }
+        }
     }
 }
 
@@ -1062,6 +1138,7 @@ fn draw_selected_stroke_label(
         SourceEntity::Line(index) => &geometry.lines[index].name,
         SourceEntity::Circle(index) => &geometry.circles[index].name,
         SourceEntity::Arc(index) => &geometry.arcs[index].name,
+        SourceEntity::Curve(index) => &geometry.curves[index].name,
         SourceEntity::Point(_) => return,
     };
     let viewport = painter.clip_rect().shrink(4.0);
@@ -1777,5 +1854,53 @@ mod tests {
         assert_eq!(next, Some(SourceEntity::Point(1)));
         assert_eq!(pick_entity(&candidates, next), first);
         assert!(point_candidates(&geometry, &transform, pointer + Vec2::X * 24.0).is_empty());
+    }
+
+    #[test]
+    fn picking_a_trimmed_ellipse_uses_its_visible_sweep() {
+        use geomera::CurveShape;
+        use std::f64::consts::FRAC_PI_2;
+
+        let sketch = geomera::parse("sketch curve_pick\n    point A, B").unwrap();
+        let mut geometry = geomera::solve(&sketch).geometry.unwrap();
+        let trim = SolvedCurve {
+            name: "Trim".into(),
+            construction: false,
+            endpoints: Some([0, 1]),
+            shape: CurveShape::Ellipse {
+                center: Position { x: 0.0, y: 0.0 },
+                major: Position { x: 4.0, y: 0.0 },
+                minor: Position { x: 0.0, y: 2.0 },
+                start: 0.0,
+                sweep: FRAC_PI_2,
+            },
+        };
+        geometry.points[0].position = trim.point_at(0.0);
+        geometry.points[1].position = trim.point_at(1.0);
+        geometry.curves.push(trim);
+        let transform = Transform::fit(
+            Rect::from_min_size(Pos2::ZERO, Vec2::splat(400.0)),
+            &geometry,
+            1.0,
+            Vec2::ZERO,
+        );
+        let midpoint = geometry.curves[0].point_at(0.5);
+        let pointer = transform.to_screen(midpoint);
+        assert_eq!(
+            entity_candidates(&geometry, &transform, pointer),
+            [SourceEntity::Curve(0)],
+        );
+        let missing = transform.to_screen(Position {
+            x: -midpoint.x,
+            y: midpoint.y,
+        });
+        assert!(entity_candidates(&geometry, &transform, missing).is_empty());
+        geometry.curves[0].construction = true;
+        assert!(entity_candidates(&geometry, &transform, pointer).is_empty());
+        geometry.render.construction = true;
+        assert_eq!(
+            entity_candidates(&geometry, &transform, pointer),
+            [SourceEntity::Curve(0)],
+        );
     }
 }

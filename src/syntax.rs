@@ -50,6 +50,10 @@ spellings!(Keyword {
     Line => "line",
     Circle => "circle",
     Arc => "arc",
+    Ellipse => "ellipse",
+    Axes => "axes",
+    From => "from",
+    To => "to",
     Construction => "construction",
     Constrain => "constrain",
     Render => "render",
@@ -160,6 +164,14 @@ impl Keyword {
             Self::Arc => (
                 "arc Cap = A -- B around O",
                 "Declare a circular arc with two endpoints and a center.",
+            ),
+            Self::Ellipse | Self::Axes => (
+                "ellipse Bore = O axes A B",
+                "Name the center O and the major and minor semiaxis tips A and B.",
+            ),
+            Self::From | Self::To => (
+                "ellipse Rim = Bore from P to Q",
+                "Give the ordered endpoints of a trim on the full ellipse.",
             ),
             Self::Construction => (
                 "construction line Guide = A -- B",
@@ -375,12 +387,25 @@ spellings!(Property {
     Radius => RADIUS,
     Diameter => DIAMETER,
     Sweep => "sweep",
+    Major => "major",
+    Minor => "minor",
+    Focus1 => "focus1",
+    Focus2 => "focus2",
     Support => "support",
     X => "x",
     Y => "y",
 }; ALL);
 
 impl Property {
+    pub(super) fn measured_size(text: &str) -> Option<(&str, Self)> {
+        Self::split(text).filter(|(_, property)| {
+            matches!(
+                property,
+                Self::Radius | Self::Diameter | Self::Major | Self::Minor
+            )
+        })
+    }
+
     pub(super) fn circle_size(text: &str) -> Option<(&str, Self)> {
         Self::split(text).filter(|(_, property)| matches!(property, Self::Radius | Self::Diameter))
     }
@@ -651,6 +676,18 @@ pub fn source_keyword_help(line: &str, byte: usize) -> Option<SourceKeywordHelp>
                 "Cap.sweep = -90",
                 "Set or display an arc's sweep. Positive angles are clockwise.",
             ),
+            Property::Major => (
+                "Bore.major = 4",
+                "Measure or drive the major semiaxis length.",
+            ),
+            Property::Minor => (
+                "Bore.minor = 2",
+                "Measure or drive the minor semiaxis length.",
+            ),
+            Property::Focus1 | Property::Focus2 => (
+                "P = Bore.focus1",
+                "Place a point at an ellipse focus along its named major axis.",
+            ),
             Property::Support => (
                 "on P Cap.support",
                 "Use the full supporting circle or line beyond the drawn span.",
@@ -734,7 +771,7 @@ pub fn source_highlights_with_points<'a>(
         && matches!(
             operation,
             Some(Token::Word(
-                K::Sketch | K::Param | K::Reference | K::Line | K::Arc
+                K::Sketch | K::Param | K::Reference | K::Line | K::Arc | K::Ellipse
             ))
         );
     parts
@@ -864,6 +901,27 @@ fn keyword_indices(tokens: &[Token<'_>]) -> SmallVec<[usize; 8]> {
             Word(K::Length | K::Distance | K::Angle | K::Area | K::Perimeter),
             ..,
         ] => modifier(3),
+        [
+            Word(K::Ellipse),
+            _,
+            Punct(Symbol::Equal),
+            _,
+            Word(K::Axes),
+            ..,
+        ] => modifier(4),
+        [
+            Word(K::Ellipse),
+            _,
+            Punct(Symbol::Equal),
+            _,
+            Word(K::From),
+            _,
+            Word(K::To),
+            _,
+        ] => {
+            modifier(4);
+            modifier(6);
+        }
         [Word(K::Before), _, _, Word(K::On), _] => modifier(3),
         [Word(K::On), _, Word(K::Supporting), _]
         | [Word(K::Left | K::Right), _, Word(K::Of), _] => modifier(2),
@@ -949,7 +1007,7 @@ fn keyword_indices(tokens: &[Token<'_>]) -> SmallVec<[usize; 8]> {
     if (measurement
         || statement
             .first()
-            .is_some_and(|token| Property::circle_size(token.text()).is_some()))
+            .is_some_and(|token| Property::measured_size(token.text()).is_some()))
         && let Some(equal) = statement.iter().position(is_comparison)
     {
         let rhs = &statement[equal + 1..];
@@ -1007,6 +1065,20 @@ fn contact_modifiers(tokens: &[Token<'_>], mark: &mut impl FnMut(usize)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ellipse_names_are_declarations_and_axis_words_stay_contextual() {
+        let line = "ellipse Bore = axes axes from to";
+        let selected: Vec<_> = source_highlights(line)
+            .filter_map(|item| match item {
+                SourceHighlight::Keyword(span) | SourceHighlight::Declaration(span) => {
+                    Some(&line[span])
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(selected, ["ellipse", "Bore", "axes"]);
+    }
 
     #[test]
     fn lexer_preserves_unicode_whitespace_and_byte_spans() {

@@ -1,4 +1,5 @@
 use super::*;
+mod curves;
 mod parameters;
 mod relations;
 
@@ -104,6 +105,8 @@ fn parse_sketch(
         lines: Vec::new(),
         circles: Vec::new(),
         arcs: Vec::new(),
+        curves: Vec::new(),
+        curve_sweeps: 0,
         constraints: Vec::new(),
         references: Vec::new(),
         render: RenderOptions::default(),
@@ -115,6 +118,7 @@ fn parse_sketch(
     let mut bindings = parameters::Bindings::default();
     let mut pending_lines = Vec::new();
     let mut pending_arcs = Vec::new();
+    let mut pending_curves = Vec::new();
     let mut pending_constraints = Vec::new();
     let mut derived_point_references = Vec::new();
     let mut pending_dimensions = Vec::new();
@@ -415,6 +419,17 @@ fn parse_sketch(
                     endpoint_spans,
                 });
             }
+            [Word(K::Ellipse), ..] => {
+                curves::collect(
+                    &mut pending_curves,
+                    &mut entities,
+                    source_map.as_deref_mut(),
+                    tokens,
+                    &token_spans,
+                    (line, indent),
+                    construction,
+                )?;
+            }
             [
                 Word(K::Arc),
                 name,
@@ -480,7 +495,7 @@ fn parse_sketch(
             _ => {
                 return Err(syntax(
                     line,
-                    "expected units, param, point, line, circle, arc, constrain or render",
+                    "expected units, param, point, line, circle, arc, ellipse, constrain or render",
                 ));
             }
         }
@@ -542,6 +557,12 @@ fn parse_sketch(
             style: chord.style,
         });
     }
+    curves::resolve(
+        pending_curves,
+        &entities,
+        &mut sketch,
+        source_map.as_deref_mut(),
+    )?;
     sketch.render.dimensions = render_switches
         .dimensions
         .map_or(!pending_dimensions.is_empty(), |(on, _)| on);

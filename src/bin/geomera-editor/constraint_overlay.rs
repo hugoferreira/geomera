@@ -188,6 +188,32 @@ pub(super) fn entity_anchor(
                 swept <= sweep.abs() + 1e-5 || swept >= std::f32::consts::TAU - 1e-5
             })
         }
+        SourceEntity::Curve(index) => {
+            let curve = geometry.curves.get(index)?;
+            if !visible(curve.construction) {
+                return None;
+            }
+            let middle = project(curve.point_at(0.5));
+            if search.contains(middle) {
+                return Some(middle);
+            }
+            let bounds = curve.bounds();
+            let min = project(bounds.min);
+            let max = project(bounds.max);
+            if !Rect::from_two_pos(min, max).intersects(search) {
+                return None;
+            }
+            let diameter = (bounds.max.x - bounds.min.x).hypot(bounds.max.y - bounds.min.y);
+            let tolerance = 0.15 * diameter / f64::from(min.distance(max)).max(1.0);
+            let points = curve.polyline(tolerance);
+            points
+                .windows(2)
+                .filter_map(|pair| clipped_midpoint([project(pair[0]), project(pair[1])], search))
+                .min_by(|a, b| {
+                    a.distance_sq(search.center())
+                        .total_cmp(&b.distance_sq(search.center()))
+                })
+        }
     }
 }
 

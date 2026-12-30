@@ -234,6 +234,21 @@ fn planar_operands(planar: &Planar, push: &mut impl FnMut(Option<Entity>)) -> Co
             push(Some(Entity::Arc(arc)));
             Kind::Midpoint
         }
+        P::IntrinsicCurve(curve) | P::CurveSweep(curve, _) => {
+            push(Some(Entity::Curve(curve)));
+            Kind::Sweep
+        }
+        P::EllipseFocus(point, curve, _) => {
+            push(point_entity(point));
+            push(Some(Entity::Curve(curve)));
+            Kind::Incidence
+        }
+        P::CurveTangent(a, b, p) => {
+            push(locus_entity(a));
+            push(locus_entity(b));
+            push(point_entity(p));
+            Kind::Tangent
+        }
         P::CircularArc(arc) | P::Sweep(arc, _) | P::SweepBound(arc, _, _) => {
             push(Some(Entity::Arc(arc)));
             Kind::Sweep
@@ -320,7 +335,9 @@ fn planar_operands(planar: &Planar, push: &mut impl FnMut(Option<Entity>)) -> Co
             }
             match measure {
                 Measure::Length(_) | Measure::ArcLength(_) => Kind::Length,
-                Measure::Radius(_) | Measure::ArcRadius(_) => Kind::Radius,
+                Measure::Radius(_) | Measure::ArcRadius(_) | Measure::EllipseAxis(..) => {
+                    Kind::Radius
+                }
                 Measure::Diameter(_) | Measure::ArcDiameter(_) => Kind::Diameter,
                 _ => Kind::Distance,
             }

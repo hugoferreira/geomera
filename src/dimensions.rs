@@ -3,9 +3,13 @@
 use crate::arc_geometry::{
     angle_travel, directed_tangent, outside_sweep, point_on_circle, shortest_turn,
 };
-use crate::planar::{Angle, AngleTarget, Locus, Measure, MeasureTarget, Measurements, PointRef};
+use crate::curve_geometry::Ellipse;
+use crate::planar::{
+    Angle, AngleTarget, EllipseAxis, Locus, Measure, MeasureTarget, Measurements, PointRef,
+};
 use crate::{
-    Bounds, Diagnostic, Geometry, Planar, Position, Relation, SourceEntity, diagnostic, view_bounds,
+    Bounds, CurveShape, Diagnostic, Geometry, Planar, Position, Relation, SourceEntity, diagnostic,
+    view_bounds,
 };
 use serde::Serialize;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
@@ -78,7 +82,9 @@ impl DimensionExpression {
                     value
                 },
             )),
-            Relation::Planar(Planar::Sweep(_, degrees)) => Some(Self::Constant(-degrees)),
+            Relation::Planar(Planar::Sweep(_, degrees) | Planar::CurveSweep(_, degrees)) => {
+                Some(Self::Constant(-degrees))
+            }
             Relation::Planar(Planar::Measure(_, target)) => Some(match target.measure {
                 Some(_) => Self::Linear(target),
                 None => Self::Constant(target.offset),
@@ -122,6 +128,7 @@ pub(crate) enum AngularMeasure {
     Angle(Angle),
     Contact(Locus, Locus, PointRef),
     Sweep(usize),
+    CurveSweep(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -504,6 +511,13 @@ pub(crate) fn layout_dimensions(
     for (_, arc) in arcs.clone() {
         outline(&mut obstacles, |fraction| arc.point_at(geometry, fraction));
     }
+    for curve in geometry
+        .curves
+        .iter()
+        .filter(|curve| visible(curve.construction))
+    {
+        outline(&mut obstacles, |fraction| curve.point_at(fraction));
+    }
     obstacles.extend(crate::drafting::strokes(geometry).map(|(segment, _)| segment));
     obstacles.extend(crate::drafting::cutting_spans(geometry).map(|(span, _, _)| span));
     let mut reserved = Vec::new();
@@ -677,6 +691,20 @@ fn graphic(geometry: &Geometry, annotation: DimensionAnnotation) -> Option<Graph
                 projection: Some(direction),
             }
         }
+        Measure::EllipseAxis(index, axis) => match geometry.curves[index].shape {
+            CurveShape::Ellipse {
+                center,
+                major,
+                minor,
+                ..
+            } => {
+                let vector = match axis {
+                    EllipseAxis::Major => major,
+                    EllipseAxis::Minor => minor,
+                };
+                distance([center, center.plus(vector)], placement)
+            }
+        },
         other => round(geometry, other),
     })
 }
@@ -794,6 +822,11 @@ fn directed_sweep(a: Position, b: Position) -> f64 {
 }
 
 pub(crate) fn angular_value(geometry: &Geometry, measure: AngularMeasure) -> Option<f64> {
+    if let AngularMeasure::CurveSweep(index) = measure {
+        return match geometry.curves.get(index)?.shape {
+            CurveShape::Ellipse { sweep, .. } => Some(-sweep.to_degrees()),
+        };
+    }
     match angular(geometry, measure)? {
         Graphic::Angular { curve, .. } => Some(-curve.sweep.to_degrees()),
         _ => None,
@@ -803,6 +836,7 @@ pub(crate) fn angular_value(geometry: &Geometry, measure: AngularMeasure) -> Opt
 fn angular(geometry: &Geometry, measure: AngularMeasure) -> Option<Graphic> {
     let point = |index: usize| geometry.points[index].position;
     let (curve, source) = match measure {
+        AngularMeasure::CurveSweep(_) => return None,
         AngularMeasure::Sweep(index) => {
             let arc = &geometry.arcs[index];
             (
@@ -952,6 +986,36 @@ fn contact_ray(geometry: &Geometry, locus: Locus, point: Position) -> Option<(Po
             let length = radial.norm();
             (length > 0.0 && (length - radius).abs() <= tolerance(radius))
                 .then(|| (directed_tangent(radial, direction), radius, 0.0))
+        }
+        Locus::Curve(index) | Locus::SupportingCurve(index) => {
+            let curve = geometry.curves.get(index)?;
+            match curve.shape {
+                CurveShape::Ellipse {
+                    center,
+                    major,
+                    minor,
+                    start,
+                    sweep,
+                } => {
+                    let ellipse = Ellipse {
+                        center,
+                        major,
+                        minor,
+                    };
+                    let phase = ellipse.parameter(point);
+                    let span = major.norm();
+                    if point.minus(ellipse.at(phase)).norm() > tolerance(span) {
+                        return None;
+                    }
+                    let travel = angle_travel(start, sweep, phase);
+                    let outside = (travel - sweep.abs()).min(TAU - travel);
+                    if matches!(locus, Locus::Curve(_)) && outside > 1e-7 {
+                        return None;
+                    }
+                    let tangent = ellipse.derivative(phase).unit().scaled(sweep.signum());
+                    Some((tangent, span, 0.0))
+                }
+            }
         }
     }
 }
@@ -1803,6 +1867,55 @@ mod tests {
                 .strokes
                 .iter()
                 .any(|[a, b]| a.x == end.x && b.x > end.x)
+        );
+    }
+
+    #[test]
+    fn ellipse_dimensions_use_semi_axes_and_directed_contact() {
+        let sketch = crate::parse("sketch dimensions\n    point A, B").unwrap();
+        let mut geometry = crate::solve(&sketch).geometry.unwrap();
+        geometry.curves.push(crate::SolvedCurve {
+            name: "Trim".into(),
+            construction: false,
+            endpoints: Some([0, 1]),
+            shape: CurveShape::Ellipse {
+                center: Position::new(0.0, 0.0),
+                major: Position::new(4.0, 0.0),
+                minor: Position::new(0.0, 2.0),
+                start: 0.0,
+                sweep: -FRAC_PI_2,
+            },
+        });
+        let dimension = |measure| DimensionAnnotation {
+            named_reference: false,
+            source_line: 1,
+            measure,
+            placement: DimensionPlacement::AUTO,
+            format: DimensionFormat::Default,
+            driver: None,
+            expression: None,
+        };
+        for (axis, size) in [(EllipseAxis::Major, 4.0), (EllipseAxis::Minor, 2.0)] {
+            let measure = DimensionMeasure::Linear(Measure::EllipseAxis(0, axis));
+            assert_eq!(
+                graphic(&geometry, dimension(measure)).unwrap().value(),
+                size
+            );
+        }
+        let top = Position::new(0.0, 2.0);
+        assert!(contact_ray(&geometry, Locus::Curve(0), top).is_none());
+        let supported = contact_ray(&geometry, Locus::SupportingCurve(0), top).unwrap();
+        assert!(supported.0.x > 1.0 - 1e-12);
+        assert_eq!(
+            angular_value(&geometry, AngularMeasure::CurveSweep(0)),
+            Some(90.0)
+        );
+        assert!(
+            graphic(
+                &geometry,
+                dimension(DimensionMeasure::Angular(AngularMeasure::CurveSweep(0)))
+            )
+            .is_none()
         );
     }
 }

@@ -19,7 +19,8 @@ pub(super) fn continued_branch(
     let points = matched_entities(&previous.points, &primary.points, |point| &point.name);
     let circles = matched_entities(&previous.circles, &primary.circles, |circle| &circle.name);
     let arcs = matched_entities(&previous.arcs, &primary.arcs, |arc| &arc.name);
-    if points.is_empty() && circles.is_empty() && arcs.is_empty() {
+    let curves = matched_entities(&previous.curves, &primary.curves, |curve| &curve.name);
+    if points.is_empty() && circles.is_empty() && arcs.is_empty() && curves.is_empty() {
         return fallback.min(report.alternatives.len());
     }
     std::iter::once(primary)
@@ -47,6 +48,14 @@ pub(super) fn continued_branch(
             }
             for &(old, new) in &arcs {
                 measure(previous.arcs[old].sweep, geometry.arcs[new].sweep);
+            }
+            for &(old, new) in &curves {
+                for fraction in [0.25, 0.5, 0.75] {
+                    let a = previous.curves[old].point_at(fraction);
+                    let b = geometry.curves[new].point_at(fraction);
+                    measure(a.x, b.x);
+                    measure(a.y, b.y);
+                }
             }
             (index, same, distance)
         })

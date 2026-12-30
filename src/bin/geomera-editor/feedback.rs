@@ -21,6 +21,11 @@ pub(super) fn movement_details(geometry: &Geometry, source: &SourceMap) -> Vec<S
             details.push(format!("{}.sweep can change.", arc.name));
         }
     }
+    for (index, curve) in geometry.curves.iter().enumerate() {
+        if source.curve_sweep_mobility(index) {
+            details.push(format!("{}.sweep can change.", curve.name));
+        }
+    }
     details
 }
 

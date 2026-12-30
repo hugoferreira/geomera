@@ -1,7 +1,7 @@
 //! Shared geometry visibility and extents for preview and drawing exports.
 
 use crate::arc_geometry::{angle_travel, point_on_circle};
-use crate::{Bounds, Geometry, Position, SolvedArc};
+use crate::{Bounds, Geometry, Position, SolvedArc, SolvedCurve};
 use std::f64::consts::FRAC_PI_2;
 
 pub fn view_bounds(geometry: &Geometry) -> Bounds {
@@ -58,6 +58,11 @@ pub fn view_bounds(geometry: &Geometry) -> Bounds {
             }
         }
     }
+    for curve in visible_curves(geometry) {
+        let Bounds { min, max } = curve.bounds();
+        include(min);
+        include(max);
+    }
     for ([start, end], _) in crate::drafting::strokes(geometry) {
         include(start);
         include(end);
@@ -83,9 +88,12 @@ pub fn visible_isolated_point(geometry: &Geometry, index: usize) -> bool {
                 && (line.start == index || line.end == index)
         })
         && !visible_arcs(geometry).any(|arc| arc.start == index || arc.end == index)
+        && !visible_curves(geometry)
+            .filter_map(|curve| curve.endpoints)
+            .any(|endpoints| endpoints.contains(&index))
 }
 
-/// Whether each declared point is visible and has no visible line or arc endpoint.
+/// Whether each declared point is visible and has no visible stroke endpoint.
 pub fn isolated_point_mask(geometry: &Geometry) -> Vec<bool> {
     let construction = geometry.render.construction;
     let mut isolated: Vec<_> = geometry
@@ -98,7 +106,8 @@ pub fn isolated_point_mask(geometry: &Geometry) -> Vec<bool> {
         .iter()
         .filter(|line| construction || !line.construction)
         .map(|line| [line.start, line.end])
-        .chain(visible_arcs(geometry).map(|arc| [arc.start, arc.end]));
+        .chain(visible_arcs(geometry).map(|arc| [arc.start, arc.end]))
+        .chain(visible_curves(geometry).filter_map(|curve| curve.endpoints));
     for [start, end] in endpoints {
         isolated[start] = false;
         isolated[end] = false;
@@ -111,6 +120,13 @@ pub(crate) fn visible_arcs(geometry: &Geometry) -> impl Iterator<Item = &SolvedA
         .arcs
         .iter()
         .filter(|arc| geometry.render.construction || !arc.construction)
+}
+
+pub(crate) fn visible_curves(geometry: &Geometry) -> impl Iterator<Item = &SolvedCurve> {
+    geometry
+        .curves
+        .iter()
+        .filter(|curve| geometry.render.construction || !curve.construction)
 }
 
 #[cfg(test)]

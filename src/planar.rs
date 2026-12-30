@@ -4,6 +4,7 @@ use crate::arc_geometry::{directed_tangent, outside_sweep, shortest_turn};
 use crate::solver::{ResidualValues, Residuals};
 use std::cell::RefCell;
 
+pub(crate) mod curves;
 mod extension;
 mod refraction;
 pub(super) use refraction::{Refraction, RefractionInterface};
@@ -44,6 +45,8 @@ pub(super) enum Locus {
     Circle(usize),
     Arc(usize),
     SupportingArc(usize),
+    Curve(usize),
+    SupportingCurve(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -74,6 +77,13 @@ pub(super) enum Axis {
     Y,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum EllipseAxis {
+    Major,
+    Minor,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(tag = "kind", content = "operands", rename_all = "snake_case")]
 pub(super) enum Measure {
@@ -86,6 +96,7 @@ pub(super) enum Measure {
     ArcLength(usize),
     ArcRadius(usize),
     ArcDiameter(usize),
+    EllipseAxis(usize, EllipseAxis),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -349,6 +360,10 @@ pub(super) enum Planar {
     Midpoint(PointRef, PointRef, PointRef),
     ArcMidpoint(PointRef, usize),
     CircularArc(usize),
+    IntrinsicCurve(usize),
+    CurveSweep(usize, f64),
+    EllipseFocus(PointRef, usize, bool),
+    CurveTangent(Locus, Locus, PointRef),
     Sweep(usize, f64),
     SweepBound(usize, BoundDirection, f64),
     ArcBefore(PointRef, PointRef, usize),
@@ -398,7 +413,8 @@ impl Planar {
             _ => None,
         };
         match (self, other) {
-            (Self::Sweep(a, p), Self::Sweep(b, q)) => a == b && p != q,
+            (Self::Sweep(a, p), Self::Sweep(b, q))
+            | (Self::CurveSweep(a, p), Self::CurveSweep(b, q)) => a == b && p != q,
             (
                 Self::Bound(a, BoundDirection::AtLeast, min),
                 Self::Bound(b, BoundDirection::AtMost, max),
@@ -489,6 +505,7 @@ impl Planar {
                 })
             }
             Self::Rigid(ref pose) => pose.valid(state),
+            Self::IntrinsicCurve(index) => state.valid_curve(index),
             Self::Refract(refraction) => refraction.valid(state),
             Self::LineAlong(part, guide) | Self::LineContinue(part, guide) => {
                 let (start, end) = state.endpoints(part);
@@ -554,6 +571,22 @@ impl Planar {
                 return state.contact_angle(*a, *b, point(*p), |cosine, sine| {
                     Residuals::equalities(ResidualValues::new())
                         .with_bounds([direction.angle_violation(cosine, sine, *target)])
+                });
+            }
+            Self::EllipseFocus(reference, index, first) => {
+                let ellipse = state.ellipse(*index);
+                let a = ellipse.major.norm();
+                let b = ellipse.minor.norm();
+                let distance = ((a - b) * (a + b)).max(0.0).sqrt();
+                let sign = if *first { 1.0 } else { -1.0 };
+                let focus = ellipse
+                    .center
+                    .plus(ellipse.major.unit().scaled(sign * distance));
+                pair(point(*reference).minus(focus))
+            }
+            Self::CurveTangent(a, b, p) => {
+                return state.contact_angle(*a, *b, point(*p), |_, sine| {
+                    Residuals::equalities(ResidualValues::from_slice(&[sine]))
                 });
             }
             Self::Gap(gap, value) => return state.gap_residual(*gap, value / state.scale, None),
@@ -633,6 +666,10 @@ impl Planar {
                     travel.min(0.0),
                     (direction.dot(end) - edge.norm()).max(0.0),
                 ]);
+            }
+            Self::IntrinsicCurve(index) => return state.intrinsic_curve(*index),
+            Self::CurveSweep(index, degrees) => {
+                ResidualValues::from_slice(&[state.curve_sweep(*index) - degrees.to_radians()])
             }
             Self::SweepBound(index, direction, target) => {
                 return Residuals::equalities(ResidualValues::new()).with_bounds([
@@ -796,6 +833,7 @@ pub(super) trait Measurements {
     fn endpoints(&self, line: usize) -> (Position, Position);
     fn radius(&self, circle: usize) -> f64;
     fn arc_size(&self, index: usize) -> (f64, f64);
+    fn ellipse_axis(&self, index: usize, axis: EllipseAxis) -> f64;
 
     fn frame(&self, locus: Locus) -> (Position, Position) {
         let origin = Position::new(0.0, 0.0);
@@ -806,8 +844,12 @@ pub(super) trait Measurements {
                 let (a, b) = self.endpoints(line);
                 (a, b.minus(a).unit())
             }
-            Locus::Circle(_) | Locus::Arc(_) | Locus::SupportingArc(_) => {
-                unreachable!("a round curve has no supporting line")
+            Locus::Circle(_)
+            | Locus::Arc(_)
+            | Locus::SupportingArc(_)
+            | Locus::Curve(_)
+            | Locus::SupportingCurve(_) => {
+                unreachable!("a curved locus has no supporting line")
             }
         }
     }
@@ -835,6 +877,7 @@ pub(super) trait Measurements {
             }
             Measure::ArcRadius(index) => self.arc_size(index).0,
             Measure::ArcDiameter(index) => 2.0 * self.arc_size(index).0,
+            Measure::EllipseAxis(index, axis) => self.ellipse_axis(index, axis),
         }
     }
 
@@ -869,6 +912,14 @@ impl Measurements for Evaluation<'_> {
         let arc = self.arc(index);
         (arc.radius(), arc.sweep)
     }
+
+    fn ellipse_axis(&self, index: usize, axis: EllipseAxis) -> f64 {
+        let ellipse = self.ellipse(index);
+        match axis {
+            EllipseAxis::Major => ellipse.major.norm(),
+            EllipseAxis::Minor => ellipse.minor.norm(),
+        }
+    }
 }
 
 impl Measurements for Geometry {
@@ -895,6 +946,13 @@ impl Measurements for Geometry {
     fn arc_size(&self, index: usize) -> (f64, f64) {
         let arc = &self.arcs[index];
         (arc.radius, arc.sweep)
+    }
+
+    fn ellipse_axis(&self, index: usize, axis: EllipseAxis) -> f64 {
+        match (self.curves[index].shape, axis) {
+            (CurveShape::Ellipse { major, .. }, EllipseAxis::Major) => major.norm(),
+            (CurveShape::Ellipse { minor, .. }, EllipseAxis::Minor) => minor.norm(),
+        }
     }
 }
 
@@ -964,6 +1022,7 @@ impl Evaluation<'_> {
 
     fn tangent_direction(&self, locus: Locus, at: Position) -> Position {
         match locus {
+            Locus::Curve(index) | Locus::SupportingCurve(index) => self.curve_tangent(at, index),
             Locus::Circle(circle) => {
                 directed_tangent(at.minus(self.point(PointRef::Center(circle))), 1.0)
             }
@@ -1148,6 +1207,9 @@ impl Evaluation<'_> {
 
     fn incidence(&self, point: Position, locus: Locus) -> Residuals {
         let equalities = match locus {
+            Locus::Curve(index) | Locus::SupportingCurve(index) => {
+                return self.curve_incidence(point, index, matches!(locus, Locus::Curve(_)));
+            }
             Locus::Circle(circle) => {
                 let center = self.point(PointRef::Center(circle));
                 ResidualValues::from_slice(&[point.minus(center).norm() - self.radius(circle)])

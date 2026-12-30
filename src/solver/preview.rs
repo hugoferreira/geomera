@@ -139,6 +139,7 @@ fn same_solve_inputs(a: &Sketch, b: &Sketch) -> bool {
         && a.lines == b.lines
         && a.circles == b.circles
         && a.arcs == b.arcs
+        && a.curves == b.curves
         && a.constraints == b.constraints
 }
 
@@ -165,6 +166,7 @@ fn same_entity_metadata(a: &Sketch, b: &Sketch) -> bool {
 fn same_parameter_layout(a: &Sketch, b: &Sketch) -> bool {
     // Geometry indices must retain their roles. Check relation inputs separately.
     same_entity_counts(a, b)
+        && a.curves == b.curves
         && a.lines
             .iter()
             .zip(&b.lines)
@@ -182,6 +184,7 @@ fn same_entity_counts(a: &Sketch, b: &Sketch) -> bool {
         && a.circles.len() == b.circles.len()
         && a.lines.len() == b.lines.len()
         && a.arcs.len() == b.arcs.len()
+        && a.curves.len() == b.curves.len()
 }
 
 fn entity_names(sketch: &Sketch) -> impl Iterator<Item = (&str, SourceEntity)> {
@@ -281,7 +284,7 @@ fn reuse_independent_radii(
 
     let mut updated = report.clone();
     let mut primary_residual = None;
-    let mut parameters = Vec::with_capacity(sketch.arc_offset(sketch.arcs.len()));
+    let mut parameters = Vec::with_capacity(sketch.parameter_count());
     for geometry in updated.geometry.iter_mut().chain(&mut updated.alternatives) {
         for &(circle, radius) in &radii {
             geometry.circles[circle].radius = radius;

@@ -221,8 +221,30 @@ impl OperandReader<'_> {
         }
     }
 
+    fn ellipse(&self, name: &str) -> Result<usize, Diagnostic> {
+        match self.entities.get(name) {
+            Some(Entity::Curve(index)) => Ok(*index),
+            _ => Err(self.error(format!("expected an ellipse named '{name}'"))),
+        }
+    }
+
+    fn sweep_measure(&self, name: &str) -> Result<AngularMeasure, Diagnostic> {
+        if let Some(Entity::Curve(index)) = self.entities.get(name) {
+            if self.sketch.curves[*index].definition.sweep_slot().is_some() {
+                return Ok(AngularMeasure::CurveSweep(*index));
+            }
+            return Err(self.error("only a trimmed ellipse has a sweep target"));
+        }
+        self.arc(name).map(AngularMeasure::Sweep)
+    }
+
     fn point_ref(&self, name: &str) -> Result<PointRef, Diagnostic> {
         if let Some((name, Property::Center)) = Property::split(name) {
+            if let Some(Entity::Curve(index)) = self.entities.get(name) {
+                return Ok(PointRef::Point(
+                    planar::curves::ellipse_tips(self.sketch, *index)[0],
+                ));
+            }
             return self
                 .curve(name)
                 .map(|curve| curve.center(self.sketch))
@@ -236,6 +258,13 @@ impl OperandReader<'_> {
                 Some(Entity::Arc(index)) => {
                     let arc = &self.sketch.arcs[*index];
                     (arc.start, arc.end)
+                }
+                Some(Entity::Curve(index)) => {
+                    let [start, end] = self.sketch.curves[*index]
+                        .definition
+                        .endpoints()
+                        .ok_or_else(|| self.error("a full ellipse has no start or end point"))?;
+                    (start, end)
                 }
                 _ => {
                     let line = &self.sketch.lines[self.segment(entity)?];
@@ -270,13 +299,15 @@ impl OperandReader<'_> {
             return match self.entities.get(name) {
                 Some(Entity::Line(index)) => Ok(Locus::Line(*index)),
                 Some(Entity::Arc(index)) => Ok(Locus::SupportingArc(*index)),
-                _ => Err(self.error("'.support' requires a declared line or arc")),
+                Some(Entity::Curve(index)) => Ok(Locus::SupportingCurve(*index)),
+                _ => Err(self.error("'.support' requires a declared line, arc, or ellipse")),
             };
         }
         match self.entities.get(name) {
             Some(Entity::Line(index)) => Ok(Locus::Segment(*index)),
             Some(Entity::Circle(index)) => Ok(Locus::Circle(*index)),
             Some(Entity::Arc(index)) => Ok(Locus::Arc(*index)),
+            Some(Entity::Curve(index)) => Ok(Locus::Curve(*index)),
             _ => self.supporting_line(name),
         }
     }
@@ -284,6 +315,7 @@ impl OperandReader<'_> {
     fn supporting_locus(&self, name: &str) -> Result<Locus, Diagnostic> {
         match self.entities.get(name) {
             Some(Entity::Arc(index)) => Ok(Locus::SupportingArc(*index)),
+            Some(Entity::Curve(index)) => Ok(Locus::SupportingCurve(*index)),
             _ => self.supporting_line(name),
         }
     }
@@ -405,6 +437,19 @@ impl OperandReader<'_> {
             }
             [Word(K::Distance), a, b] => self.point_span(a, b, None)?,
             [Word(K::Distance), a, b, Word(K::Along), axis] => self.point_span(a, b, Some(axis))?,
+            [property]
+                if let Some((name, axis @ (Property::Major | Property::Minor))) =
+                    Property::split(property.text()) =>
+            {
+                Measure::EllipseAxis(
+                    self.ellipse(name)?,
+                    if axis == Property::Major {
+                        planar::EllipseAxis::Major
+                    } else {
+                        planar::EllipseAxis::Minor
+                    },
+                )
+            }
             [property] => {
                 let Some((name, kind)) = Property::circle_size(property.text()) else {
                     return Err(self.error("expected a length, distance, radius or diameter"));
@@ -468,9 +513,7 @@ impl OperandReader<'_> {
                 R::Dimension(DimensionMeasure::Angular(self.angular_measure(tokens)?))
             }
             [token] if let Some((name, Property::Sweep)) = Property::split(token.text()) => {
-                R::Dimension(DimensionMeasure::Angular(AngularMeasure::Sweep(
-                    self.arc(name)?,
-                )))
+                R::Dimension(DimensionMeasure::Angular(self.sweep_measure(name)?))
             }
             _ => R::Dimension(DimensionMeasure::Linear(self.measure(tokens)?)),
         })
@@ -481,6 +524,7 @@ impl OperandReader<'_> {
             Some(Entity::Line(index)) => Ok(HatchBoundary::Line(*index)),
             Some(Entity::Arc(index)) => Ok(HatchBoundary::Arc(*index)),
             Some(Entity::Circle(index)) => Ok(HatchBoundary::Circle(*index)),
+            Some(Entity::Curve(index)) => Ok(HatchBoundary::Curve(*index)),
             _ => Err(self.error(format!(
                 "expected a line, arc or circle on a profile's outer boundary, got '{name}'"
             ))),
@@ -498,6 +542,7 @@ impl OperandReader<'_> {
             Some(Entity::Line(index)) => HatchBoundary::Line(*index),
             Some(Entity::Arc(index)) => HatchBoundary::Arc(*index),
             Some(Entity::Circle(index)) => HatchBoundary::Circle(*index),
+            Some(Entity::Curve(index)) => HatchBoundary::Curve(*index),
             _ => {
                 return Err(self.error(format!(
                     "expected a declared line, arc or circle for hatching, got '{}'",
@@ -553,7 +598,11 @@ impl OperandReader<'_> {
                 if !suffix.is_empty() {
                     return Err(self.error("arc sweep annotations use automatic placement"));
                 }
-                Some(AngularMeasure::Sweep(self.arc(name)?))
+                let measure = self.sweep_measure(name)?;
+                if matches!(measure, AngularMeasure::CurveSweep(_)) {
+                    return Err(self.error("an elliptical sweep is a parameter angle; use a named reference measurement"));
+                }
+                Some(measure)
             }
             _ => None,
         };
@@ -578,7 +627,7 @@ impl OperandReader<'_> {
             [Word(K::Diameter), ..] => {
                 return Err(self.error("expected two opposite point references after 'diameter'"));
             }
-            [token, ..] if Property::circle_size(token.text()).is_some() => 1,
+            [token, ..] if Property::measured_size(token.text()).is_some() => 1,
             _ => {
                 return Err(
                     self.error("expected a length, distance, radius, diameter, angle or arc sweep")
@@ -620,7 +669,10 @@ impl OperandReader<'_> {
             _ => return Err(self.error("expected a single dimension offset after the side")),
         };
         match measure {
-            Measure::Length(_) | Measure::Distance(_, _) | Measure::Projection(..) => {}
+            Measure::Length(_)
+            | Measure::Distance(_, _)
+            | Measure::Projection(..)
+            | Measure::EllipseAxis(..) => {}
             Measure::Radius(_)
             | Measure::Diameter(_)
             | Measure::ArcRadius(_)
@@ -703,9 +755,10 @@ impl OperandReader<'_> {
                 _ => {}
             }
             let value = match measure {
-                Measure::ArcLength(_) | Measure::ArcRadius(_) | Measure::ArcDiameter(_) => {
-                    self.positive_dimension(number)?
-                }
+                Measure::ArcLength(_)
+                | Measure::ArcRadius(_)
+                | Measure::ArcDiameter(_)
+                | Measure::EllipseAxis(..) => self.positive_dimension(number)?,
                 _ => number,
             };
             if matches!(measure, Measure::Distance(..)) && value < 0.0 {
@@ -744,7 +797,9 @@ impl OperandReader<'_> {
         let relation = match self.angular_measure(lhs)? {
             AngularMeasure::Contact(a, b, point) => Planar::ContactAngle(a, b, point, target),
             AngularMeasure::Angle(angle) => Planar::Angle(angle, target),
-            AngularMeasure::Sweep(_) => unreachable!("angle rows do not parse sweep operands"),
+            AngularMeasure::Sweep(_) | AngularMeasure::CurveSweep(_) => {
+                unreachable!("angle rows do not parse sweep operands")
+            }
         };
         Ok(Relation::Planar(relation))
     }
@@ -1052,7 +1107,9 @@ impl OperandReader<'_> {
                 AngularMeasure::Contact(a, b, point) => {
                     Planar::ContactAngleBound(a, b, point, direction, degrees)
                 }
-                AngularMeasure::Sweep(_) => unreachable!("angle statements have directed operands"),
+                AngularMeasure::Sweep(_) | AngularMeasure::CurveSweep(_) => {
+                    unreachable!("angle statements have directed operands")
+                }
             };
             return Ok(Relation::Planar(relation));
         }
@@ -1123,20 +1180,24 @@ impl OperandReader<'_> {
                 [Word(K::Length) | Word(K::Distance), _, ..] => {
                     return self.measure_relation(lhs, rhs);
                 }
-                [property] if Property::circle_size(property.text()).is_some() => {
+                [property] if Property::measured_size(property.text()).is_some() => {
                     return self.measure_relation(lhs, rhs);
                 }
                 [property]
                     if let Some((name, Property::Sweep)) = Property::split(property.text()) =>
                 {
-                    let index = self.arc(name)?;
+                    let measure = self.sweep_measure(name)?;
                     let degrees = self.scalar(rhs, QuantityKind::Angle)?;
                     if !(0.0 < degrees.abs() && degrees.abs() < 360.0) {
                         return Err(
                             self.error("the sweep magnitude must be between 0 and 360 degrees")
                         );
                     }
-                    return Ok(Relation::Planar(Planar::Sweep(index, -degrees)));
+                    return Ok(Relation::Planar(match measure {
+                        AngularMeasure::Sweep(index) => Planar::Sweep(index, -degrees),
+                        AngularMeasure::CurveSweep(index) => Planar::CurveSweep(index, -degrees),
+                        _ => unreachable!("sweep properties resolve to swept entities"),
+                    }));
                 }
                 [attribute]
                     if let Some((point, property @ (Property::X | Property::Y))) =
@@ -1234,6 +1295,21 @@ impl OperandReader<'_> {
                 arc,
                 Punct(S::Close),
             ] => Planar::ArcMidpoint(p(target)?, self.arc(arc.text())?),
+            [point, Punct(S::Equal), target]
+                if let Some((name, focus @ (Property::Focus1 | Property::Focus2))) =
+                    Property::split(target.text()) =>
+            {
+                Planar::EllipseFocus(p(point)?, self.ellipse(name)?, focus == Property::Focus1)
+            }
+            [Word(K::Tangent), a, b, Word(K::At), point]
+                if [a, b].into_iter().any(|operand| {
+                    let name =
+                        Property::split(operand.text()).map_or(operand.text(), |(name, _)| name);
+                    matches!(self.entities.get(name), Some(Entity::Curve(_)))
+                }) =>
+            {
+                Planar::CurveTangent(self.locus(a.text())?, self.locus(b.text())?, p(point)?)
+            }
             [a, Punct(S::Equal), b] => match (p(a)?, p(b)?) {
                 (PointRef::Center(circle), PointRef::Point(point)) => {
                     return Ok(Relation::Center(circle, point));
@@ -1360,7 +1436,7 @@ impl OperandReader<'_> {
 fn starts_measure(tokens: &[Token<'_>]) -> bool {
     match tokens {
         [Word(K::Length | K::Distance), operand, ..] => !matches!(operand, Punct(_)),
-        [property, ..] => Property::circle_size(property.text()).is_some(),
+        [property, ..] => Property::measured_size(property.text()).is_some(),
         [] => false,
     }
 }

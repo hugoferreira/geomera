@@ -16,6 +16,7 @@ pub enum SourceEntity {
     Line(usize),
     Circle(usize),
     Arc(usize),
+    Curve(usize),
 }
 
 /// A single-line span in the parsed source, with a zero-based line and byte columns.
@@ -83,6 +84,7 @@ pub(crate) struct SketchMobility {
     pub points: Vec<[bool; 2]>,
     pub circles: Vec<[bool; 3]>,
     pub arc_sweeps: Vec<bool>,
+    pub curve_sweeps: Vec<bool>,
 }
 
 /// Links from source declarations and their entity references to the validated sketch.
@@ -189,6 +191,15 @@ impl SourceMap {
         self.mobility
             .arc_sweeps
             .get(arc)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// Whether the curve's trim sweep has a local degree of freedom.
+    pub fn curve_sweep_mobility(&self, curve: usize) -> bool {
+        self.mobility
+            .curve_sweeps
+            .get(curve)
             .copied()
             .unwrap_or_default()
     }
@@ -361,7 +372,7 @@ impl SourceMap {
                         sketch.arcs[index].declaration.construction,
                         Measure::ArcRadius(index),
                     ),
-                    SourceEntity::Point(_) => continue,
+                    SourceEntity::Point(_) | SourceEntity::Curve(_) => continue,
                 };
                 if sketch.render.construction || !construction {
                     let measure = DimensionMeasure::Linear(measure);
@@ -497,6 +508,7 @@ fn locus_entity(direction: Locus) -> Option<SourceEntity> {
         Locus::Line(index) | Locus::Segment(index) => Some(SourceEntity::Line(index)),
         Locus::Arc(index) | Locus::SupportingArc(index) => Some(SourceEntity::Arc(index)),
         Locus::Circle(index) => Some(SourceEntity::Circle(index)),
+        Locus::Curve(index) | Locus::SupportingCurve(index) => Some(SourceEntity::Curve(index)),
     }
 }
 
@@ -511,6 +523,9 @@ fn measured_entities(measure: DimensionMeasure) -> Vec<SourceEntity> {
             Measure::ArcRadius(index) | Measure::ArcDiameter(index) | Measure::ArcLength(index),
         )
         | Angular(AngularMeasure::Sweep(index)) => [Some(SourceEntity::Arc(index)), None, None],
+        Linear(Measure::EllipseAxis(index, _)) | Angular(AngularMeasure::CurveSweep(index)) => {
+            [Some(SourceEntity::Curve(index)), None, None]
+        }
         Linear(Measure::Distance(a, b)) => [point_entity(a), point_entity(b), None],
         Linear(Measure::Projection(a, b, direction)) => {
             [point_entity(a), point_entity(b), locus_entity(direction)]

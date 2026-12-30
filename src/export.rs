@@ -1,6 +1,7 @@
 use super::*;
 use crate::dimensions::{estimated_label, layout_dimensions};
-use crate::presentation::visible_arcs;
+use crate::presentation::{visible_arcs, visible_curves};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::fmt::Write as _;
 
 /// A drawing export with diagnostics from placing its annotations.
@@ -178,6 +179,9 @@ pub fn render_svg_with_diagnostics(geometry: &Geometry) -> DrawingExport {
             )
             .unwrap();
         }
+        for curve in visible_curves(geometry).filter(|curve| curve.construction == construction) {
+            write_svg_curve(&mut svg, curve);
+        }
         for (point, _) in geometry
             .points
             .iter()
@@ -259,6 +263,43 @@ pub fn render_svg_with_diagnostics(geometry: &Geometry) -> DrawingExport {
     DrawingExport {
         data: svg,
         diagnostics,
+    }
+}
+
+fn write_svg_curve(svg: &mut String, curve: &SolvedCurve) {
+    match curve.shape {
+        CurveShape::Ellipse {
+            center,
+            major,
+            minor,
+            sweep,
+            ..
+        } => {
+            let id = xml(&curve.name);
+            let rx = major.norm();
+            let ry = minor.norm();
+            let tilt = -major.y.atan2(major.x).to_degrees();
+            if curve.endpoints.is_none() {
+                let Position { x, y } = center;
+                let y = -y;
+                writeln!(
+                    svg,
+                    "<ellipse id=\"{id}\" cx=\"{x}\" cy=\"{y}\" rx=\"{rx}\" ry=\"{ry}\" transform=\"rotate({tilt} {x} {y})\"/>",
+                )
+                .unwrap();
+            } else {
+                let start = curve.point_at(0.0);
+                let end = curve.point_at(1.0);
+                let large = u8::from(sweep.abs() > PI);
+                let clockwise = u8::from(sweep < 0.0);
+                writeln!(
+                    svg,
+                    "<path id=\"{id}\" d=\"M {} {} A {rx} {ry} {tilt} {large} {clockwise} {} {}\"/>",
+                    start.x, -start.y, end.x, -end.y,
+                )
+                .unwrap();
+            }
+        }
     }
 }
 
@@ -450,6 +491,67 @@ pub fn render_dxf_with_diagnostics(geometry: &Geometry) -> DrawingExport {
             arc.style,
         );
     }
+    let mut curve_diagnostics = Vec::new();
+    for curve in visible_curves(geometry) {
+        let layer = layer(curve.construction);
+        match curve.shape {
+            CurveShape::Ellipse {
+                center,
+                mut major,
+                minor,
+                mut start,
+                sweep,
+            } => {
+                let mut ratio = minor.norm() / major.norm();
+                // At the circular limit, solver tolerance can put the second
+                // axis just above the first. Keep the same path in DXF's basis.
+                if ratio > 1.0 {
+                    major = minor;
+                    start -= FRAC_PI_2;
+                    ratio = ratio.recip();
+                }
+                if ratio < 1e-6 {
+                    let tolerance = major.norm() * 1e-6;
+                    let points = curve.polyline(tolerance);
+                    for pair in points.windows(2) {
+                        dxf.push_str(&entity("LINE", "AcDbLine", layer, LineStyle::Default));
+                        coordinates(&mut dxf, pair[0], 10);
+                        coordinates(&mut dxf, pair[1], 11);
+                    }
+                    curve_diagnostics.push(diagnostic(
+                        "dxf_curve_approximation",
+                        None,
+                        format!(
+                            "ellipse '{}' is below DXF's supported axis ratio and was approximated with a {} {} chord-error tolerance",
+                            curve.name, tolerance, geometry.units
+                        ),
+                    ));
+                    continue;
+                }
+                let (start, end, normal) = if curve.endpoints.is_none() {
+                    (0.0, TAU, 1)
+                } else {
+                    // DXF follows increasing parameters around the extrusion
+                    // vector. A negative normal preserves clockwise traversal.
+                    let direction = sweep.signum();
+                    let start = (direction * start).rem_euclid(TAU);
+                    (
+                        start,
+                        (start + sweep.abs()).rem_euclid(TAU),
+                        direction as i8,
+                    )
+                };
+                dxf.push_str(&entity("ELLIPSE", "AcDbEllipse", layer, LineStyle::Default));
+                coordinates(&mut dxf, center, 10);
+                coordinates(&mut dxf, major, 11);
+                writeln!(
+                    dxf,
+                    "210\n0\n220\n0\n230\n{normal}\n40\n{ratio}\n41\n{start}\n42\n{end}",
+                )
+                .unwrap();
+            }
+        }
+    }
     for (point, _) in geometry
         .points
         .iter()
@@ -466,11 +568,12 @@ pub fn render_dxf_with_diagnostics(geometry: &Geometry) -> DrawingExport {
     }
     let DimensionLayout {
         drawings,
-        diagnostics,
+        mut diagnostics,
         ..
     } = layout_dimensions(geometry, height, None, |label| {
         estimated_label(label, height)
     });
+    diagnostics.extend(curve_diagnostics);
     for dimension in drawings {
         for [a, b] in dimension.strokes {
             dxf.push_str(&entity(
@@ -491,5 +594,93 @@ pub fn render_dxf_with_diagnostics(geometry: &Geometry) -> DrawingExport {
     DrawingExport {
         data: dxf,
         diagnostics,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ellipse_geometry() -> Geometry {
+        let sketch = parse(
+            "sketch outlines\n    point A, B\n    constrain\n        A = (3, 8)\n        B = (5, 4)",
+        )
+        .unwrap();
+        let mut geometry = solve(&sketch).geometry.unwrap();
+        geometry.curves = vec![
+            SolvedCurve {
+                name: "Full".into(),
+                construction: false,
+                endpoints: None,
+                shape: CurveShape::Ellipse {
+                    center: Position::new(3.0, 4.0),
+                    major: Position::new(0.0, 4.0),
+                    minor: Position::new(-2.0, 0.0),
+                    start: 0.0,
+                    sweep: TAU,
+                },
+            },
+            SolvedCurve {
+                name: "Quarter".into(),
+                construction: true,
+                endpoints: Some([0, 1]),
+                shape: CurveShape::Ellipse {
+                    center: Position::new(3.0, 4.0),
+                    major: Position::new(0.0, 4.0),
+                    minor: Position::new(-2.0, 0.0),
+                    start: 0.0,
+                    sweep: -FRAC_PI_2,
+                },
+            },
+        ];
+        geometry
+    }
+
+    #[test]
+    fn svg_emits_native_full_and_trimmed_ellipses_with_rotated_axes() {
+        let mut geometry = ellipse_geometry();
+        let hidden = render_svg(&geometry);
+        assert!(hidden.contains("<ellipse id=\"Full\""));
+        assert!(!hidden.contains("id=\"Quarter\""));
+        geometry.render.construction = true;
+        let svg = render_svg(&geometry);
+        assert!(
+            svg.contains("cx=\"3\" cy=\"-4\" rx=\"4\" ry=\"2\" transform=\"rotate(-90 3 -4)\"",)
+        );
+        assert!(svg.contains("<path id=\"Quarter\" d=\"M 3 -8 A 4 2 -90 0 1 5 -4"));
+    }
+
+    #[test]
+    fn dxf_preserves_a_clockwise_ellipse_trim_using_the_extrusion() {
+        let mut geometry = ellipse_geometry();
+        geometry.render.construction = true;
+        let dxf = render_dxf(&geometry);
+        let fields: Vec<_> = dxf
+            .lines()
+            .collect::<Vec<_>>()
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[code, value]| (code, value))
+            .collect();
+        let ellipses: Vec<_> = fields
+            .split(|(code, _)| *code == "0")
+            .filter(|entity| entity.contains(&("100", "AcDbEllipse")))
+            .collect();
+        assert_eq!(ellipses.len(), 2);
+        let value = |index: usize, code| {
+            ellipses[index]
+                .iter()
+                .find_map(|&(field, value)| (field == code).then_some(value))
+                .unwrap()
+        };
+        assert_eq!(value(0, "11"), "0");
+        assert_eq!(value(0, "21"), "4");
+        assert_eq!(value(0, "40"), "0.5");
+        assert_eq!(value(0, "42").parse::<f64>().unwrap(), TAU);
+        assert_eq!(value(1, "8"), "CONSTRUCTION");
+        assert_eq!(value(1, "230"), "-1");
+        assert_eq!(value(1, "41").parse::<f64>().unwrap(), 0.0);
+        assert_eq!(value(1, "42").parse::<f64>().unwrap(), FRAC_PI_2);
     }
 }
