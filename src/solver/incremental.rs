@@ -1,30 +1,7 @@
 //! Refine connected parameters while preserving geometry outside the edit's dependency scope.
+use super::rank::RankCache;
 use super::*;
 use std::collections::HashSet;
-
-struct ParentSets(Vec<usize>);
-
-impl ParentSets {
-    fn root(&mut self, mut index: usize) -> usize {
-        while self.0[index] != index {
-            let parent = self.0[index];
-            self.0[index] = self.0[parent];
-            index = parent;
-        }
-        index
-    }
-
-    fn link(&mut self, parameters: &[usize]) {
-        let Some((&first, others)) = parameters.split_first() else {
-            return;
-        };
-        let root = self.root(first);
-        for &parameter in others {
-            let other = self.root(parameter);
-            self.0[other] = root;
-        }
-    }
-}
 
 struct Layout {
     old_to_joint: Vec<usize>,
@@ -232,12 +209,19 @@ struct Candidate<'a> {
     cost: f64,
 }
 
+pub(super) struct Refined {
+    pub(super) report: SolveReport,
+    pub(super) mobility: SketchMobility,
+    pub(super) rank: RankCache,
+}
+
 pub(super) fn refine(
     previous: &Sketch,
     sketch: &Sketch,
     report: &SolveReport,
+    previous_rank: &RankCache,
     cancelled: &impl Fn() -> bool,
-) -> Option<(SolveReport, SketchMobility)> {
+) -> Option<Refined> {
     if cancelled() || !report.status.is_feasible() {
         return None;
     }
@@ -403,6 +387,7 @@ pub(super) fn refine(
         &sites,
         candidates,
         report,
+        (previous_rank, &affected),
         previous.hatch_annotations == sketch.hatch_annotations,
         cancelled,
     )
@@ -490,9 +475,10 @@ fn assemble_report(
     sites: &lattice::RetainedSites<'_>,
     mut candidates: Vec<Candidate<'_>>,
     previous: &SolveReport,
+    (previous_rank, affected): (&RankCache, &[bool]),
     hatches_unchanged: bool,
     cancelled: &impl Fn() -> bool,
-) -> Option<(SolveReport, SketchMobility)> {
+) -> Option<Refined> {
     let mut uncovered = candidates
         .iter()
         .map(|candidate| candidate.origin)
@@ -508,8 +494,11 @@ fn assemble_report(
     let mut values = Vec::new();
     let max_residual = graph.checked_geometry(&geometry, &mut values)?.hard_max;
     let mut mobility = SketchMobility::default();
-    let (rank_count, mut diagnostics) =
-        sites.rank(graph, &geometry, &values, Some(&mut mobility), true)?;
+    let mut rank = RankCache::default();
+    let (rank_count, mut diagnostics) = sites.with_rank_graph(graph, &geometry, |pinned| {
+        previous_rank.analyze(pinned, &values, affected, Some((&mut mobility, &mut rank)))
+    })?;
+    sites.filter_rank_diagnostics(&mut diagnostics);
     // Alternatives do not retain their profile diagnostics. Recompute them
     // if an old alternative becomes the current primary.
     let previous_profiles = (primary.origin == 0).then_some(previous.diagnostics.as_slice());
@@ -537,6 +526,7 @@ fn assemble_report(
                     sites,
                     candidate,
                     &mut values,
+                    &rank,
                     hatches_unchanged,
                     cancelled,
                 )? {
@@ -559,6 +549,7 @@ fn assemble_report(
                 sites,
                 candidate,
                 &mut values,
+                &rank,
                 hatches_unchanged,
                 cancelled,
             )? {
@@ -574,8 +565,8 @@ fn assemble_report(
         ));
         SolveStatus::Underdetermined
     };
-    Some((
-        SolveReport {
+    Some(Refined {
+        report: SolveReport {
             status,
             degrees_of_freedom: Some(degrees),
             max_residual: Some(max_residual),
@@ -584,7 +575,8 @@ fn assemble_report(
             alternatives,
         },
         mobility,
-    ))
+        rank,
+    })
 }
 
 // Outer None abandons reuse. Inner None skips a candidate with local freedom.
@@ -593,6 +585,7 @@ fn checked_alternative(
     sites: &lattice::RetainedSites<'_>,
     candidate: Candidate<'_>,
     values: &mut Vec<f64>,
+    rank: &RankCache,
     hatches_unchanged: bool,
     cancelled: &impl Fn() -> bool,
 ) -> Option<Option<Geometry>> {
@@ -605,7 +598,10 @@ fn checked_alternative(
         Some((candidate.retained, &candidate.world)),
     );
     graph.checked_geometry(&geometry, values)?;
-    if sites.rank(graph, &geometry, values, None, false)?.0 != values.len() {
+    let count = sites.with_rank_graph(graph, &geometry, |pinned| {
+        rank.analyze(pinned, values, &[], None).0
+    })?;
+    if count != values.len() {
         return Some(None);
     }
     // Only the primary contributes profile diagnostics to the report.
@@ -651,6 +647,17 @@ fn refresh_candidate_derived(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn refine(
+        previous: &Sketch,
+        sketch: &Sketch,
+        report: &SolveReport,
+        cancelled: &impl Fn() -> bool,
+    ) -> Option<(SolveReport, SketchMobility)> {
+        let refined = super::refine(previous, sketch, report, &RankCache::default(), cancelled)?;
+        Some((refined.report, refined.mobility))
+    }
+
     use rstest::rstest;
     use std::collections::BTreeSet;
 
@@ -1139,8 +1146,17 @@ mod tests {
             })
             .collect();
         let sites = lattice::RetainedSites::new(&sketch, &vertices);
-        let (after, _) =
-            assemble_report(&graph, &sites, candidates, &before, true, &|| false).unwrap();
+        let after = assemble_report(
+            &graph,
+            &sites,
+            candidates,
+            &before,
+            (&RankCache::default(), &[]),
+            true,
+            &|| false,
+        )
+        .unwrap()
+        .report;
         assert_eq!(after.alternatives.len(), BRANCH_LIMIT - 1);
         assert!(
             after

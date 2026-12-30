@@ -136,6 +136,26 @@ builds ran the same correctness checks and preview stages described above.
 
 Times are medians per edit across five runs on ARM64 macOS.
 
+### Reusing equality rank and mobility
+
+The release probe extended the six rail assemblies to 54 constraint
+statements by adding a circle in each assembly. A midpoint constraint
+linked its center to the rail anchor and the perpendicular rise endpoint.
+The probe alternated one signed rail offset and checked the exact grid
+coordinates, circle centers, point mobility, and zero degrees of freedom
+after every edit. The regression test also exercises a free axis and
+diagnostic remapping. Each median covers five runs of 100 edits on ARM64
+macOS through parsing, source mapping, solving, and mobility publication.
+
+| Solver build | Fresh preview per edit | Scoped preview per edit |
+| --- | ---: | ---: |
+| Before component rank reuse (`b9a651d`) | 12.34 ms | 0.76 ms |
+| With component rank reuse | 12.37 ms | 0.55 ms |
+
+The first scoped edit builds the cache. Following edits can retain rank and
+mobility for the five unchanged assemblies while checking the current
+geometry and source diagnostics.
+
 ## Retaining profiles after a construction edit
 
 An ARM64 macOS release probe assembled a sketch with a hatched plate,

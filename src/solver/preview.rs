@@ -1,3 +1,4 @@
+use super::rank::RankCache;
 use super::*;
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -8,6 +9,7 @@ pub struct PreviewSolver {
     cached: Option<(Sketch, Arc<SolveReport>)>,
     failed: Option<(Sketch, Arc<SolveReport>)>,
     mobility: SketchMobility,
+    rank: RankCache,
     current_feasible: bool,
 }
 
@@ -40,22 +42,25 @@ impl PreviewSolver {
             .iter()
             .chain(&self.cached)
             .find_map(|(previous, report)| reuse_report(report, previous, &sketch));
-        let (report, new_mobility) = match reused {
+        let (report, analysis) = match reused {
             Some(report) => (report, None),
             None => {
                 let updated = self.cached.as_ref().and_then(|(previous, report)| {
                     if previous.units == sketch.units && same_entity_slots(previous, &sketch) {
-                        incremental::refine(previous, &sketch, report, &cancelled)
+                        incremental::refine(previous, &sketch, report, &self.rank, &cancelled)
                     } else {
                         None
                     }
                 });
-                if let Some((report, mobility)) = updated {
-                    (Arc::new(report), Some(mobility))
+                if let Some(refined) = updated {
+                    (
+                        Arc::new(refined.report),
+                        Some((refined.mobility, refined.rank)),
+                    )
                 } else {
                     let mut mobility = SketchMobility::default();
                     let report = Arc::new(solve_until(&sketch, &cancelled, Some(&mut mobility))?);
-                    (report, Some(mobility))
+                    (report, Some((mobility, RankCache::default())))
                 }
             }
         };
@@ -64,8 +69,9 @@ impl PreviewSolver {
         }
         self.current_feasible = report.status.is_feasible();
         if self.current_feasible {
-            if let Some(mobility) = new_mobility {
+            if let Some((mobility, rank)) = analysis {
                 self.mobility = mobility;
+                self.rank = rank;
             }
             self.cached = Some((sketch, Arc::clone(&report)));
             self.failed = None;

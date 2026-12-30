@@ -9,7 +9,9 @@ use std::sync::Arc;
 mod incremental;
 mod lattice;
 mod preview;
+mod rank;
 pub use preview::PreviewSolver;
+use rank::rank;
 
 const FEASIBILITY: f64 = 1e-9;
 const BRANCH_LIMIT: usize = 8;
@@ -50,6 +52,30 @@ impl Residuals {
 
     pub(super) fn bounds_slice(&self) -> &[f64] {
         &self.values[self.equality_count..]
+    }
+}
+
+struct ParentSets(Vec<usize>);
+
+impl ParentSets {
+    fn root(&mut self, mut index: usize) -> usize {
+        while self.0[index] != index {
+            let parent = self.0[index];
+            self.0[index] = self.0[parent];
+            index = parent;
+        }
+        index
+    }
+
+    fn link(&mut self, parameters: &[usize]) {
+        let Some((&first, others)) = parameters.split_first() else {
+            return;
+        };
+        let root = self.root(first);
+        for &parameter in others {
+            let other = self.root(parameter);
+            self.0[other] = root;
+        }
     }
 }
 
@@ -913,90 +939,6 @@ fn eliminate(matrix: &mut [f64], rhs: &mut [f64]) -> bool {
             / row[i];
     }
     true
-}
-
-fn rank(
-    graph: &Graph<'_>,
-    x: &[f64],
-    mobility: Option<&mut SketchMobility>,
-    report_diagnostics: bool,
-) -> (usize, Vec<Diagnostic>) {
-    let mut basis: Vec<Vec<f64>> = Vec::new();
-    let mut dependent = Vec::new();
-    let mut probe = x.to_vec();
-    let mut jacobian = Vec::new();
-    let mut row = vec![0.0; x.len()];
-    for (index, edge) in graph
-        .edges
-        .iter()
-        .enumerate()
-        .filter(|(_, edge)| !edge.constraint.soft)
-    {
-        if basis.len() == x.len() && !report_diagnostics {
-            break;
-        }
-        // Only the equality rows remove local degrees of freedom.
-        let residual = graph.differentiate(
-            &edge.constraint.relation,
-            &edge.parameters,
-            &mut probe,
-            &mut jacobian,
-            true,
-        );
-        if residual.equality_count == 0 {
-            continue;
-        }
-        let columns = edge.parameters.len();
-        let previous = basis.len();
-        for local in 0..residual.equality_count {
-            row.fill(0.0);
-            for (&index, &value) in edge
-                .parameters
-                .iter()
-                .zip(&jacobian[local * columns..][..columns])
-            {
-                row[index] = value;
-            }
-            let initial = squared_norm(&row).sqrt();
-            for _ in 0..2 {
-                for direction in &basis {
-                    let projection: f64 = row.iter().zip(direction).map(|(a, b)| a * b).sum();
-                    if projection != 0.0 {
-                        for (a, b) in row.iter_mut().zip(direction) {
-                            *a -= projection * b;
-                        }
-                    }
-                }
-            }
-            let norm = squared_norm(&row).sqrt();
-            if norm > 1e-7 * initial.max(1.0) {
-                row.iter_mut().for_each(|value| *value /= norm);
-                basis.push(row.clone());
-            }
-        }
-        if report_diagnostics && previous == basis.len() {
-            dependent.push(index);
-        }
-    }
-    if let Some(axes) = mobility {
-        let can_move = |column: usize| {
-            basis.len() < x.len()
-                && basis.iter().map(|row| row[column].powi(2)).sum::<f64>() < 1.0 - 1e-7
-        };
-        axes.points = (0..graph.sketch.points.len())
-            .map(|point| [2 * point, 2 * point + 1].map(can_move))
-            .collect();
-        axes.circles = (0..graph.sketch.circles.len())
-            .map(|circle| {
-                let start = graph.sketch.circle_offset(circle);
-                [start, start + 1, start + 2].map(can_move)
-            })
-            .collect();
-        axes.arc_sweeps = (0..graph.sketch.arcs.len())
-            .map(|arc| can_move(graph.sketch.arc_offset(arc)))
-            .collect();
-    }
-    (basis.len(), diagnose_dependent_rows(graph, x, &dependent))
 }
 
 fn diagnose_dependent_rows(

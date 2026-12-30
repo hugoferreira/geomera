@@ -5,10 +5,10 @@
 Proposed.
 
 Implemented in preview sessions for source metadata, presentation changes,
-dependency-scoped continuous solving, and scoped search for new grid
-assignments. Scoped solves reuse profiles and hatch resolution when the
-boundary inputs agree. Finer invalidation within changed boundaries remains
-pending.
+dependency-scoped continuous solving, scoped search for new grid assignments,
+and reuse of component rank and mobility. Scoped solves reuse profiles and
+hatch resolution when the boundary inputs agree. Finer invalidation within
+changed boundaries remains pending.
 
 ## Context
 
@@ -72,7 +72,7 @@ point assignments, line and arc dimensions, constraints between entities,
 and entity additions and removals when surviving slots can be matched safely.
 
 Keep cached coordinates in sketch units. Today the solver uses a sketch-wide
-normalization scale and ranks candidates across the whole sketch. A scale
+normalization scale and scores candidates across the whole sketch. A scale
 change invalidates components with soft constraints because it can change
 their relative weights. Validate assembled geometry against the current hard
 constraints and validity checks before publishing it. Preserve the meaning
@@ -101,6 +101,15 @@ configuration, all parameters are affected, or a site's position changes the
 normalization scale used by the scoped solver. Site search is bounded, so the
 order and set of sampled branches can differ from a fresh solve.
 
+Evaluate equality rank in independent blocks of the hard constraint graph,
+including intrinsic arc constraints and lattice pins. Store each primary
+block's rank, scalar mobility, and dependent rows when a scoped solve
+succeeds. Later edits reuse a block when its dependencies, ordered hard
+relations, normalized coordinates, and scale agree. The cache holds one
+revision. Alternatives can reuse matching primary blocks and recompute the
+others. Free columns contribute mobility without an equality block. Resolve
+diagnostic line numbers and branch selection against the current sketch.
+
 Analyze topology independently of solver connectivity. Compare the assembled
 branch with its retained geometry. Reuse profiles when boundary identities,
 canonical endpoints, curve geometry, and diagnostic names agree. An isolated
@@ -116,6 +125,19 @@ Keep revision checks and cancellation at publication. If the new revision
 has no feasible geometry, keep the last feasible solve available for the next
 revision and follow the editor's last-solved-drawing behavior.
 [Linked source and canvas editing](0007-linked-source-and-canvas-editing.md)
+
+### Solution branches and symmetry
+
+A reflection or rotation that preserves a component's hard constraints can
+generate another candidate from a known solution. The intersection of two
+circles with fixed centers is a useful first case. Reflecting a solved
+intersection point across the line through the centers gives the other
+candidate, with a single candidate at tangency. Validate the actual bounded
+entities, grid sites, and signed or directional constraints, then deduplicate
+and score the candidate with the usual preferences. A reflection of an arc
+changes the sign of its sweep. Symmetry can expand the sampled set, while
+independent component choices can be combined within the existing branch
+budget. Symmetry-generated candidates remain future work.
 
 ## Consequences
 

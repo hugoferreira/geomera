@@ -72,25 +72,22 @@ impl<'a> RetainedSites<'a> {
             ) == graph.scale
     }
 
-    pub(super) fn rank(
+    pub(super) fn with_rank_graph<T>(
         &self,
         graph: &Graph<'_>,
         geometry: &Geometry,
-        values: &[f64],
-        mobility: Option<&mut SketchMobility>,
-        report_diagnostics: bool,
-    ) -> Option<(usize, Vec<Diagnostic>)> {
+        analyze: impl FnOnce(&Graph<'_>) -> T,
+    ) -> Option<T> {
         if self.points().next().is_none() {
-            return Some(rank(graph, values, mobility, report_diagnostics));
+            return Some(analyze(graph));
         }
         let trial = self.pinned_sketch(graph.sketch, geometry);
         let pinned = Graph::new(&trial, self.vertices);
-        if pinned.scale != graph.scale {
-            return None;
-        }
-        let (count, mut diagnostics) = rank(&pinned, values, mobility, report_diagnostics);
-        discard_pin_warnings(&mut diagnostics, &self.groups);
-        Some((count, diagnostics))
+        (pinned.scale == graph.scale).then(|| analyze(&pinned))
+    }
+
+    pub(super) fn filter_rank_diagnostics(&self, diagnostics: &mut Vec<Diagnostic>) {
+        discard_pin_warnings(diagnostics, &self.groups);
     }
 }
 
