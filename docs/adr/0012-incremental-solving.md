@@ -6,8 +6,9 @@ Proposed.
 
 Implemented in preview sessions for source metadata, presentation changes,
 and dependency-scoped continuous solving, including edits independent of
-retained grid sites. Scoped search for new grid assignments and finer
-invalidation of derived results remain pending.
+retained grid sites. Scoped solves reuse profiles and hatch resolution when
+the boundary inputs agree. Scoped search for new grid assignments and
+finer invalidation within changed boundaries remain pending.
 
 ## Context
 
@@ -93,10 +94,17 @@ Use a full solve when the grid or its snapped references change, the edit
 reaches a snapped coordinate through dependencies, or fixing a site's
 position changes the normalization scale used by the scoped solver.
 
-Analyze topology independently of solver connectivity. Independent circles
-can move into or out of containment, changing profiles, holes, and hatching.
-Recomputing topology from the assembled geometry is the initial correctness
-baseline. Refresh syntax links and diagnostics for the current source revision.
+Analyze topology independently of solver connectivity. Compare the assembled
+branch with its retained geometry. Reuse profiles when boundary identities,
+canonical endpoints, curve geometry, and diagnostic names agree. An isolated
+point or construction entity can move without changing those inputs. Reuse
+hatch resolution when the hatch rows also agree. Resolve edited hatch rows
+against the retained profiles.
+
+Recompute topology when a boundary changes. Independent circles can move
+into or out of containment, changing profiles, holes, and hatching. If a
+retained alternative becomes primary, rebuild its profile diagnostics for
+the report. Refresh syntax links and diagnostics for the current source revision.
 Keep revision checks and cancellation at publication. If the new revision
 has no feasible geometry, keep the last feasible solve available for the next
 revision and follow the editor's last-solved-drawing behavior.

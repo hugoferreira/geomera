@@ -339,7 +339,7 @@ impl<'a> Graph<'a> {
         x: &[f64],
         pins: &[(PointRef, Position)],
         retained: Option<(&Geometry, &[Option<f64>])>,
-    ) -> (Geometry, Vec<Diagnostic>) {
+    ) -> Geometry {
         let sketch = self.sketch;
         let scalar = |index| {
             retained
@@ -437,10 +437,14 @@ impl<'a> Graph<'a> {
         {
             geometry.point_vertices = self.point_vertices.to_vec();
         }
-        let mut diagnostics = topology::refresh_profiles(&mut geometry);
-        topology::hatching::refresh(&mut geometry, &sketch.hatch_annotations);
+        geometry
+    }
+
+    fn refresh_derived(&self, geometry: &mut Geometry) -> Vec<Diagnostic> {
+        let mut diagnostics = topology::refresh_profiles(geometry);
+        topology::hatching::refresh(geometry, &self.sketch.hatch_annotations);
         diagnostics.extend_from_slice(&geometry.hatch_diagnostics);
-        (geometry, diagnostics)
+        diagnostics
     }
 
     fn write_parameters(&self, geometry: &Geometry, result: &mut Vec<f64>) {
@@ -1271,8 +1275,8 @@ fn solve_continuous(
     let (x, _) = &candidates[0];
     let (equality_rank, mut diagnostics) = rank(&graph, x, mobility, true);
     let degrees = x.len() - equality_rank;
-    let (geometry, topology_diagnostics) = graph.geometry(x, pins, None);
-    diagnostics.extend(topology_diagnostics);
+    let mut geometry = graph.geometry(x, pins, None);
+    diagnostics.extend(graph.refresh_derived(&mut geometry));
     let (status, alternatives) = if degrees == 0 {
         let mut alternatives = Vec::new();
         for (values, _) in candidates.iter().skip(1) {
@@ -1280,7 +1284,9 @@ fn solve_continuous(
                 return None;
             }
             if rank(&graph, values, None, false).0 == values.len() {
-                alternatives.push(graph.geometry(values, pins, None).0);
+                let mut alternate = graph.geometry(values, pins, None);
+                graph.refresh_derived(&mut alternate);
+                alternatives.push(alternate);
             }
         }
         (SolveStatus::Solved, alternatives)

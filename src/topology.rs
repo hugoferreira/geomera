@@ -17,6 +17,56 @@ pub(crate) fn refresh_profiles(geometry: &mut Geometry) -> Vec<Diagnostic> {
     diagnostics
 }
 
+/// Whether cached profiles and their diagnostics still describe the same boundaries.
+pub(crate) fn same_profile_inputs(a: &Geometry, b: &Geometry) -> bool {
+    fn endpoint(geometry: &Geometry, point: usize) -> (usize, Position) {
+        let vertex = geometry.profile_vertex(point);
+        (vertex, geometry.points[vertex].position)
+    }
+
+    fn lines(geometry: &Geometry) -> impl Iterator<Item = (usize, &str, [(usize, Position); 2])> {
+        geometry
+            .lines
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| !line.construction)
+            .map(|(index, line)| {
+                let endpoints = [line.start, line.end].map(|point| endpoint(geometry, point));
+                (index, line.name.as_str(), endpoints)
+            })
+    }
+
+    fn arcs(
+        geometry: &Geometry,
+    ) -> impl Iterator<Item = (usize, &str, [(usize, Position); 2], Round)> {
+        geometry
+            .arcs
+            .iter()
+            .enumerate()
+            .filter(|(_, arc)| !arc.construction)
+            .map(|(index, arc)| {
+                let endpoints = [arc.start, arc.end].map(|point| endpoint(geometry, point));
+                (
+                    index,
+                    arc.name.as_str(),
+                    endpoints,
+                    Round::arc(geometry, arc, false),
+                )
+            })
+    }
+
+    fn circles(geometry: &Geometry) -> impl Iterator<Item = (usize, &str, Position, f64)> {
+        geometry
+            .circles
+            .iter()
+            .enumerate()
+            .filter(|(_, circle)| !circle.construction)
+            .map(|(index, circle)| (index, circle.name.as_str(), circle.center, circle.radius))
+    }
+
+    lines(a).eq(lines(b)) && arcs(a).eq(arcs(b)) && circles(a).eq(circles(b))
+}
+
 fn profiles(geometry: &Geometry) -> (Vec<Profile>, Vec<Diagnostic>) {
     let edges: Vec<_> = geometry
         .lines
@@ -255,7 +305,7 @@ enum Curve {
     Round(Round),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Round {
     center: Position,
     radius: f64,

@@ -365,14 +365,22 @@ pub(super) fn refine(
             return None;
         }
     }
-    assemble_report(&graph, &sites, candidates, report.status, cancelled)
+    assemble_report(
+        &graph,
+        &sites,
+        candidates,
+        report,
+        previous.hatch_annotations == sketch.hatch_annotations,
+        cancelled,
+    )
 }
 
 fn assemble_report(
     graph: &Graph<'_>,
     sites: &lattice::RetainedSites<'_>,
     mut candidates: Vec<Candidate<'_>>,
-    previous_status: SolveStatus,
+    previous: &SolveReport,
+    hatches_unchanged: bool,
     cancelled: &impl Fn() -> bool,
 ) -> Option<(SolveReport, SketchMobility)> {
     let mut uncovered = candidates
@@ -382,7 +390,7 @@ fn assemble_report(
     candidates.sort_by(|a, b| a.cost.total_cmp(&b.cost));
     let mut candidates = candidates.into_iter();
     let primary = candidates.next()?;
-    let (geometry, derived) = graph.geometry(
+    let mut geometry = graph.geometry(
         &primary.parameters,
         &[],
         Some((primary.retained, &primary.world)),
@@ -392,12 +400,21 @@ fn assemble_report(
     let mut mobility = SketchMobility::default();
     let (rank_count, mut diagnostics) =
         sites.rank(graph, &geometry, &values, Some(&mut mobility), true)?;
-    diagnostics.extend(derived);
+    // Alternatives do not retain their profile diagnostics. Recompute them
+    // if an old alternative becomes the current primary.
+    let previous_profiles = (primary.origin == 0).then_some(previous.diagnostics.as_slice());
+    diagnostics.extend(refresh_candidate_derived(
+        graph,
+        &mut geometry,
+        primary.retained,
+        previous_profiles,
+        hatches_unchanged,
+    ));
     let degrees = values.len() - rank_count;
     let mut alternatives = Vec::new();
     let status = if degrees == 0 {
         // An underdetermined report doesn't retain its discrete alternatives.
-        if previous_status == SolveStatus::Underdetermined {
+        if previous.status == SolveStatus::Underdetermined {
             return None;
         }
         uncovered.remove(&primary.origin);
@@ -405,9 +422,14 @@ fn assemble_report(
         for candidate in candidates {
             if uncovered.contains(&candidate.origin) {
                 let origin = candidate.origin;
-                if let Some(geometry) =
-                    checked_alternative(graph, sites, candidate, &mut values, cancelled)?
-                {
+                if let Some(geometry) = checked_alternative(
+                    graph,
+                    sites,
+                    candidate,
+                    &mut values,
+                    hatches_unchanged,
+                    cancelled,
+                )? {
                     alternatives.push(geometry);
                     uncovered.remove(&origin);
                 }
@@ -422,9 +444,14 @@ fn assemble_report(
             if alternatives.len() == BRANCH_LIMIT - 1 {
                 break;
             }
-            if let Some(geometry) =
-                checked_alternative(graph, sites, candidate, &mut values, cancelled)?
-            {
+            if let Some(geometry) = checked_alternative(
+                graph,
+                sites,
+                candidate,
+                &mut values,
+                hatches_unchanged,
+                cancelled,
+            )? {
                 alternatives.push(geometry);
             }
         }
@@ -456,18 +483,59 @@ fn checked_alternative(
     sites: &lattice::RetainedSites<'_>,
     candidate: Candidate<'_>,
     values: &mut Vec<f64>,
+    hatches_unchanged: bool,
     cancelled: &impl Fn() -> bool,
 ) -> Option<Option<Geometry>> {
     if cancelled() {
         return None;
     }
-    let (geometry, _) = graph.geometry(
+    let mut geometry = graph.geometry(
         &candidate.parameters,
         &[],
         Some((candidate.retained, &candidate.world)),
     );
     graph.checked_geometry(&geometry, values)?;
-    Some((sites.rank(graph, &geometry, values, None, false)?.0 == values.len()).then_some(geometry))
+    if sites.rank(graph, &geometry, values, None, false)?.0 != values.len() {
+        return Some(None);
+    }
+    // Only the primary contributes profile diagnostics to the report.
+    refresh_candidate_derived(
+        graph,
+        &mut geometry,
+        candidate.retained,
+        Some(&[]),
+        hatches_unchanged,
+    );
+    Some(Some(geometry))
+}
+
+fn refresh_candidate_derived(
+    graph: &Graph<'_>,
+    geometry: &mut Geometry,
+    previous: &Geometry,
+    previous_diagnostics: Option<&[Diagnostic]>,
+    hatches_unchanged: bool,
+) -> Vec<Diagnostic> {
+    let Some(previous_diagnostics) =
+        previous_diagnostics.filter(|_| topology::same_profile_inputs(geometry, previous))
+    else {
+        return graph.refresh_derived(geometry);
+    };
+    geometry.profiles.clone_from(&previous.profiles);
+    if hatches_unchanged && geometry.units == previous.units {
+        geometry.hatch_regions.clone_from(&previous.hatch_regions);
+        geometry
+            .hatch_diagnostics
+            .clone_from(&previous.hatch_diagnostics);
+    } else {
+        topology::hatching::refresh(geometry, &graph.sketch.hatch_annotations);
+    }
+    previous_diagnostics
+        .iter()
+        .filter(|item| topology::is_profile_diagnostic(item))
+        .chain(&geometry.hatch_diagnostics)
+        .cloned()
+        .collect()
 }
 
 #[cfg(test)]
@@ -504,6 +572,84 @@ mod tests {
         C = (35, 0)
         snap B
 ";
+
+    const PROFILE_EDIT: &str = "sketch profile_edit
+    point A, B, C, D
+    line Witness = A -- B
+    construction line Tool = C -- D
+    circle Plate, Hole
+    constrain
+        Witness = (25, 0) -- (33, 0)
+        Tool = (10, 30) -- (14, 30)
+        Plate = (0, 0) radius 20
+        Hole = (2, 0) radius 2
+    render
+        hatch Plate spacing 2
+";
+
+    #[rstest]
+    #[case(false)]
+    #[case(true)]
+    fn moving_a_construction_line_preserves_profile_inputs(#[case] change_hatch: bool) {
+        let previous = parse(PROFILE_EDIT).unwrap();
+        let before = solve(&previous);
+        let mut source = PROFILE_EDIT.replace("(14, 30)", "(14, 35)");
+        if change_hatch {
+            source = source.replace("spacing 2", "spacing 3");
+        }
+        let revised = parse(&source).unwrap();
+        let (after, _) = refine(&previous, &revised, &before, &|| false).unwrap();
+        let fresh = solve(&revised);
+        assert_eq!(after.status, fresh.status);
+        assert_eq!(after.degrees_of_freedom, fresh.degrees_of_freedom);
+        let retained = before.geometry.as_ref().unwrap();
+        let updated = after.geometry.as_ref().unwrap();
+        let expected = fresh.geometry.as_ref().unwrap();
+        assert!(topology::same_profile_inputs(retained, updated));
+        assert_ne!(retained.points[3].position, updated.points[3].position);
+        assert_eq!(updated.profiles[0].holes.len(), 1);
+        assert_eq!(updated.hatch_regions, expected.hatch_regions);
+        assert_eq!(
+            crate::hatch_strokes(updated, 0.0),
+            crate::hatch_strokes(expected, 0.0)
+        );
+        let diagnostics = |report: &SolveReport| {
+            report
+                .diagnostics
+                .iter()
+                .filter(|item| topology::is_profile_diagnostic(item))
+                .map(|item| item.message.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(diagnostics(&after), diagnostics(&fresh));
+        assert_eq!(diagnostics(&after).len(), 1);
+    }
+
+    #[test]
+    fn moving_a_visible_circle_rechecks_profile_nesting() {
+        let previous = parse(PROFILE_EDIT).unwrap();
+        let before = solve(&previous);
+        let moved = PROFILE_EDIT.replace("Hole = (2, 0)", "Hole = (30, 12)");
+        let revised = parse(&moved).unwrap();
+        let (after, _) = refine(&previous, &revised, &before, &|| false).unwrap();
+        let fresh = solve(&revised);
+        let retained = before.geometry.as_ref().unwrap();
+        let updated = after.geometry.as_ref().unwrap();
+        let expected = fresh.geometry.as_ref().unwrap();
+        assert!(!topology::same_profile_inputs(retained, updated));
+        assert_eq!(retained.profiles.len(), 1);
+        assert_eq!(updated.profiles.len(), 2);
+        assert!(
+            updated
+                .profiles
+                .iter()
+                .all(|profile| profile.holes.is_empty())
+        );
+        assert_eq!(
+            crate::hatch_strokes(updated, 0.0),
+            crate::hatch_strokes(expected, 0.0)
+        );
+    }
 
     #[test]
     fn changing_a_named_dimension_preserves_independent_geometry() {
@@ -789,7 +935,7 @@ mod tests {
             .collect();
         let sites = lattice::RetainedSites::new(&sketch, &vertices);
         let (after, _) =
-            assemble_report(&graph, &sites, candidates, before.status, &|| false).unwrap();
+            assemble_report(&graph, &sites, candidates, &before, true, &|| false).unwrap();
         assert_eq!(after.alternatives.len(), BRANCH_LIMIT - 1);
         assert!(
             after

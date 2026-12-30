@@ -90,6 +90,22 @@ The incremental path resolves the edited point and validates both assembled
 branches. Edits that invalidate a snapped coordinate or change the lattice
 still use a full solve.
 
+## Retaining profiles after a construction edit
+
+An ARM64 macOS release probe assembled a sketch with a hatched plate,
+24 circular holes, and an independent construction segment after moving
+the segment's endpoint. Both paths assembled the same solved geometry and
+checked the profile and hatch counts. The timings are medians of five runs
+of 2,500 assemblies and exclude parsing and constraint solving.
+
+| Derived work | Time per 2,500 assemblies |
+| --- | ---: |
+| Rebuild profiles and resolve hatching | 82.5 ms |
+| Compare boundary inputs and reuse profiles and hatch resolution | 2.8 ms |
+
+The reuse path checks the assembled boundaries and retains their existing
+profile and hatch data. Hatch strokes are still clipped when rendered.
+
 ## Native profiling
 
 Use the built-in bracket example and compare builds with the same Cargo profile
