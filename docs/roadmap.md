@@ -11,7 +11,8 @@
    in the destination application, and checking its behavior after re-solving.
 4. Explore Markdown embedding using the same source and SVG output. See
    [ADR 0007](adr/0007-linked-source-and-canvas-editing.md) for linked
-   selection and direct geometry editing in the desktop editor.
+   selection and direct geometry editing in the desktop editor, and
+   [ADR 0010](adr/0010-graphical-dimensions.md) for graphical dimensions.
 
 See [ADR 0002](adr/0002-sampled-constraint-solver.md) for the current solver
 boundary and backend alternatives, and [ADR 0003](adr/0003-profile-topology-and-cad-exchange.md)

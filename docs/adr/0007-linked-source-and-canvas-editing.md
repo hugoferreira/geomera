@@ -97,7 +97,9 @@ dirty status and save workflow.
 ## Consequences
 
 The parser supplies source identity and edit ranges. The desktop editor
-owns hit testing, overlay layout, filtering, and source edit transactions.
+owns hit testing, viewport integration, filtering, and source edit transactions.
+The [graphical dimensions ADR](0010-graphical-dimensions.md) defines shared
+dimension layout.
 Precision of the source map determines which interactions are available.
 Live drag updates need a grouped transaction in the text editor. The
 current egui-pop version records each external edit as a separate undo

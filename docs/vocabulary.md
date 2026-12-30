@@ -26,6 +26,10 @@
 | Supporting circle | The full circle containing a circular arc. | [Sketch language](language.md#placement-and-connectivity) |
 | Driving dimension | A prescribed value or expression that supplies the target of a dimensional constraint. | [ADR 0006](adr/0006-planar-sketch-constraint-coverage.md#constraint-modes-and-geomera-extensions) |
 | Reference dimension | A proposed measurement of solved geometry that contributes no solver residual. | [ADR 0006](adr/0006-planar-sketch-constraint-coverage.md#constraint-modes-and-geomera-extensions) |
+| Dimension annotation | A drawing element that relates a displayed measurement or driving value to the measured geometry. | [ADR 0010](adr/0010-graphical-dimensions.md) |
+| Dimension line | The line or arc along which arrowheads show the span of a measurement. | [ADR 0010](adr/0010-graphical-dimensions.md) |
+| Extension line | A thin line from a measured point or feature to a dimension line offset from the geometry. | [ADR 0010](adr/0010-graphical-dimensions.md) |
+| Leader | A line that connects an annotation to the feature or measurement it identifies. | [ADR 0010](adr/0010-graphical-dimensions.md) |
 | Branch condition | A condition that restricts a relation to a valid geometric configuration, such as internal circle tangency. | [Contact and clearance](language.md#contact-and-clearance) |
 | Rigid group | Point references and optional circle sizes whose shape is preserved as the group moves and rotates. | [Fixed entities and rigid groups](language.md#fixed-entities-and-rigid-groups) |
 | Reference pose | The point coordinates and circle sizes that describe a rigid group's shape in source. | [Fixed entities and rigid groups](language.md#fixed-entities-and-rigid-groups) |
