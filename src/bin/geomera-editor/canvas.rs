@@ -1,4 +1,7 @@
-use crate::links::CanvasSelection;
+use crate::{
+    constraint_overlay::{self, Overlay},
+    links::CanvasSelection,
+};
 use eframe::egui::{self, Align2, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2};
 use egui_pop_core::theme::Tokens;
 use geomera::{
@@ -10,6 +13,7 @@ use geomera::{
 pub(super) enum Pick {
     Entity(SourceEntity),
     Dimension(DimensionId),
+    Constraint(usize),
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -36,6 +40,7 @@ pub(super) struct View {
     zoom: f32,
     pan: Vec2,
     pub(super) grid: GridMode,
+    pub(super) constraints: Overlay,
 }
 
 impl Default for View {
@@ -44,6 +49,7 @@ impl Default for View {
             zoom: 1.0,
             pan: Vec2::ZERO,
             grid: GridMode::default(),
+            constraints: Overlay::default(),
         }
     }
 }
@@ -119,8 +125,31 @@ impl View {
                 }
             }
             draw_dimensions(&drawing, &transform, &tokens, &dimensions, selection);
-            if let Some(map) = source_map
+            let (markers, hidden_markers) = source_map.map_or_else(
+                || (Vec::new(), 0),
+                |map| {
+                    self.constraints.layout(
+                        map.constraints(),
+                        geometry,
+                        rect.shrink(8.0).with_max_y(rect.max.y - 28.0),
+                        dimensions.iter().map(|drawing| {
+                            Rect::from_two_pos(
+                                transform.to_screen(drawing.label_bounds.min),
+                                transform.to_screen(drawing.label_bounds.max),
+                            )
+                            .expand(2.0)
+                        }),
+                        |point| transform.to_screen(point),
+                    )
+                },
+            );
+            picked =
+                constraint_overlay::paint(ui, &drawing, &tokens, &markers, selection.constraint)
+                    .map(Pick::Constraint);
+            if picked.is_none()
+                && let Some(map) = source_map
                 && let Some(pointer) = response.interact_pointer_pos().or(pointer)
+                && markers.iter().all(|marker| !marker.rect.contains(pointer))
             {
                 let candidates = entity_candidates(geometry, &transform, pointer);
                 let label = dimension_at(&dimensions, transform.to_world(pointer))
@@ -159,9 +188,18 @@ impl View {
                 };
                 format!("{hidden_dimensions} {noun} hidden")
             });
+            let marker_notice = (hidden_markers > 0).then(|| {
+                let noun = if hidden_markers == 1 {
+                    "constraint"
+                } else {
+                    "constraints"
+                };
+                format!("{hidden_markers} {noun} hidden")
+            });
             let legend = grid_legend
                 .into_iter()
                 .chain(dimension_notice)
+                .chain(marker_notice)
                 .collect::<Vec<_>>()
                 .join(" · ");
             if !legend.is_empty() {
@@ -776,6 +814,7 @@ mod tests {
             zoom: 2.0,
             pan: Vec2::new(20.0, 30.0),
             grid: GridMode::Points,
+            constraints: Overlay::default(),
         };
         view.fit();
         assert_eq!(view.zoom_percent(), 100);

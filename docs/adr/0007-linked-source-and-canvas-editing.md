@@ -11,7 +11,8 @@ unique target, explicit render row, or entity declaration. Moving the
 source cursor onto a linked target or render row highlights the dimension
 and its operands. Clicking an editable target focuses its selected number
 in the source editor. Selecting a constraint statement highlights its
-operands. Constraint overlays and point dragging are pending.
+operands. The preview can show clickable constraint markers and filter them
+by kind or by hard and soft mode. Point dragging is pending.
 
 ## Context
 

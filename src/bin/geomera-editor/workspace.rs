@@ -209,9 +209,12 @@ impl Editor {
                     self.workspace.active_pane = active;
                 }
                 if active == Pane::Preview {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        self.preview_controls(ui, tokens);
-                    });
+                    ui.with_layout(
+                        Layout::right_to_left(Align::Center).with_main_wrap(true),
+                        |ui| {
+                            self.preview_controls(ui, tokens);
+                        },
+                    );
                 }
             });
             ui.add_space(8.0);
@@ -275,6 +278,9 @@ impl Editor {
             })
             .response
             .on_hover_text("Grid display");
+        let constraints = Self::source_map_at(self.preview.as_ref(), self.source.version())
+            .map_or(&[][..], geomera::SourceMap::constraints);
+        self.view.constraints.menu(ui, tokens, constraints);
         let branch_count = self
             .current_report()
             .map_or(0, |report| report.alternatives.len() + 1);

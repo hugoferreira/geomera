@@ -1,5 +1,7 @@
 mod canvas;
+mod constraint_overlay;
 mod highlight;
+mod icons;
 mod keyword_help;
 mod links;
 mod workspace;
@@ -170,11 +172,25 @@ impl Editor {
     }
 
     fn current_source_map(&self) -> Option<&SourceMap> {
-        let (revision, preview) = self.preview.as_ref()?;
-        if *revision != self.source.version() {
+        Self::source_map_at(self.preview.as_ref(), self.source.version())
+    }
+
+    fn source_map_at(preview: Option<&(u64, Preview)>, version: u64) -> Option<&SourceMap> {
+        let (revision, preview) = preview?;
+        if *revision != version {
             return None;
         }
         preview.as_ref().ok().map(|(_, map)| map)
+    }
+
+    fn reveal_constraint(&self, line: usize) {
+        if let Some(source) = self.current_source_map().and_then(|map| {
+            map.constraints()
+                .iter()
+                .find(|source| source.statement.line == line)
+        }) {
+            links::reveal(&self.source, &source.statement);
+        }
     }
 
     fn reveal_entity(&self, entity: SourceEntity) {
@@ -282,12 +298,7 @@ impl Editor {
     }
 
     fn preview_panel(&mut self, ui: &mut egui::Ui) {
-        let source_map = self.preview.as_ref().and_then(|(revision, preview)| {
-            if *revision != self.source.version() {
-                return None;
-            }
-            preview.as_ref().ok().map(|(_, map)| map)
-        });
+        let source_map = Self::source_map_at(self.preview.as_ref(), self.source.version());
         let selection = source_map.map_or_else(links::CanvasSelection::default, |map| {
             links::CanvasSelection::from_source(&self.source, map)
         });
@@ -299,6 +310,7 @@ impl Editor {
             match pick {
                 canvas::Pick::Entity(entity) => self.reveal_entity(entity),
                 canvas::Pick::Dimension(id) => self.reveal_dimension(id),
+                canvas::Pick::Constraint(line) => self.reveal_constraint(line),
             }
             self.workspace.reveal_source();
             ui.ctx().request_repaint();
@@ -498,6 +510,27 @@ mod tests {
         assert!(editor.source.undo(None, "test").unwrap().is_some());
         assert_eq!(editor.source.text(), source);
         assert!(!editor.source.can_undo());
+    }
+
+    #[test]
+    fn revealing_a_constraint_selects_its_statement_without_the_comment() {
+        let ctx = egui::Context::default();
+        let text = geomera::BRACKET.replace("parallel AB CD", "prefer parallel AB CD # notes");
+        let mut editor = Editor::new(text.clone(), None, &ctx);
+        let (sketch, map) = geomera::parse_with_source_map(&text).unwrap();
+        let line = map
+            .constraints()
+            .iter()
+            .find(|source| source.soft)
+            .unwrap()
+            .statement
+            .line;
+        editor.publish_preview(
+            editor.source.version(),
+            Ok((geomera::solve(&sketch).into(), map)),
+        );
+        editor.reveal_constraint(line);
+        assert_eq!(editor.source.selected_text(), "prefer parallel AB CD");
     }
 
     #[test]

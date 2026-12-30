@@ -110,6 +110,13 @@ number in **Source**. A reference label selects its render row or entity
 declaration. Place the source cursor on a linked target or render row to
 highlight both the dimension and its geometry.
 
+Use **Constraints** beside the grid control to show constraint markers.
+Filter by relation type or by hard and soft mode. Click a marker to reveal
+its source statement. Select a statement in **Source** to highlight its
+geometry even when the markers are filtered or hidden. Markers sit beside
+a visible operand. The canvas reports markers that lack space at the
+current zoom.
+
 When dimensions do not fit in the preview, the canvas counts the hidden
 annotations. Automatic linear dimensions can move to the other side of
 their span. Explicit sides stay fixed. Exports use drawing-space layout.

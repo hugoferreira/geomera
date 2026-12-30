@@ -4,7 +4,8 @@
 
 Accepted.
 
-Implementation pending.
+The constraint overlay and its menu use a typed native glyph catalog.
+Migration of existing toolbar controls and a glyph sheet are pending.
 
 ## Context
 
