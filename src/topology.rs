@@ -11,7 +11,13 @@ pub(crate) fn is_profile_diagnostic(diagnostic: &Diagnostic) -> bool {
     )
 }
 
-pub(crate) fn profiles(geometry: &Geometry, vertices: &[usize]) -> (Vec<Profile>, Vec<Diagnostic>) {
+pub(crate) fn refresh_profiles(geometry: &mut Geometry) -> Vec<Diagnostic> {
+    let (profiles, diagnostics) = profiles(geometry);
+    geometry.profiles = profiles;
+    diagnostics
+}
+
+fn profiles(geometry: &Geometry) -> (Vec<Profile>, Vec<Diagnostic>) {
     let edges: Vec<_> = geometry
         .lines
         .iter()
@@ -33,7 +39,8 @@ pub(crate) fn profiles(geometry: &Geometry, vertices: &[usize]) -> (Vec<Profile>
                 }),
         )
         .collect();
-    let canonical_ends = |edge: &PathEdge| ends(geometry, edge).map(|point| vertices[point]);
+    let canonical_ends =
+        |edge: &PathEdge| ends(geometry, edge).map(|point| geometry.profile_vertex(point));
     let mut adjacency = vec![Vec::new(); geometry.points.len()];
     for (index, edge) in edges.iter().enumerate() {
         for vertex in canonical_ends(edge) {

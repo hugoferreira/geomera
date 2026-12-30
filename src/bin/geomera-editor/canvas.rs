@@ -1,6 +1,9 @@
+mod grid;
+
+pub(super) use grid::GridMode;
+
 use crate::{
     constraint_overlay::{self, Overlay},
-    grid,
     links::CanvasSelection,
     point_drag,
 };
@@ -27,26 +30,6 @@ pub(super) enum Pick {
         finished: bool,
     },
     CancelPointDrag,
-}
-
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(super) enum GridMode {
-    #[default]
-    Lines,
-    Points,
-    Off,
-}
-
-impl GridMode {
-    pub(super) const ALL: [Self; 3] = [Self::Lines, Self::Points, Self::Off];
-
-    pub(super) fn label(self) -> &'static str {
-        match self {
-            Self::Lines => "Lines",
-            Self::Points => "Points",
-            Self::Off => "Off",
-        }
-    }
 }
 
 pub(super) struct View {
@@ -157,7 +140,7 @@ impl View {
                 .or(geometry.grid)
                 .or_else(|| transform.adaptive_grid(rect, self.grid_shape));
             let spacing = grid.and_then(|grid| {
-                draw_grid(
+                grid::draw_grid(
                     &drawing,
                     rect,
                     &transform,
@@ -643,157 +626,6 @@ impl Transform {
     }
 }
 
-fn grid_positions(range: egui::Rangef, origin: f32, step: f32) -> impl Iterator<Item = f32> {
-    let first = range.min + (origin - range.min).rem_euclid(step);
-    std::iter::successors(first.is_finite().then_some(first), move |&position| {
-        let next = position + step;
-        (next > position).then_some(next)
-    })
-    .take_while(move |&position| position < range.max)
-}
-
-fn draw_grid(
-    painter: &Painter,
-    rect: Rect,
-    transform: &Transform,
-    tokens: &Tokens,
-    mode: GridMode,
-    opacity: u8,
-    grid: Grid,
-) -> Option<f64> {
-    if mode == GridMode::Off {
-        return None;
-    }
-    let spacing = grid.spacing();
-    let step_px = (spacing * transform.scale) as f32;
-    let origin = transform.to_screen(Position { x: 0.0, y: 0.0 });
-    if !step_px.is_finite() || step_px <= 0.0 || !origin.is_finite() {
-        return None;
-    }
-    let background = tokens.surface.sunken;
-    // Dense declared grids retain their snap spacing without emitting an
-    // unbounded number of marks or filling the viewport with noise.
-    let show_sites = opacity > 0
-        && step_px >= 12.0
-        && spacing >= Grid::minimum_spacing_at(transform.visible_magnitude(rect));
-    if show_sites && grid.shape() != GridShape::Square {
-        let color =
-            background.lerp_to_gamma(tokens.border.strong, 0.36 * f32::from(opacity) / 100.0);
-        draw_oblique_grid(painter, rect, transform, mode, grid, color);
-    } else if show_sites {
-        let strength = f32::from(opacity) / 100.0;
-        for (world_step, blend, radius) in [(spacing, 0.36, 1.25), (spacing * 5.0, 0.72, 1.75)] {
-            let color = background.lerp_to_gamma(tokens.border.strong, blend * strength);
-            let (anchor, step) = square_grid_phase(rect, transform, world_step);
-            let columns = grid_positions(rect.x_range(), anchor.x, step);
-            let rows = grid_positions(rect.y_range(), anchor.y, step);
-            if mode == GridMode::Lines {
-                for x in columns {
-                    painter.vline(x, rect.y_range(), Stroke::new(1.0, color));
-                }
-                for y in rows {
-                    painter.hline(rect.x_range(), y, Stroke::new(1.0, color));
-                }
-            } else {
-                let rows: Vec<_> = rows.collect();
-                for x in columns {
-                    for &y in &rows {
-                        painter.circle_filled(Pos2::new(x, y), radius, color);
-                    }
-                }
-            }
-        }
-    }
-    let x_axis = background.lerp_to_gamma(tokens.status.danger, 0.55);
-    let y_axis = background.lerp_to_gamma(tokens.status.success, 0.55);
-    if rect.y_range().contains(origin.y) {
-        painter.hline(rect.x_range(), origin.y, Stroke::new(1.0, x_axis));
-        draw_label(
-            painter,
-            Pos2::new(rect.right() - 12.0, origin.y - 8.0),
-            Align2::RIGHT_BOTTOM,
-            "X",
-            tokens.status.danger,
-            background,
-            tokens.radius.widget,
-        );
-    }
-    if rect.x_range().contains(origin.x) {
-        painter.vline(origin.x, rect.y_range(), Stroke::new(1.0, y_axis));
-        draw_label(
-            painter,
-            Pos2::new(origin.x + 8.0, rect.top() + 12.0),
-            Align2::LEFT_TOP,
-            "Y",
-            tokens.status.success,
-            background,
-            tokens.radius.widget,
-        );
-    }
-    (opacity > 0).then_some(spacing)
-}
-
-fn square_grid_phase(rect: Rect, transform: &Transform, spacing: f64) -> (Pos2, f32) {
-    // Project a nearby site before narrowing to screen coordinates. The
-    // projected world origin can be too far away to retain the grid phase.
-    let center = transform.to_world(rect.center());
-    let site = Position {
-        x: (center.x / spacing).round() * spacing,
-        y: (center.y / spacing).round() * spacing,
-    };
-    (
-        transform.to_screen(site),
-        (spacing * transform.scale) as f32,
-    )
-}
-
-fn draw_oblique_grid(
-    painter: &Painter,
-    rect: Rect,
-    transform: &Transform,
-    mode: GridMode,
-    grid: Grid,
-    color: egui::Color32,
-) {
-    let min = transform.to_world(rect.left_bottom());
-    let max = transform.to_world(rect.right_top());
-    let row_step = grid.row_step();
-    let column_step = grid.column_step();
-    let start_row = (min.y / row_step).floor() as i64;
-    let end_row = (max.y / row_step).ceil() as i64;
-    let spacing = grid.spacing();
-    let start_column = ((min.x - 3.0 * spacing) / column_step).floor() as i64;
-    let end_column = (max.x / column_step).ceil() as i64;
-    for row in start_row..=end_row {
-        let y = row as f64 * row_step;
-        for column in start_column..=end_column {
-            for (index, offset) in grid.offsets(row.rem_euclid(2) != 0).iter().enumerate() {
-                let x = column as f64 * column_step + offset * spacing;
-                let site = transform.to_screen(Position { x, y });
-                if mode == GridMode::Points {
-                    painter.circle_filled(site, 1.25, color);
-                    continue;
-                }
-                let triangle = grid.shape() == GridShape::Triangular;
-                let edge = |dx, dy| {
-                    let end = transform.to_screen(Position {
-                        x: x + dx,
-                        y: y + dy,
-                    });
-                    painter.line_segment([site, end], Stroke::new(1.0, color));
-                };
-                if triangle || index == 0 {
-                    edge(spacing, 0.0);
-                    edge(-spacing / 2.0, row_step);
-                }
-                if triangle || index == 1 {
-                    edge(spacing / 2.0, row_step);
-                }
-            }
-        }
-    }
-}
-
 fn draw_geometry(painter: &Painter, geometry: &Geometry, transform: &Transform, tokens: &Tokens) {
     let outline = Stroke::new(2.0, tokens.accent.default);
     let guide = Stroke::new(1.25, tokens.text.muted);
@@ -1237,103 +1069,6 @@ fn readable_number(value: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn grid_modes_draw_lines_points_or_nothing_on_the_same_lattice() {
-        let ctx = egui::Context::default();
-        let rect = Rect::from_min_max(Pos2::new(15.0, 15.0), Pos2::new(185.0, 185.0));
-        let transform = Transform {
-            screen_center: Pos2::new(-5.0, -3.0),
-            world_center: Position { x: 0.0, y: 0.0 },
-            scale: 10.0,
-        };
-        let render = |mode, opacity, transform: &Transform, grid: Option<Grid>| {
-            let mut spacing = None;
-            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-                spacing = draw_grid(
-                    ui.painter(),
-                    rect,
-                    transform,
-                    &Tokens::of(ui.ctx()),
-                    mode,
-                    opacity,
-                    grid.or_else(|| transform.adaptive_grid(rect, GridShape::Square))
-                        .unwrap(),
-                );
-            });
-            output.textures_delta.clear();
-            (spacing, output.shapes)
-        };
-
-        let opacity = View::default().grid_opacity;
-        assert_eq!(opacity, 50);
-        let (spacing, lines) = render(GridMode::Lines, opacity, &transform, None);
-        assert_eq!(spacing, Some(5.0));
-        let tokens = Tokens::of(&ctx);
-        let subdued = tokens
-            .surface
-            .sunken
-            .lerp_to_gamma(tokens.border.strong, 0.18);
-        assert!(lines.iter().any(|shape| matches!(
-            shape.shape,
-            egui::Shape::LineSegment { points: [a, b], stroke }
-                if a.x == 45.0 && b.x == 45.0 && stroke.color == subdued
-        )));
-        assert!(lines.iter().any(|shape| matches!(
-            shape.shape,
-            egui::Shape::LineSegment { points: [a, b], .. } if a.y == 47.0 && b.y == 47.0
-        )));
-
-        let (spacing, points) = render(GridMode::Points, opacity, &transform, None);
-        assert_eq!(spacing, Some(5.0));
-        assert!(points.iter().any(|shape| matches!(
-            &shape.shape,
-            egui::Shape::Circle(circle)
-                if circle.center == Pos2::new(45.0, 47.0) && circle.fill == subdued
-        )));
-        assert!(
-            !points
-                .iter()
-                .any(|shape| matches!(shape.shape, egui::Shape::LineSegment { .. }))
-        );
-
-        let centered = Transform {
-            screen_center: rect.center(),
-            ..transform
-        };
-        let (spacing, axes) = render(GridMode::Lines, 0, &centered, None);
-        assert_eq!(spacing, None);
-        assert_eq!(
-            axes.iter()
-                .filter(|shape| matches!(shape.shape, egui::Shape::LineSegment { .. }))
-                .count(),
-            2,
-        );
-        let (spacing, hidden) = render(GridMode::Off, opacity, &centered, None);
-        assert_eq!(spacing, None);
-        assert!(hidden.is_empty());
-
-        let dense = Grid::new(GridShape::Hexagonal, 1e-6);
-        let (spacing, hidden_sites) = render(GridMode::Points, opacity, &centered, dense);
-        assert_eq!(spacing, Some(1e-6));
-        assert_eq!(hidden_sites.len(), axes.len());
-    }
-
-    #[test]
-    fn square_grid_projects_a_nearby_snap_site_at_large_coordinates() {
-        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::splat(600.0));
-        let transform = Transform {
-            screen_center: rect.center(),
-            world_center: Position { x: 9e8, y: 9e8 },
-            scale: 4e8,
-        };
-        let (anchor, step) = square_grid_phase(rect, &transform, 1e-6);
-        assert_eq!(anchor, rect.center());
-        assert_eq!(
-            grid_positions(rect.x_range(), anchor.x, step).next(),
-            Some(300.0)
-        );
-    }
 
     #[test]
     fn fit_resets_the_transform_and_preserves_grid_settings() {

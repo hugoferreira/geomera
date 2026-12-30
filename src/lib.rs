@@ -21,7 +21,7 @@ pub use dimensions::{
     dimension_drawings, preview_dimension_drawings,
 };
 pub use export::{dimensions, render_dxf, render_svg};
-pub use grid::{Grid, GridShape};
+pub use grid::{Grid, GridShape, GridSite};
 pub use parser::{parse, parse_with_source_map};
 pub use presentation::{isolated_point_mask, view_bounds, visible_isolated_point};
 pub use solver::{PreviewSolver, solve};
@@ -378,6 +378,12 @@ pub struct Geometry {
     pub hatch_regions: Vec<HatchRegion>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub hatch_diagnostics: Vec<Diagnostic>,
+}
+
+impl Geometry {
+    fn profile_vertex(&self, point: usize) -> usize {
+        self.point_vertices.get(point).copied().unwrap_or(point)
+    }
 }
 
 /// A feasible candidate selected by the solver, with other sampled branches when available.

@@ -1,4 +1,4 @@
-use crate::Position;
+use crate::{Bounds, Position};
 use serde::Serialize;
 
 pub(crate) const SQUARE: &str = "square";
@@ -46,6 +46,14 @@ pub struct Grid {
     spacing: f64,
 }
 
+/// An indexed intersection of a grid row and column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GridSite {
+    row: i64,
+    column: i64,
+    offset: usize,
+}
+
 impl Grid {
     pub fn new(shape: GridShape, spacing: f64) -> Option<Self> {
         (spacing > 0.0 && (3.0 * spacing).is_finite()).then_some(Self { shape, spacing })
@@ -59,21 +67,21 @@ impl Grid {
         self.spacing
     }
 
-    pub fn row_step(self) -> f64 {
+    fn row_step(self) -> f64 {
         match self.shape {
             GridShape::Square => self.spacing,
             _ => self.spacing * 3_f64.sqrt() / 2.0,
         }
     }
 
-    pub fn column_step(self) -> f64 {
+    fn column_step(self) -> f64 {
         match self.shape {
             GridShape::Hexagonal => 3.0 * self.spacing,
             _ => self.spacing,
         }
     }
 
-    pub fn offsets(self, odd_row: bool) -> &'static [f64] {
+    fn offsets(self, odd_row: bool) -> &'static [f64] {
         match (self.shape, odd_row) {
             (GridShape::Square, _) | (GridShape::Triangular, false) => &[0.0],
             (GridShape::Triangular, true) => &[0.5],
@@ -82,10 +90,89 @@ impl Grid {
         }
     }
 
+    fn position(self, row: i64, column: i64, offset: f64) -> Position {
+        Position::new(
+            column as f64 * self.column_step() + offset * self.spacing,
+            row as f64 * self.row_step(),
+        )
+    }
+
+    /// Enumerate sites in the rows and columns that cover the supplied bounds.
+    /// Includes adjacent sites whose edges can enter the bounds.
+    pub fn sites_in(self, bounds: Bounds) -> impl Iterator<Item = (GridSite, Position)> {
+        let row_step = self.row_step();
+        let column_step = self.column_step();
+        let first_row = (bounds.min.y / row_step).floor() as i64;
+        let last_row = (bounds.max.y / row_step).ceil() as i64;
+        let first_column = ((bounds.min.x - column_step) / column_step).floor() as i64;
+        let last_column = (bounds.max.x / column_step).ceil() as i64;
+        (first_row..=last_row).flat_map(move |row| {
+            (first_column..=last_column).flat_map(move |column| {
+                self.offsets(row.rem_euclid(2) != 0).iter().enumerate().map(
+                    move |(offset, &value)| {
+                        (
+                            GridSite {
+                                row,
+                                column,
+                                offset,
+                            },
+                            self.position(row, column, value),
+                        )
+                    },
+                )
+            })
+        })
+    }
+
+    /// Edges toward higher rows or to the right. Each edge is emitted once.
+    pub fn forward_edges(self, site: GridSite) -> impl Iterator<Item = [Position; 2]> {
+        let GridSite {
+            row,
+            column,
+            offset,
+        } = site;
+        let odd = row.rem_euclid(2) != 0;
+        let column_left = column.saturating_sub(1);
+        let column_right = column.saturating_add(1);
+        let up = row.saturating_add(1);
+        let ends = match (self.shape, offset) {
+            (GridShape::Square, 0) => [Some((row, column_right, 0)), Some((up, column, 0)), None],
+            (GridShape::Triangular, 0) => [
+                Some((row, column_right, 0)),
+                Some((up, if odd { column } else { column_left }, 0)),
+                Some((up, if odd { column_right } else { column }, 0)),
+            ],
+            (GridShape::Hexagonal, 0) => [
+                Some((row, column, 1)),
+                Some((up, if odd { column } else { column_left }, 1)),
+                None,
+            ],
+            (GridShape::Hexagonal, 1) => [
+                Some((up, if odd { column_right } else { column }, 0)),
+                None,
+                None,
+            ],
+            _ => [None; 3],
+        };
+        let start = self
+            .offsets(odd)
+            .get(offset)
+            .map(|&value| self.position(row, column, value));
+        ends.into_iter()
+            .flatten()
+            .filter_map(move |(row, column, offset)| {
+                let value = self.offsets(row.rem_euclid(2) != 0)[offset];
+                start.map(|start| [start, self.position(row, column, value)])
+            })
+    }
+
     /// Each row parity and offset is an independent rectangular sublattice.
     /// Find its nearest site, then compare those candidates in sketch space.
     pub fn nearest(self, target: Position, axes: [bool; 2]) -> Option<Position> {
-        if self.spacing < Self::minimum_spacing_at(target.x.abs().max(target.y.abs())) {
+        if !target.x.is_finite()
+            || !target.y.is_finite()
+            || self.spacing < Self::minimum_spacing_at(target.x.abs().max(target.y.abs()))
+        {
             return None;
         }
         let row_step = self.row_step();
@@ -94,19 +181,20 @@ impl Grid {
         let mut best: Option<(Position, f64)> = None;
         for odd in [false, true] {
             let parity = if odd { 1.0 } else { 0.0 };
-            let row = ((target.y / row_step - parity) / 2.0).round() * 2.0 + parity;
-            let y = row * row_step;
+            let row = (((target.y / row_step - parity) / 2.0).round() * 2.0 + parity) as i64;
+            let y = row as f64 * row_step;
             if !axes[1] && (y - target.y).abs() > tolerance {
                 continue;
             }
             for offset in self.offsets(odd) {
-                let x = round_to_period(target.x, offset * self.spacing, column_step);
-                if !axes[0] && (x - target.x).abs() > tolerance {
+                let column = ((target.x - offset * self.spacing) / column_step).round() as i64;
+                let site = self.position(row, column, *offset);
+                if !axes[0] && (site.x - target.x).abs() > tolerance {
                     continue;
                 }
-                let distance = (x - target.x).hypot(y - target.y);
+                let distance = (site.x - target.x).hypot(site.y - target.y);
                 if distance.is_finite() && best.is_none_or(|(_, current)| distance < current) {
-                    best = Some((Position { x, y }, distance));
+                    best = Some((site, distance));
                 }
             }
         }
@@ -124,10 +212,6 @@ impl Grid {
     pub fn minimum_spacing_at(magnitude: f64) -> f64 {
         8.0 * (magnitude.next_up() - magnitude)
     }
-}
-
-fn round_to_period(value: f64, offset: f64, period: f64) -> f64 {
-    ((value - offset) / period).round() * period + offset
 }
 
 #[cfg(test)]
@@ -175,5 +259,34 @@ mod tests {
         let y = 460_000_017.0 * grid.row_step();
         let site = Position { x: 1.25, y };
         assert_eq!(grid.nearest(site, [false, false]), Some(site));
+    }
+
+    #[rstest::rstest]
+    #[case(GridShape::Square, 2)]
+    #[case(GridShape::Triangular, 3)]
+    #[case(GridShape::Hexagonal, 2)]
+    fn drawn_edges_join_sites_at_the_declared_spacing(
+        #[case] shape: GridShape,
+        #[case] origin_edges: usize,
+    ) {
+        let grid = Grid::new(shape, 2.5).unwrap();
+        let bounds = Bounds {
+            min: Position::new(-5.0, -5.0),
+            max: Position::new(5.0, 5.0),
+        };
+        let origin = Position::new(0.0, 0.0);
+        let mut seen_origin = false;
+        for (site, position) in grid.sites_in(bounds) {
+            if position == origin {
+                seen_origin = true;
+                assert_eq!(grid.forward_edges(site).count(), origin_edges);
+            }
+            for [a, b] in grid.forward_edges(site) {
+                assert_eq!(a, position);
+                assert_eq!(grid.nearest(b, [false, false]), Some(b));
+                assert!((a.minus(b).norm() - grid.spacing()).abs() < 1e-12);
+            }
+        }
+        assert!(seen_origin);
     }
 }

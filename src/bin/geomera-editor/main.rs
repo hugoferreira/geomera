@@ -1,6 +1,5 @@
 mod canvas;
 mod constraint_overlay;
-mod grid;
 mod highlight;
 mod icon_study;
 mod icons;

@@ -55,7 +55,11 @@ pub(crate) fn is_hatch_diagnostic(diagnostic: &Diagnostic) -> bool {
     )
 }
 
-pub(crate) fn resolve(
+pub(crate) fn refresh(geometry: &mut Geometry, annotations: &[HatchAnnotation]) {
+    (geometry.hatch_regions, geometry.hatch_diagnostics) = resolve(geometry, annotations);
+}
+
+fn resolve(
     geometry: &Geometry,
     annotations: &[HatchAnnotation],
 ) -> (Vec<HatchRegion>, Vec<Diagnostic>) {
@@ -251,7 +255,7 @@ impl Pattern {
 
 fn boundary_curves(geometry: &Geometry, boundary: &Boundary, rotation: f64) -> Vec<Curve> {
     let point = |index: usize| {
-        let vertex = geometry.point_vertices.get(index).copied().unwrap_or(index);
+        let vertex = geometry.profile_vertex(index);
         geometry.points[vertex].position.rotated(rotation)
     };
     match boundary {

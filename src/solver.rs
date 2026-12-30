@@ -385,7 +385,6 @@ impl<'a> Graph<'a> {
             profiles: Vec::new(),
             point_vertices: Vec::new(),
         };
-        let (profiles, mut diagnostics) = topology::profiles(&geometry, self.point_vertices);
         if self
             .point_vertices
             .iter()
@@ -395,12 +394,9 @@ impl<'a> Graph<'a> {
         {
             geometry.point_vertices = self.point_vertices.to_vec();
         }
-        geometry.profiles = profiles;
-        let (hatch_regions, hatch_diagnostics) =
-            topology::hatching::resolve(&geometry, &sketch.hatch_annotations);
-        geometry.hatch_regions = hatch_regions;
-        diagnostics.extend(hatch_diagnostics.iter().cloned());
-        geometry.hatch_diagnostics = hatch_diagnostics;
+        let mut diagnostics = topology::refresh_profiles(&mut geometry);
+        topology::hatching::refresh(&mut geometry, &sketch.hatch_annotations);
+        diagnostics.extend_from_slice(&geometry.hatch_diagnostics);
         (geometry, diagnostics)
     }
 }

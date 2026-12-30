@@ -324,13 +324,14 @@ fn refresh_presentation(
                 .any(topology::is_profile_diagnostic);
     let hatches_changed =
         topology_changed || previous.hatch_annotations != sketch.hatch_annotations;
+    let dimensions_changed = previous.dimension_annotations != sketch.dimension_annotations;
     let refresh = |geometry: &mut Geometry| {
         if labels_changed {
             refresh_labels(geometry, sketch);
         }
         geometry.render = sketch.render;
         geometry.grid = sketch.grid;
-        if previous.dimension_annotations != sketch.dimension_annotations {
+        if dimensions_changed {
             geometry
                 .dimension_annotations
                 .clone_from(&sketch.dimension_annotations);
@@ -339,24 +340,20 @@ fn refresh_presentation(
     let Some(primary) = &mut report.geometry else {
         return;
     };
-    refresh(primary);
-    let profile_diagnostics = if refresh_profile_diagnostics {
-        let (profiles, diagnostics) = refresh_profiles(primary);
-        primary.profiles = profiles;
-        Some(diagnostics)
-    } else {
-        None
-    };
-    for geometry in &mut report.alternatives {
+    let mut profile_diagnostics = None;
+    for (branch, geometry) in std::iter::once(&mut *primary)
+        .chain(&mut report.alternatives)
+        .enumerate()
+    {
         refresh(geometry);
-        if topology_changed {
-            geometry.profiles = refresh_profiles(geometry).0;
+        if topology_changed || branch == 0 && refresh_profile_diagnostics {
+            let diagnostics = topology::refresh_profiles(geometry);
+            if branch == 0 {
+                profile_diagnostics = Some(diagnostics);
+            }
         }
-    }
-    if hatches_changed {
-        for geometry in std::iter::once(&mut *primary).chain(&mut report.alternatives) {
-            (geometry.hatch_regions, geometry.hatch_diagnostics) =
-                topology::hatching::resolve(geometry, &sketch.hatch_annotations);
+        if hatches_changed {
+            topology::hatching::refresh(geometry, &sketch.hatch_annotations);
         }
     }
     if let Some(profiles) = profile_diagnostics {
@@ -394,15 +391,6 @@ fn replace_render_diagnostics(
     diagnostics.extend(profiles);
     diagnostics.extend_from_slice(hatches);
     diagnostics.extend(remaining_dof);
-}
-
-fn refresh_profiles(geometry: &Geometry) -> (Vec<Profile>, Vec<Diagnostic>) {
-    let vertices = if geometry.point_vertices.is_empty() {
-        Cow::Owned((0..geometry.points.len()).collect())
-    } else {
-        Cow::Borrowed(geometry.point_vertices.as_slice())
-    };
-    topology::profiles(geometry, &vertices)
 }
 
 fn refresh_labels(geometry: &mut Geometry, sketch: &Sketch) {
