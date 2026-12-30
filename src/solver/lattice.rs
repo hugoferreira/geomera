@@ -59,16 +59,17 @@ impl<'a> RetainedSites<'a> {
         geometry: &Geometry,
         values: &[f64],
         mobility: Option<&mut SketchMobility>,
+        report_diagnostics: bool,
     ) -> Option<(usize, Vec<Diagnostic>)> {
         if self.points().next().is_none() {
-            return Some(rank(graph, values, mobility));
+            return Some(rank(graph, values, mobility, report_diagnostics));
         }
         let trial = self.pinned_sketch(graph.sketch, geometry);
         let pinned = Graph::new(&trial, self.vertices);
         if pinned.scale != graph.scale {
             return None;
         }
-        let (count, mut diagnostics) = rank(&pinned, values, mobility);
+        let (count, mut diagnostics) = rank(&pinned, values, mobility, report_diagnostics);
         discard_pin_warnings(&mut diagnostics, &self.groups);
         Some((count, diagnostics))
     }
@@ -236,7 +237,10 @@ fn discard_pin_warnings(diagnostics: &mut Vec<Diagnostic>, groups: &[SnapGroup])
     // The solver sees individual pins, while the author wrote a single relation
     // that may still constrain a different point from the same list.
     diagnostics.retain(|item| {
-        item.code != "redundant" || !groups.iter().any(|group| item.line == Some(group.line))
+        !matches!(
+            item.code,
+            "redundant" | "locally_dependent" | "branch_selection"
+        ) || !groups.iter().any(|group| item.line == Some(group.line))
     });
 }
 

@@ -46,8 +46,13 @@ Degrees of freedom are estimated from the rank of the hard equality Jacobian
 at the selected geometry. Soft constraints and inequalities do not reduce the
 reported count. An active inequality can restrict motion to one side. Singular
 configurations can make the rank estimate differ from the actual freedom.
-A redundant constraint diagnostic means the constraint added no independent
-row at the selected geometry in source order.
+The diagnostic `redundant` identifies a repeated hard relation.
+A `branch_selection` diagnostic means that another sweep through the same
+arc endpoints satisfies the other hard constraints. The marked constraint
+rules it out, even though it adds no independent local equality.
+`locally_dependent` means only that the constraint adds no independent
+equality at the selected geometry in source order. It may still restrict the
+geometry through a branch or a bound.
 With [grid constraints](language.md#grid), degrees of freedom describe
 continuous motion for the selected sites. Other feasible site assignments can
 appear as separate solution branches.

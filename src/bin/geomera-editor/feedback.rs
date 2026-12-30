@@ -35,9 +35,7 @@ fn direction(axes: [bool; 2]) -> Option<&'static str> {
 
 pub(super) fn hint(diagnostic: &Diagnostic) -> Option<&'static str> {
     match diagnostic.code {
-        "redundant" => Some(
-            "Earlier constraints already cover this requirement. Remove this row if it repeats the same intent.",
-        ),
+        "redundant" => Some("An earlier hard constraint states the same requirement."),
         "inconsistent" => Some(
             "Check the constraints named in the message for requirements that cannot hold together.",
         ),

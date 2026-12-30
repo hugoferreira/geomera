@@ -391,7 +391,7 @@ fn assemble_report(
     let max_residual = graph.checked_geometry(&geometry, &mut values)?.hard_max;
     let mut mobility = SketchMobility::default();
     let (rank_count, mut diagnostics) =
-        sites.rank(graph, &geometry, &values, Some(&mut mobility))?;
+        sites.rank(graph, &geometry, &values, Some(&mut mobility), true)?;
     diagnostics.extend(derived);
     let degrees = values.len() - rank_count;
     let mut alternatives = Vec::new();
@@ -467,7 +467,7 @@ fn checked_alternative(
         Some((candidate.retained, &candidate.world)),
     );
     graph.checked_geometry(&geometry, values)?;
-    Some((sites.rank(graph, &geometry, values, None)?.0 == values.len()).then_some(geometry))
+    Some((sites.rank(graph, &geometry, values, None, false)?.0 == values.len()).then_some(geometry))
 }
 
 #[cfg(test)]
@@ -569,7 +569,7 @@ mod tests {
             after
                 .diagnostics
                 .iter()
-                .any(|item| item.code == "redundant")
+                .any(|item| item.code == "locally_dependent")
         );
 
         let rail_branches = |report: &SolveReport, pin_x: f64| {

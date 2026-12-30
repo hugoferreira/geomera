@@ -288,7 +288,7 @@ impl<'a> Graph<'a> {
         }
     }
 
-    fn valid_geometry(&self, x: &[f64]) -> bool {
+    fn valid_entities(&self, x: &[f64]) -> bool {
         x.iter().all(|value| value.is_finite())
             && self.sketch.lines.iter().all(|line| {
                 position(x, 2 * line.start)
@@ -312,18 +312,26 @@ impl<'a> Graph<'a> {
                         .iter()
                         .all(|offset| offset.norm() * self.scale > 1e-9)
             })
+    }
+
+    fn valid_relation(&self, relation: &Relation, x: &[f64]) -> bool {
+        match relation {
+            Relation::Planar(relation) => relation.valid(&planar::Evaluation {
+                sketch: self.sketch,
+                scale: self.scale,
+                read: &|index| x[index],
+            }),
+            _ => true,
+        }
+    }
+
+    fn valid_geometry(&self, x: &[f64]) -> bool {
+        self.valid_entities(x)
             && self
                 .edges
                 .iter()
                 .filter(|edge| !edge.constraint.soft)
-                .all(|edge| match &edge.constraint.relation {
-                    Relation::Planar(relation) => relation.valid(&planar::Evaluation {
-                        sketch: self.sketch,
-                        scale: self.scale,
-                        read: &|index| x[index],
-                    }),
-                    _ => true,
-                })
+                .all(|edge| self.valid_relation(&edge.constraint.relation, x))
     }
 
     fn geometry(
@@ -800,12 +808,18 @@ fn rank(
     graph: &Graph<'_>,
     x: &[f64],
     mobility: Option<&mut SketchMobility>,
+    report_diagnostics: bool,
 ) -> (usize, Vec<Diagnostic>) {
     let mut basis: Vec<Vec<f64>> = Vec::new();
-    let mut diagnostics = Vec::new();
+    let mut dependent = Vec::new();
     let mut probe = x.to_vec();
     let mut jacobian = Vec::new();
-    for edge in graph.edges.iter().filter(|edge| !edge.constraint.soft) {
+    for (index, edge) in graph
+        .edges
+        .iter()
+        .enumerate()
+        .filter(|(_, edge)| !edge.constraint.soft)
+    {
         // Only the equality rows remove local degrees of freedom.
         let residual = graph.differentiate(edge, &mut probe, &mut jacobian, true);
         if residual.equality_count == 0 {
@@ -837,12 +851,8 @@ fn rank(
                 basis.push(row);
             }
         }
-        if previous == basis.len() {
-            diagnostics.push(diagnostic(
-                "redundant",
-                Some(edge.constraint.line),
-                "constraint adds no independent local equality",
-            ));
+        if report_diagnostics && previous == basis.len() {
+            dependent.push(index);
         }
     }
     if let Some(axes) = mobility {
@@ -863,7 +873,63 @@ fn rank(
             .map(|arc| can_move(graph.sketch.arc_offset(arc)))
             .collect();
     }
-    (basis.len(), diagnostics)
+    (basis.len(), diagnose_dependent_rows(graph, x, &dependent))
+}
+
+fn diagnose_dependent_rows(
+    graph: &Graph<'_>,
+    values: &[f64],
+    dependent: &[usize],
+) -> Vec<Diagnostic> {
+    let mut selectors = SmallVec::<[usize; 4]>::new();
+    if !dependent.is_empty() && !graph.sketch.arcs.is_empty() {
+        let mut probe = values.to_vec();
+        for column in graph.sketch.arc_offset(0)..values.len() {
+            if !dependent
+                .iter()
+                .any(|&index| graph.edges[index].parameters.contains(&column))
+            {
+                continue;
+            }
+            // The complementary sweep traces the other arc between the same
+            // endpoints. All point coordinates and lattice sites stay fixed.
+            let sweep = values[column];
+            probe[column] = sweep - TAU.copysign(sweep);
+            if graph.valid_entities(&probe) {
+                let mut violations = graph.edges.iter().enumerate().filter(|(_, edge)| {
+                    let constraint = &edge.constraint;
+                    !constraint.soft
+                        && (!graph.valid_relation(&constraint.relation, &probe)
+                            || graph
+                                .residual(&constraint.relation, &probe)
+                                .values
+                                .iter()
+                                .any(|value| !value.is_finite() || value.abs() > FEASIBILITY))
+                });
+                if let Some((index, _)) = violations.next()
+                    && dependent.contains(&index)
+                    && violations.next().is_none()
+                {
+                    selectors.push(index);
+                }
+            }
+            probe[column] = sweep;
+        }
+    }
+    dependent.iter().map(|&index| {
+        let constraint = &graph.edges[index].constraint;
+        let duplicate = graph.edges[..index].iter().any(|edge| {
+            !edge.constraint.soft && edge.constraint.relation == constraint.relation
+        });
+        let (code, message) = if duplicate {
+            ("redundant", "constraint repeats an earlier hard constraint")
+        } else if selectors.contains(&index) {
+            ("branch_selection", "constraint rules out another arc sweep through the same endpoints")
+        } else {
+            ("locally_dependent", "constraint adds no independent local equality and may still limit feasible geometry")
+        };
+        diagnostic(code, Some(constraint.line), message)
+    }).collect()
 }
 
 fn contradiction(sketch: &Sketch, vertices: &[usize]) -> Option<Diagnostic> {
@@ -1053,7 +1119,7 @@ fn solve_continuous(
         if residual > FEASIBILITY || !graph.valid_geometry(&x) {
             continue;
         }
-        let underdetermined = !has_preferences && rank(&graph, &x, None).0 < x.len();
+        let underdetermined = !has_preferences && rank(&graph, &x, None, false).0 < x.len();
         if candidates
             .iter()
             .all(|(other, _)| other.iter().zip(&x).any(|(a, b)| (a - b).abs() > 1e-5))
@@ -1098,7 +1164,7 @@ fn solve_continuous(
     }
     candidates.sort_by(|a, b| a.1.total_cmp(&b.1));
     let (x, _) = &candidates[0];
-    let (equality_rank, mut diagnostics) = rank(&graph, x, mobility);
+    let (equality_rank, mut diagnostics) = rank(&graph, x, mobility, true);
     let degrees = x.len() - equality_rank;
     let (geometry, topology_diagnostics) = graph.geometry(x, pins, None);
     diagnostics.extend(topology_diagnostics);
@@ -1108,7 +1174,7 @@ fn solve_continuous(
             if cancelled() {
                 return None;
             }
-            if rank(&graph, values, None).0 == values.len() {
+            if rank(&graph, values, None, false).0 == values.len() {
                 alternatives.push(graph.geometry(values, pins, None).0);
             }
         }

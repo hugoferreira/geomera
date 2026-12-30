@@ -25,7 +25,7 @@ fn sector(sweep: i32, hole: (i32, i32)) -> (Geometry, Vec<&'static str>) {
         report
             .diagnostics
             .iter()
-            .filter(|entry| entry.code != "redundant")
+            .filter(|entry| entry.line.is_none())
             .map(|entry| entry.code)
             .collect(),
     )

@@ -215,6 +215,10 @@ impl Editor {
                 let code = text.split('#').next().unwrap_or_default().trim_end();
                 let indent = code.len() - code.trim_start().len();
                 let columns = code[..indent].chars().count()..code.chars().count();
+                let severity = match diagnostic.code {
+                    "branch_selection" | "locally_dependent" => Severity::Info,
+                    _ => severity,
+                };
                 let marker =
                     SourceDiagnostic::new(line, severity, &diagnostic.message).source("Geomera");
                 Some(if columns.is_empty() {

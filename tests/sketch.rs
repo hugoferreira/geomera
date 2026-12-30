@@ -130,6 +130,72 @@ fn reports_redundant_constraints_and_source_locations() {
 }
 
 #[test]
+fn distinguishes_arc_branch_selection_from_local_dependence() {
+    let source = include_str!("../examples/trim-with-guides.geom");
+    let selector = "        angle ArcGuide KeptArc at ArcStart = 0\n";
+    let selector_line = source
+        .lines()
+        .position(|line| line == selector.trim_end())
+        .unwrap()
+        + 1;
+    let incidence_line = source
+        .lines()
+        .position(|line| line.trim() == "on ArcCut ArcGuide")
+        .unwrap()
+        + 1;
+    let sketch = parse(source).unwrap();
+    let mut preview = geomera::PreviewSolver::default();
+    let report = preview.solve(sketch);
+    assert_eq!(report.status, SolveStatus::Solved);
+    assert_eq!(report.degrees_of_freedom, Some(0));
+    assert!(report.alternatives.is_empty());
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .any(|item| { item.code == "branch_selection" && item.line == Some(selector_line) })
+    );
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .any(|item| { item.code == "locally_dependent" && item.line == Some(incidence_line) })
+    );
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .all(|item| item.code != "redundant")
+    );
+
+    let shifted = preview.solve(parse(&format!("# comment\n{source}")).unwrap());
+    assert!(
+        shifted.diagnostics.iter().any(|item| {
+            item.code == "branch_selection" && item.line == Some(selector_line + 1)
+        })
+    );
+
+    let unrestricted = solve(&parse(&source.replace(selector, "")).unwrap());
+    assert_eq!(unrestricted.degrees_of_freedom, report.degrees_of_freedom);
+    assert_eq!(unrestricted.alternatives.len(), 1);
+
+    let separately_fixed = solve(
+        &parse(&source.replace(
+            selector,
+            &format!("{selector}        KeptArc.sweep = -120\n"),
+        ))
+        .unwrap(),
+    );
+    assert_eq!(separately_fixed.status, SolveStatus::Solved);
+    assert!(
+        separately_fixed
+            .diagnostics
+            .iter()
+            .all(|item| item.code != "branch_selection")
+    );
+}
+
+#[test]
 fn rejects_touching_loops_and_keeps_nested_islands() {
     let initial = "sketch nested\n    point O, P\n    circle Outer, Hole, Island\n    constrain\n        O=origin\n        P=(3,0)\n        Outer.center=O\n        Hole.center=O\n        Island.center=O\n        Outer.diameter=10\n        Hole.diameter=6\n        Island.diameter=2\n";
     let report = solve(&parse(initial).unwrap());
