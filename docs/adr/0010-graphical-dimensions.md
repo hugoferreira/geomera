@@ -4,9 +4,9 @@
 
 Proposed.
 
-Automatic linear dimensions and radial leaders use shared layout in the
-editor, SVG, and DXF. Explicit rows, angular graphics, and viewport-aware
-overflow handling remain pending.
+Automatic and selective linear dimensions and radial leaders use shared
+layout in the editor, SVG, and DXF. Angular graphics, fixed offsets,
+viewport-aware overflow handling, and driving-dimension links remain pending.
 
 ## Context
 
@@ -44,14 +44,12 @@ the annotation's accessible name and presentation.
 ### Source and identity
 
 Keep `dimensions on` alone as the automatic mode for the current line
-lengths, arc radii, and circle diameters. Add a selective list inside
-`render`. With a list present, display only the requested dimensions.
-`dimensions off` hides the annotations in either mode. The following
-proposed entries apply to the rounded slot.
+lengths, arc radii, and circle diameters. A list of `dimension` rows inside
+`render` turns on only the requested dimensions. `dimensions off` hides the
+annotations in either mode. The following entries apply to the rounded slot.
 
 ```geomera
     render
-        dimensions on
         dimension length Top above
         dimension length Bottom below
         dimension Right.radius
@@ -60,16 +58,14 @@ proposed entries apply to the rounded slot.
 
 Reuse typed measurement operands from constraints. For example,
 `dimension distance A B along x_axis above` requests a projected span.
-A bare measurement uses automatic placement. For horizontal dimensions,
-`above` and `below` use the positive and negative Y sides of the y-up
-drawing. For vertical dimensions, `right` and `left` use positive and
-negative X. These qualifiers select a side and let layout choose the lane.
-An aligned linear dimension can instead specify a signed
-`offset` in sketch units to fix its dimension line. Positive offset is
-left of the directed span from its first anchor to its second. A side and
-an offset are mutually exclusive. Report an incompatible placement
-qualifier on its source statement. Angular and radial placement begins
-with automatic layout.
+A bare measurement uses automatic placement. `above` and `below` use
+positive and negative Y in the drawing. `right` and `left` use positive
+and negative X. These qualifiers select a side and let layout choose the
+lane. Placement is automatic when the requested direction is parallel to
+the solved span. Reject side qualifiers on radial measurements during
+parsing. A future aligned offset may fix the dimension line at a signed
+distance in sketch units. Defer that spelling until fixed placement is needed.
+Angular and radial placement begin with automatic layout.
 
 An explicit annotation displays the solved measurement by default. Where
 one driving constraint matches its typed measurement, retain that

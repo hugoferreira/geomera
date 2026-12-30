@@ -169,6 +169,28 @@ fn rounded_slot_exports_native_arcs_and_a_closed_cad_path() {
 }
 
 #[test]
+fn selective_dimension_rows_export_typed_metadata_and_replace_bulk_labels() {
+    let source = include_str!("../examples/rounded-slot.geom")
+        .replace("dimensions on", "dimension length Top above");
+    let output = run(&["export", "-", "--format", "cad-json"], &source);
+    assert!(output.status.success());
+    let artifact: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let annotations = json!([{
+        "source_line": 21,
+        "measure": {"kind": "length", "operands": 0},
+        "side": "above"
+    }]);
+    assert_eq!(artifact["sketch"]["dimension_annotations"], annotations);
+    assert_eq!(artifact["geometry"]["dimension_annotations"], annotations);
+
+    let svg = run(&["export", "-", "--format", "svg"], &source);
+    assert!(svg.status.success());
+    let svg = String::from_utf8(svg.stdout).unwrap();
+    assert_eq!(svg.matches("<text ").count(), 1);
+    assert!(svg.contains(">30 mm</text>"));
+}
+
+#[test]
 fn mcp_initializes_lists_tools_and_calls_them_over_stdio() {
     let input = [
         json!({"jsonrpc": "2.0", "id": "init", "method": "initialize", "params": {

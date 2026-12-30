@@ -14,7 +14,7 @@ mod topology;
 use serde::Serialize;
 use std::fmt;
 
-pub use dimensions::{DimensionDrawing, dimension_drawings};
+pub use dimensions::{DimensionAnnotation, DimensionDrawing, dimension_drawings};
 pub use export::{dimensions, render_dxf, render_svg, view_bounds, visible_isolated_point};
 pub use parser::{parse, parse_with_source_map};
 pub use solver::solve;
@@ -132,6 +132,8 @@ pub struct Sketch {
     arcs: Vec<Arc>,
     constraints: Vec<Constraint>,
     render: RenderOptions,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    dimension_annotations: Vec<DimensionAnnotation>,
 }
 
 impl Sketch {
@@ -343,6 +345,8 @@ pub struct Geometry {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub point_vertices: Vec<usize>,
     pub render: RenderOptions,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dimension_annotations: Vec<DimensionAnnotation>,
 }
 
 /// A feasible candidate selected by the solver, with other sampled branches when available.

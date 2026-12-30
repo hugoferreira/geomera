@@ -220,12 +220,35 @@ entities where hard constraints leave room for movement.
 
 ## Rendering
 
-Both render options default to `off`.
+Without dimension rows, annotations are off by default. Construction
+geometry is also off by default.
 
 | Entry within `render` | Effect |
 | --- | --- |
 | `dimensions on` | Show line lengths with dimension lines and arrowheads, and show arc radii and circle diameters with leaders. |
 | `construction on` | Show construction entities. A visible line or arc uses its endpoints even when those points are construction geometry. |
+
+Add `dimension` rows to show a specific set of measurements. Rows turn on
+that set automatically. Use `dimensions off` to hide the set temporarily.
+
+```geomera
+    render
+        dimension length Top above
+        dimension length Bottom below
+        dimension Right.radius
+        dimension Left.radius
+```
+
+These rows apply to the [rounded slot](../examples/rounded-slot.geom).
+Linear annotations accept a line length, the distance between two point
+references, or a projected distance such as `dimension distance A B along
+x_axis above`. A bare row uses automatic placement. Use `above`, `below`,
+`left`, or `right` to choose the side of the span in drawing coordinates.
+When a requested direction is parallel to the span, placement is automatic.
+Radius and diameter rows use automatic leaders. Annotations show solved
+measurements and add no constraints.
+Explicit rows can measure hidden construction geometry. Automatic
+dimensions follow the visibility of the underlying entities.
 
 See [topology](solver.md#topology) for how connected curves and nested
 boundaries become profiles.

@@ -1,7 +1,110 @@
 //! Shared graphical layout for sketch dimensions in y-up drawing coordinates.
 
 use crate::arc_geometry::point_on_circle;
+use crate::planar::{Locus, Measure, PointRef};
 use crate::{Bounds, Geometry, Position, view_bounds};
+use serde::Serialize;
+
+/// A source dimension row whose operands are resolved to sketch entities.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct DimensionAnnotation {
+    pub source_line: usize,
+    pub(crate) measure: Measure,
+    pub(crate) side: DimensionSide,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DimensionSide {
+    Auto,
+    Above,
+    Below,
+    Left,
+    Right,
+}
+
+impl DimensionSide {
+    fn direction(self) -> Option<Position> {
+        match self {
+            Self::Auto => None,
+            Self::Above => Some(Position::new(0.0, 1.0)),
+            Self::Below => Some(Position::new(0.0, -1.0)),
+            Self::Left => Some(Position::new(-1.0, 0.0)),
+            Self::Right => Some(Position::new(1.0, 0.0)),
+        }
+    }
+}
+
+enum Graphic {
+    Linear {
+        anchors: [Position; 2],
+        endpoints: [Position; 2],
+        value: f64,
+        side: DimensionSide,
+    },
+    Leader {
+        tip: Position,
+        direction: Position,
+        prefix: &'static str,
+        value: f64,
+    },
+}
+
+impl Graphic {
+    fn automatic(&self) -> bool {
+        !matches!(self, Self::Linear { side, .. } if *side != DimensionSide::Auto)
+    }
+
+    fn length(&self) -> f64 {
+        match *self {
+            Self::Linear {
+                endpoints: [a, b], ..
+            } => b.minus(a).norm(),
+            Self::Leader { .. } => f64::INFINITY,
+        }
+    }
+
+    fn label(&self, units: crate::Units) -> String {
+        let (prefix, value) = match *self {
+            Self::Linear { value, .. } => ("", value),
+            Self::Leader { prefix, value, .. } => (prefix, value),
+        };
+        format!("{prefix}{} {units}", dimension_number(value))
+    }
+
+    fn layout(&self, middle: Position, height: f64, size: (f64, f64), shift: f64) -> Layout {
+        match *self {
+            Self::Linear {
+                anchors,
+                endpoints,
+                side,
+                ..
+            } => {
+                let span = endpoints[1].minus(endpoints[0]);
+                if span.norm() == 0.0 {
+                    return radial(endpoints[0], Position::new(0.6, 0.8), height, size, shift);
+                }
+                let tangent = span.unit();
+                let normal = Position::new(-tangent.y, tangent.x);
+                let outward = endpoints[0]
+                    .midpoint(endpoints[1])
+                    .minus(middle)
+                    .dot(normal);
+                let side = side
+                    .direction()
+                    .map_or(0.0, |direction| direction.dot(normal));
+                let side = if side.abs() > 1e-8 { side } else { outward };
+                let normal = if side > 0.0 {
+                    normal
+                } else {
+                    normal.scaled(-1.0)
+                };
+                linear(anchors, endpoints, tangent, normal, height, size, shift)
+            }
+            Self::Leader { tip, direction, .. } => radial(tip, direction, height, size, shift),
+        }
+    }
+}
 
 /// A laid-out dimension with open arrowheads and a horizontal label.
 #[derive(Debug, Clone)]
@@ -30,27 +133,23 @@ pub fn dimension_drawings(
     let position = |point: usize| geometry.points[point].position;
     let bounds = view_bounds(geometry);
     let middle = bounds.min.midpoint(bounds.max);
-    let mut linear_spans: Vec<_> = geometry
+    let lines = geometry
         .lines
         .iter()
-        .filter(|line| visible(line.construction))
-        .enumerate()
-        .filter_map(|(index, line)| {
-            let endpoints = [position(line.start), position(line.end)];
-            let length = endpoints[1].minus(endpoints[0]).norm();
-            (length > 0.0).then_some((index, endpoints, length))
-        })
-        .collect();
+        .filter(|line| visible(line.construction));
     let circles = geometry
         .circles
         .iter()
-        .filter(|circle| visible(circle.construction));
-    let arcs = geometry.arcs.iter().filter(|arc| visible(arc.construction));
-    let mut obstacles: Vec<_> = linear_spans
+        .enumerate()
+        .filter(|(_, circle)| visible(circle.construction));
+    let arcs = geometry
+        .arcs
         .iter()
-        .map(|(_, endpoints, _)| *endpoints)
-        .collect();
-    for circle in circles.clone() {
+        .enumerate()
+        .filter(|(_, arc)| visible(arc.construction));
+    let line_points = |line: &crate::SolvedLine| [position(line.start), position(line.end)];
+    let mut obstacles: Vec<_> = lines.clone().map(line_points).collect();
+    for (_, circle) in circles.clone() {
         outline(&mut obstacles, |fraction| {
             point_on_circle(
                 circle.center,
@@ -59,24 +158,33 @@ pub fn dimension_drawings(
             )
         });
     }
-    for arc in arcs.clone() {
+    for (_, arc) in arcs.clone() {
         outline(&mut obstacles, |fraction| arc.point_at(geometry, fraction));
     }
+    let graphics: Vec<_> = if geometry.dimension_annotations.is_empty() {
+        lines
+            .map(line_points)
+            .map(|points| distance(points, DimensionSide::Auto))
+            .chain(circles.map(|(index, _)| round(geometry, Measure::Diameter(index))))
+            .chain(arcs.map(|(index, _)| round(geometry, Measure::ArcRadius(index))))
+            .collect()
+    } else {
+        geometry
+            .dimension_annotations
+            .iter()
+            .map(|annotation| graphic(geometry, *annotation))
+            .collect()
+    };
+    let mut order: Vec<_> = graphics.iter().enumerate().collect();
+    order.sort_by(|a, b| {
+        a.1.automatic()
+            .cmp(&b.1.automatic())
+            .then_with(|| a.1.length().total_cmp(&b.1.length()))
+    });
     let mut drawings = Vec::new();
-    linear_spans.sort_by(|a, b| a.2.total_cmp(&b.2));
-    let mut source_order = Vec::with_capacity(linear_spans.len());
-    for (index, endpoints, length) in linear_spans {
-        source_order.push(index);
-        let edge = endpoints[1].minus(endpoints[0]);
-        let tangent = edge.scaled(length.recip());
-        let normal = Position::new(-tangent.y, tangent.x);
-        let midpoint = endpoints[0].midpoint(endpoints[1]);
-        let normal = if midpoint.minus(middle).dot(normal) > 0.0 {
-            normal
-        } else {
-            normal.scaled(-1.0)
-        };
-        let label = format!("{} {}", dimension_number(length), geometry.units);
+    let mut source_order = Vec::with_capacity(order.len());
+    for (index, graphic) in order {
+        let label = graphic.label(geometry.units);
         let size = measure(&label);
         place(
             &mut drawings,
@@ -84,45 +192,95 @@ pub fn dimension_drawings(
             bounds,
             label,
             text_height,
-            |shift| linear(endpoints, tangent, normal, length, text_height, size, shift),
+            |shift| graphic.layout(middle, text_height, size, shift),
         );
+        source_order.push(index);
     }
     let mut ordered: Vec<_> = source_order.into_iter().zip(drawings).collect();
     ordered.sort_by_key(|(index, _)| *index);
-    let mut drawings: Vec<_> = ordered.into_iter().map(|(_, drawing)| drawing).collect();
-    for circle in circles {
-        let direction = Position::new(0.6, 0.8);
-        let tip = circle.center.plus(direction.scaled(circle.radius));
-        let label = format!(
-            "Ø{} {}",
-            dimension_number(2.0 * circle.radius),
-            geometry.units
-        );
-        let size = measure(&label);
-        place(
-            &mut drawings,
-            &obstacles,
-            bounds,
-            label,
-            text_height,
-            |shift| radial(tip, direction, text_height, size, shift),
-        );
+    ordered.into_iter().map(|(_, drawing)| drawing).collect()
+}
+
+fn distance(points: [Position; 2], side: DimensionSide) -> Graphic {
+    Graphic::Linear {
+        anchors: points,
+        endpoints: points,
+        value: points[1].minus(points[0]).norm(),
+        side,
     }
-    for arc in arcs {
-        let tip = arc.point_at(geometry, 0.5);
-        let direction = tip.minus(position(arc.center)).unit();
-        let label = format!("R{} {}", dimension_number(arc.radius), geometry.units);
-        let size = measure(&label);
-        place(
-            &mut drawings,
-            &obstacles,
-            bounds,
-            label,
-            text_height,
-            |shift| radial(tip, direction, text_height, size, shift),
-        );
+}
+
+fn graphic(geometry: &Geometry, annotation: DimensionAnnotation) -> Graphic {
+    let position = |point: usize| geometry.points[point].position;
+    let resolve = |point| match point {
+        PointRef::Point(index) => position(index),
+        PointRef::Center(index) => geometry.circles[index].center,
+        PointRef::Origin => Position::new(0.0, 0.0),
+    };
+    let side = annotation.side;
+    match annotation.measure {
+        Measure::Length(index) => {
+            let line = &geometry.lines[index];
+            distance([position(line.start), position(line.end)], side)
+        }
+        Measure::Distance(a, b) => distance([resolve(a), resolve(b)], side),
+        Measure::Projection(a, b, locus) => {
+            let points = [resolve(a), resolve(b)];
+            let direction = match locus {
+                Locus::XAxis => Position::new(1.0, 0.0),
+                Locus::YAxis => Position::new(0.0, 1.0),
+                Locus::Line(index) => {
+                    let line = &geometry.lines[index];
+                    position(line.end).minus(position(line.start)).unit()
+                }
+                _ => unreachable!("a projection resolves to a line direction"),
+            };
+            let value = points[1].minus(points[0]).dot(direction);
+            Graphic::Linear {
+                anchors: points,
+                endpoints: [points[0], points[0].plus(direction.scaled(value))],
+                value,
+                side,
+            }
+        }
+        other => round(geometry, other),
     }
-    drawings
+}
+
+fn round(geometry: &Geometry, measure: Measure) -> Graphic {
+    let diameter = matches!(measure, Measure::Diameter(_) | Measure::ArcDiameter(_));
+    let (tip, direction, radius) = match measure {
+        Measure::Radius(index) | Measure::Diameter(index) => {
+            let circle = &geometry.circles[index];
+            let direction = Position::new(0.6, 0.8);
+            (
+                circle.center.plus(direction.scaled(circle.radius)),
+                direction,
+                circle.radius,
+            )
+        }
+        Measure::ArcRadius(index) | Measure::ArcDiameter(index) => {
+            let arc = &geometry.arcs[index];
+            let tip = arc.point_at(geometry, 0.5);
+            (
+                tip,
+                tip.minus(geometry.points[arc.center].position).unit(),
+                arc.radius,
+            )
+        }
+        _ => unreachable!("a radial dimension resolves to a circle or arc"),
+    };
+    let (prefix, value) = if diameter {
+        ("Ø", 2.0 * radius)
+    } else {
+        ("R", radius)
+    };
+    Graphic::Leader {
+        tip,
+        direction,
+        prefix,
+        value,
+    }
 }
 
 fn outline(obstacles: &mut Vec<[Position; 2]>, point: impl Fn(f64) -> Position) {
@@ -254,10 +412,10 @@ impl Layout {
 }
 
 fn linear(
+    anchors: [Position; 2],
     endpoints: [Position; 2],
     tangent: Position,
     normal: Position,
-    length: f64,
     height: f64,
     size: (f64, f64),
     shift: f64,
@@ -265,7 +423,7 @@ fn linear(
     let offset = normal.scaled(1.25 * height + shift);
     let [start, end] = endpoints.map(|point| point.plus(offset));
     let space = (tangent.x.abs() * size.0 + tangent.y.abs() * size.1) / 2.0 + 0.18 * height;
-    let fits = length >= 2.0 * space + 1.2 * height;
+    let fits = end.minus(start).norm() >= 2.0 * space + 1.2 * height;
     let anchor = if fits {
         start.midpoint(end)
     } else {
@@ -273,11 +431,15 @@ fn linear(
     };
     let mut layout = Layout::new(anchor, size);
     layout.baseline = Some([start, end]);
-    for (point, baseline) in endpoints.into_iter().zip([start, end]) {
-        layout.stroke(
-            point.plus(normal.scaled(0.20 * height)),
-            baseline.plus(normal.scaled(0.27 * height)),
-        );
+    for (point, baseline) in anchors.into_iter().zip([start, end]) {
+        let ray = baseline.minus(point);
+        if ray.norm() > 0.2 * height {
+            let direction = ray.unit();
+            layout.stroke(
+                point.plus(direction.scaled(0.20 * height)),
+                baseline.plus(direction.scaled(0.27 * height)),
+            );
+        }
     }
     if fits {
         layout.stroke(start, anchor.minus(tangent.scaled(space)));
@@ -316,7 +478,10 @@ pub(crate) fn estimated_label(label: &str, height: f64) -> (f64, f64) {
 }
 
 fn dimension_number(value: f64) -> String {
-    if value < 0.001 {
+    if value == 0.0 {
+        return "0".into();
+    }
+    if value.abs() < 0.001 {
         return format!("{value:.3e}");
     }
     format!("{value:.3}")
@@ -414,9 +579,9 @@ mod tests {
         let end = Position::new(4.0, 0.0);
         let drawing = linear(
             [start, end],
+            [start, end],
             Position::new(1.0, 0.0),
             Position::new(0.0, 1.0),
-            4.0,
             1.0,
             (6.0, 1.0),
             0.0,

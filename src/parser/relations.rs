@@ -1,5 +1,6 @@
 //! Resolve constraint operands and lower source forms into the typed IR.
 use super::{Entity, syntax};
+use crate::dimensions::{DimensionAnnotation, DimensionSide};
 use crate::syntax::{
     Keyword as K, Property, Symbol as S, Token,
     Token::{Punct, Word},
@@ -226,6 +227,60 @@ impl OperandReader<'_> {
                 }
             }
             _ => return Err(self.error("expected a length, distance, radius or diameter")),
+        })
+    }
+
+    pub(super) fn dimension_annotation(
+        &self,
+        tokens: &[Token<'_>],
+    ) -> Result<DimensionAnnotation, Diagnostic> {
+        let arity =
+            match tokens {
+                [Word(K::Length), _, ..] => 2,
+                [Word(K::Distance), _, _, Word(K::Along), _, ..] => 5,
+                [Word(K::Distance), _, _, ..] => 3,
+                [token, ..] if Property::circle_size(token.text()).is_some() => 1,
+                _ => return Err(self.error(
+                    "expected a line length, a distance between two points, a radius or a diameter",
+                )),
+            };
+        let (operand, suffix) = tokens.split_at(arity);
+        let measure = self.measure(operand)?;
+        let side = match suffix {
+            [] => DimensionSide::Auto,
+            [Word(K::Above)] => DimensionSide::Above,
+            [Word(K::Below)] => DimensionSide::Below,
+            [Word(K::Left)] => DimensionSide::Left,
+            [Word(K::Right)] => DimensionSide::Right,
+            _ => {
+                return Err(
+                    self.error("expected an optional dimension side: above, below, left or right")
+                );
+            }
+        };
+        match measure {
+            Measure::Length(_) | Measure::Distance(_, _) | Measure::Projection(..) => {}
+            Measure::Radius(_)
+            | Measure::Diameter(_)
+            | Measure::ArcRadius(_)
+            | Measure::ArcDiameter(_)
+                if side == DimensionSide::Auto => {}
+            Measure::Radius(_)
+            | Measure::Diameter(_)
+            | Measure::ArcRadius(_)
+            | Measure::ArcDiameter(_) => {
+                return Err(self.error("radius and diameter annotations use automatic placement"));
+            }
+            _ => {
+                return Err(
+                    self.error("this measurement does not have graphical dimension notation yet")
+                );
+            }
+        }
+        Ok(DimensionAnnotation {
+            measure,
+            side,
+            source_line: self.line,
         })
     }
 

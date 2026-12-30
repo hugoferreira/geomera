@@ -91,11 +91,14 @@ fn parse_sketch(
         arcs: Vec::new(),
         constraints: Vec::new(),
         render: RenderOptions::default(),
+        dimension_annotations: Vec::new(),
     };
     let mut entities = HashMap::new();
     let mut pending_lines = Vec::new();
     let mut pending_arcs = Vec::new();
     let mut pending_constraints = Vec::new();
+    let mut pending_dimensions = Vec::new();
+    let mut dimension_visibility = None;
     let mut body_indent = None;
     let mut block = None;
     let mut seen_units = false;
@@ -133,7 +136,23 @@ fn parse_sketch(
                     if indent != *base.get_or_insert(indent) {
                         return Err(syntax(line, "unexpected indentation"));
                     }
-                    parse_render_option(&mut sketch.render, line, &tokens)?;
+                    if matches!(tokens.first(), Some(Word(K::Dimension))) {
+                        if pending_dimensions.len() == MAX_CONSTRAINTS {
+                            return Err(diagnostic(
+                                "sketch_limit",
+                                Some(line),
+                                "at most 192 dimension annotations are supported",
+                            ));
+                        }
+                        pending_dimensions.push((line, tokens));
+                    } else {
+                        parse_render_option(
+                            &mut sketch.render,
+                            &mut dimension_visibility,
+                            line,
+                            &tokens,
+                        )?;
+                    }
                 }
                 None => return Err(syntax(line, "unexpected indentation")),
             }
@@ -387,6 +406,17 @@ fn parse_sketch(
             relation,
         });
     }
+    for (line, tokens) in pending_dimensions {
+        let reader = OperandReader {
+            entities: &entities,
+            sketch: &sketch,
+            line,
+        };
+        let dimension = reader.dimension_annotation(&tokens[1..])?;
+        sketch.dimension_annotations.push(dimension);
+    }
+    sketch.render.dimensions =
+        dimension_visibility.unwrap_or(!sketch.dimension_annotations.is_empty());
     Ok(sketch)
 }
 
@@ -456,6 +486,7 @@ fn collect_constraint<'a>(
 
 fn parse_render_option(
     render: &mut RenderOptions,
+    dimension_visibility: &mut Option<bool>,
     line: usize,
     tokens: &[Token<'_>],
 ) -> Result<(), Diagnostic> {
@@ -471,7 +502,7 @@ fn parse_render_option(
         _ => return Err(syntax(line, "expected 'on' or 'off'")),
     };
     match option {
-        Word(K::Dimensions) => render.dimensions = on,
+        Word(K::Dimensions) => *dimension_visibility = Some(on),
         Word(K::Construction) => render.construction = on,
         _ => return Err(syntax(line, "unknown render option")),
     }

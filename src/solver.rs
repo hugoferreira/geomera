@@ -372,6 +372,7 @@ impl<'a> Graph<'a> {
                 })
                 .collect(),
             render: sketch.render,
+            dimension_annotations: sketch.dimension_annotations.clone(),
             profiles: Vec::new(),
             point_vertices: Vec::new(),
         };
