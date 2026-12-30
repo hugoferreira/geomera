@@ -1,7 +1,7 @@
 //! Source identities for consumers that present a sketch beside its solved geometry.
 
 use crate::dimensions::{AngularMeasure, DimensionMeasure};
-use crate::planar::{Locus, Measure, PointRef};
+use crate::planar::{Axis, Locus, Measure, PointRef};
 use crate::syntax::{self, Property, Symbol, Token};
 use crate::{DimensionId, Planar, Relation, Sketch};
 use std::{collections::HashMap, ops::Range};
@@ -43,6 +43,21 @@ pub struct DimensionTarget {
     pub soft: bool,
 }
 
+/// Source of an absolute target for one coordinate of a declared point.
+#[derive(Debug)]
+pub struct PointPositionTarget {
+    pub statement: SourceSpan,
+    /// The number that sets the coordinate, when present in the sketch source.
+    pub literal: Option<SourceSpan>,
+}
+
+/// Absolute targets for a point, in source order on each axis.
+#[derive(Debug, Default)]
+pub struct PointPositionSource {
+    pub x: Vec<PointPositionTarget>,
+    pub y: Vec<PointPositionTarget>,
+}
+
 /// Links from source declarations and their entity references to the validated sketch.
 #[derive(Debug, Default)]
 pub struct SourceMap {
@@ -50,6 +65,7 @@ pub struct SourceMap {
     references: Vec<(SourceEntity, SourceSpan)>,
     dimensions: Vec<DimensionSource>,
     constraints: Vec<ConstraintSource>,
+    point_positions: HashMap<usize, PointPositionSource>,
 }
 
 impl SourceMap {
@@ -105,6 +121,12 @@ impl SourceMap {
         &self.constraints
     }
 
+    /// Find a declared point's absolute coordinate targets by its entity index.
+    /// Multiple targets on an axis make an edit to that axis ambiguous.
+    pub fn point_position(&self, point: usize) -> Option<&PointPositionSource> {
+        self.point_positions.get(&point)
+    }
+
     pub(crate) fn map_constraint(
         &mut self,
         relation: &Relation,
@@ -126,14 +148,74 @@ impl SourceMap {
                 bytes: text.len() - text.trim_start().len()..text.len(),
             }
         };
+        let text = lines[line - 1].split('#').next().unwrap_or_default();
+        let statement = span(line);
+        self.map_point_position(relation, &statement, text);
         self.constraints.push(ConstraintSource::new(
             relation,
-            span(line),
+            statement,
             members.into_iter().map(span).collect(),
             soft,
-            lines[line - 1].split('#').next().unwrap_or_default(),
+            text,
             names,
         ));
+    }
+
+    fn map_point_position(&mut self, relation: &Relation, statement: &SourceSpan, text: &str) {
+        let literals = || {
+            syntax::tokens(text)
+                .skip_while(|(token, _)| !matches!(token, Token::Punct(Symbol::Equal)))
+                .skip(1)
+                .filter(|(token, _)| token.text().parse::<f64>().is_ok())
+                .map(|(_, bytes)| bytes)
+        };
+        let mut target = |point, axis, bytes: Option<Range<usize>>| {
+            let position = self.point_positions.entry(point).or_default();
+            let targets = match axis {
+                Axis::X => &mut position.x,
+                Axis::Y => &mut position.y,
+            };
+            targets.push(PointPositionTarget {
+                statement: statement.clone(),
+                literal: bytes.map(|bytes| SourceSpan {
+                    line: statement.line,
+                    bytes,
+                }),
+            });
+        };
+        match relation {
+            Relation::Fix(point, _) => {
+                let mut coordinates = literals();
+                target(*point, Axis::X, coordinates.next());
+                target(*point, Axis::Y, coordinates.next());
+            }
+            Relation::Planar(Planar::CoordinateDifference(
+                axis,
+                PointRef::Origin,
+                PointRef::Point(point),
+                _,
+            )) => target(*point, *axis, literals().next()),
+            Relation::Planar(Planar::CoordinateDifference(
+                axis,
+                PointRef::Point(point),
+                PointRef::Origin,
+                _,
+            )) => target(*point, *axis, None),
+            Relation::Planar(Planar::Fixed(pose)) => {
+                let mut coordinates = literals();
+                // An arc stores its center first in the pose and writes it last in source.
+                let points = &pose.points;
+                let center_first = usize::from(points.len() == 3);
+                for (reference, _) in points[center_first..].iter().chain(&points[..center_first]) {
+                    let (x, y) = (coordinates.next(), coordinates.next());
+                    if let PointRef::Point(point) = reference {
+                        target(*point, Axis::X, x);
+                        target(*point, Axis::Y, y);
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 
     pub(crate) fn map_dimensions(&mut self, sketch: &Sketch, lines: &[&str]) {
@@ -331,6 +413,66 @@ fn measured_entities(measure: DimensionMeasure) -> Vec<SourceEntity> {
 mod tests {
     use super::*;
     use crate::parse_with_source_map;
+
+    #[test]
+    fn point_coordinates_keep_literal_ranges_and_competing_absolute_targets() {
+        let source = "sketch position
+    point A, B, C, D, E
+    line AB = A -- B
+    constrain
+        prefer AB.start = (-5.0, +2e0) # 保持
+        A.x = -11
+        B.y = 3
+        C = origin
+        D = midpoint(A, B)
+        rigid
+            E = (0, 0)
+";
+        let (_, map) = parse_with_source_map(source).unwrap();
+        let x = &map.point_position(0).unwrap().x;
+        let fragment =
+            |span: &SourceSpan| &source.lines().nth(span.line).unwrap()[span.bytes.clone()];
+        assert_eq!(x.len(), 2);
+        assert_eq!(fragment(x[0].literal.as_ref().unwrap()), "-5.0");
+        assert_eq!(fragment(&x[0].statement), "prefer AB.start = (-5.0, +2e0)");
+        assert_eq!(fragment(x[1].literal.as_ref().unwrap()), "-11");
+        let y = &map.point_position(0).unwrap().y;
+        assert_eq!(y.len(), 1);
+        assert_eq!(fragment(y[0].literal.as_ref().unwrap()), "+2e0");
+        let single_axis = map.point_position(1).unwrap();
+        assert!(single_axis.x.is_empty());
+        assert_eq!(fragment(single_axis.y[0].literal.as_ref().unwrap()), "3");
+        let origin = map.point_position(2).unwrap();
+        assert!(origin.x[0].literal.is_none());
+        assert!(origin.y[0].literal.is_none());
+        assert!(map.point_position(3).is_none());
+        assert!(map.point_position(4).is_none());
+    }
+
+    #[test]
+    fn fixed_arc_coordinates_map_in_source_order() {
+        let source = "sketch fixed_arc
+    point A, B, O
+    arc Cap = A -- B around O
+    constrain
+        fix Cap = (14, 3) -- (4, 13) around (4, 3)
+";
+        let (_, map) = parse_with_source_map(source).unwrap();
+        for (point, expected) in [("14", "3"), ("4", "13"), ("4", "3")]
+            .into_iter()
+            .enumerate()
+        {
+            let position = map.point_position(point).unwrap();
+            let fragment = |target: &PointPositionTarget| {
+                let span = target.literal.as_ref().unwrap();
+                &source.lines().nth(span.line).unwrap()[span.bytes.clone()]
+            };
+            assert_eq!(
+                (fragment(&position.x[0]), fragment(&position.y[0])),
+                expected
+            );
+        }
+    }
 
     #[test]
     fn lowered_relations_keep_the_named_strokes_without_guessing_from_endpoints() {

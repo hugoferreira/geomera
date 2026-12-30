@@ -22,8 +22,8 @@ pub use export::{dimensions, render_dxf, render_svg, view_bounds, visible_isolat
 pub use parser::{parse, parse_with_source_map};
 pub use solver::{PreviewSolver, solve};
 pub use source_map::{
-    ConstraintKind, ConstraintSource, DimensionSource, DimensionTarget, SourceEntity, SourceMap,
-    SourceSpan,
+    ConstraintKind, ConstraintSource, DimensionSource, DimensionTarget, PointPositionSource,
+    PointPositionTarget, SourceEntity, SourceMap, SourceSpan,
 };
 pub use syntax::{SourceHighlight, SourceKeywordHelp, source_highlights, source_keyword_help};
 use topology::hatching::HatchAnnotation;

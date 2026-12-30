@@ -12,7 +12,9 @@ source cursor onto a linked target or render row highlights the dimension
 and its operands. Clicking an editable target focuses its selected number
 in the source editor. Selecting a constraint statement highlights its
 operands. The preview can show clickable constraint markers and filter them
-by kind or by hard and soft mode. Point dragging is pending.
+by kind or by hard and soft mode. The source map identifies absolute
+coordinate targets by point and axis, including competing targets on the
+same axis. Point dragging is pending.
 
 ## Context
 
