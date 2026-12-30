@@ -1,14 +1,74 @@
-use eframe::egui::{Color32, Painter, Rect, Stroke, pos2};
+use eframe::egui::{self, Color32, Painter, Rect, Response, Stroke, Ui, Vec2, pos2};
+use egui_pop_core::theme::Tokens;
 use geomera::ConstraintKind as Kind;
 
 /// Semantic glyphs drawn in a 24-unit square.
 #[derive(Clone, Copy)]
 pub(super) enum Icon {
+    Brand,
+    Copy,
+    Save,
+    ZoomIn,
+    ZoomOut,
+    Fit,
+    GridLines,
+    GridPoints,
+    GridOff,
     Constraints,
     Constraint(Kind),
 }
 
 impl Icon {
+    pub const TOOL_SIZE: f32 = 18.0;
+    pub const TARGET: Vec2 = Vec2::new(28.0, 26.0);
+
+    pub fn button(
+        self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        label: &str,
+        enabled: bool,
+        selected: bool,
+    ) -> Response {
+        let response = ui.add_enabled(
+            enabled,
+            egui::Button::new("")
+                .min_size(Self::TARGET)
+                .selected(selected)
+                .frame_when_inactive(false),
+        );
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, label)
+        });
+        let ink = if !enabled {
+            tokens.text.muted.gamma_multiply(0.55)
+        } else if selected {
+            tokens.accent.default
+        } else {
+            tokens.text.strong
+        };
+        self.paint(
+            ui.painter(),
+            Rect::from_center_size(response.rect.center(), Vec2::splat(Self::TOOL_SIZE)),
+            ink,
+        );
+        response.on_hover_text(label).on_disabled_hover_text(label)
+    }
+
+    pub fn menu<R>(
+        self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        label: &str,
+        selected: bool,
+        contents: impl FnOnce(&mut Ui) -> R,
+    ) -> Option<R> {
+        let response = self.button(ui, tokens, label, true, selected);
+        egui::Popup::menu(&response)
+            .show(contents)
+            .map(|response| response.inner)
+    }
+
     pub fn paint(self, painter: &Painter, rect: Rect, ink: Color32) {
         let unit = rect.width().min(rect.height()) / 24.0;
         let point = |(x, y)| rect.center() + (pos2(x, y) - pos2(12.0, 12.0)) * unit;
@@ -26,6 +86,83 @@ impl Icon {
             painter.circle_filled(point((x, y)), 1.8 * unit, ink);
         };
         match self {
+            Self::Brand => {
+                path(&[
+                    (12.0, 2.5),
+                    (21.0, 7.5),
+                    (21.0, 16.5),
+                    (12.0, 21.5),
+                    (3.0, 16.5),
+                    (3.0, 7.5),
+                    (12.0, 2.5),
+                ]);
+                path(&[(3.0, 16.5), (21.0, 7.5)]);
+                dot(12.0, 12.0);
+            }
+            Self::Copy => {
+                path(&[
+                    (9.0, 5.0),
+                    (19.0, 5.0),
+                    (19.0, 17.0),
+                    (9.0, 17.0),
+                    (9.0, 5.0),
+                ]);
+                path(&[(5.0, 9.0), (5.0, 21.0), (15.0, 21.0)]);
+            }
+            Self::Save => {
+                path(&[
+                    (4.0, 4.0),
+                    (16.0, 4.0),
+                    (20.0, 8.0),
+                    (20.0, 20.0),
+                    (4.0, 20.0),
+                    (4.0, 4.0),
+                ]);
+                path(&[(8.0, 4.0), (8.0, 10.0), (15.0, 10.0), (15.0, 4.0)]);
+                path(&[(8.0, 20.0), (8.0, 14.0), (16.0, 14.0), (16.0, 20.0)]);
+            }
+            Self::ZoomIn | Self::ZoomOut => {
+                circle(10.5, 10.5, 6.0);
+                path(&[(15.0, 15.0), (20.0, 20.0)]);
+                path(&[(7.5, 10.5), (13.5, 10.5)]);
+                if matches!(self, Self::ZoomIn) {
+                    path(&[(10.5, 7.5), (10.5, 13.5)]);
+                }
+            }
+            Self::Fit => {
+                path(&[(4.0, 9.0), (4.0, 4.0), (9.0, 4.0)]);
+                path(&[(15.0, 4.0), (20.0, 4.0), (20.0, 9.0)]);
+                path(&[(20.0, 15.0), (20.0, 20.0), (15.0, 20.0)]);
+                path(&[(9.0, 20.0), (4.0, 20.0), (4.0, 15.0)]);
+                path(&[
+                    (8.0, 9.0),
+                    (16.0, 9.0),
+                    (16.0, 15.0),
+                    (8.0, 15.0),
+                    (8.0, 9.0),
+                ]);
+            }
+            Self::GridLines | Self::GridOff => {
+                path(&[
+                    (5.0, 5.0),
+                    (19.0, 5.0),
+                    (19.0, 19.0),
+                    (5.0, 19.0),
+                    (5.0, 5.0),
+                ]);
+                path(&[(12.0, 5.0), (12.0, 19.0)]);
+                path(&[(5.0, 12.0), (19.0, 12.0)]);
+                if matches!(self, Self::GridOff) {
+                    path(&[(3.0, 21.0), (21.0, 3.0)]);
+                }
+            }
+            Self::GridPoints => {
+                for y in [5.0, 12.0, 19.0] {
+                    for x in [5.0, 12.0, 19.0] {
+                        dot(x, y);
+                    }
+                }
+            }
             Self::Constraints => {
                 path(&[(5.0, 7.0), (19.0, 7.0)]);
                 path(&[(5.0, 17.0), (19.0, 17.0)]);

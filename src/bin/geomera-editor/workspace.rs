@@ -1,5 +1,5 @@
-use super::{Editor, canvas};
-use eframe::egui::{self, Align, Frame, Layout, Margin, RichText, Stroke, Ui, Vec2};
+use super::{Editor, canvas, icons::Icon};
+use eframe::egui::{self, Align, Frame, Layout, Margin, RichText, Ui, Vec2};
 use egui_pop_core::theme::Tokens;
 use geomera::{Diagnostic, SolveStatus};
 use std::time::{Duration, Instant};
@@ -47,9 +47,10 @@ impl Editor {
         let tokens = Tokens::of(ui.ctx());
         let width = ui.available_width();
         let split = width >= SPLIT_MIN_WIDTH;
+        let preview_visible = split || self.workspace.active_pane == Pane::Preview;
         egui::Panel::top("document-bar")
             .frame(bar_frame(&tokens))
-            .show(ui, |ui| self.document_bar(ui, &tokens));
+            .show(ui, |ui| self.document_bar(ui, &tokens, preview_visible));
 
         egui::Panel::bottom("workspace-status")
             .frame(bar_frame(&tokens))
@@ -66,9 +67,7 @@ impl Editor {
                 .size_range(SOURCE_MIN_WIDTH..=width - PREVIEW_MIN_WIDTH)
                 .resizable(true)
                 .frame(pane_frame(&tokens, Pane::Source))
-                .show(ui, |ui| {
-                    self.workspace_pane(ui, &tokens, Pane::Source, true)
-                });
+                .show(ui, |ui| self.workspace_pane(ui, Pane::Source, true));
         }
         let pane = if split {
             Pane::Preview
@@ -77,53 +76,31 @@ impl Editor {
         };
         egui::CentralPanel::default()
             .frame(pane_frame(&tokens, pane))
-            .show(ui, |ui| self.workspace_pane(ui, &tokens, pane, split));
+            .show(ui, |ui| self.workspace_pane(ui, pane, split));
     }
 
-    fn document_bar(&mut self, ui: &mut Ui, tokens: &Tokens) {
+    fn document_bar(&mut self, ui: &mut Ui, tokens: &Tokens, preview_visible: bool) {
         ui.horizontal(|ui| {
             ui.set_min_height(CONTROL_HEIGHT);
-            ui.spacing_mut().item_spacing.x = 10.0;
+            ui.spacing_mut().item_spacing.x = 6.0;
             let modified = self.path.is_some() && self.saved_revision != self.source.version();
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if self.path.is_some() {
-                    let save = if modified {
-                        egui::Button::new(RichText::new("Save").color(tokens.text.on_accent))
-                            .fill(tokens.accent.default)
-                    } else {
-                        egui::Button::new("Save")
-                    };
-                    if ui
-                        .add_enabled(modified, save.min_size(Vec2::new(64.0, CONTROL_HEIGHT)))
-                        .on_hover_text("Save source  ·  Ctrl+S / ⌘S")
+                if self.path.is_some()
+                    && Icon::Save
+                        .button(ui, tokens, "Save source (Ctrl+S / ⌘S)", modified, modified)
                         .clicked()
-                    {
-                        self.save();
-                    }
+                {
+                    self.save();
                 }
-                self.copy_menu(ui);
+                self.copy_menu(ui, tokens);
+                if preview_visible {
+                    ui.separator();
+                    self.preview_controls(ui, tokens);
+                }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     let (response, painter) =
-                        ui.allocate_painter(Vec2::splat(18.0), egui::Sense::hover());
-                    let rect = response.rect;
-                    let corners = [
-                        (0.5, 0.10),
-                        (0.89, 0.34),
-                        (0.89, 0.72),
-                        (0.5, 0.93),
-                        (0.11, 0.72),
-                        (0.11, 0.34),
-                    ]
-                    .map(|(x, y)| rect.lerp_inside(Vec2::new(x, y)));
-                    painter.add(egui::Shape::closed_line(
-                        corners.to_vec(),
-                        Stroke::new(1.5, tokens.accent.default),
-                    ));
-                    painter.line_segment(
-                        [corners[4], corners[1]],
-                        Stroke::new(1.1, tokens.accent.default),
-                    );
-                    painter.circle_filled(rect.center(), 1.8, tokens.accent.default);
+                        ui.allocate_painter(Vec2::splat(Icon::TOOL_SIZE), egui::Sense::hover());
+                    Icon::Brand.paint(&painter, response.rect, tokens.accent.default);
                     let filename = self
                         .path
                         .as_ref()
@@ -152,17 +129,18 @@ impl Editor {
         });
     }
 
-    fn copy_menu(&mut self, ui: &mut Ui) {
+    fn copy_menu(&mut self, ui: &mut Ui, tokens: &Tokens) {
         let export_ready = !self.busy() && self.geometry().is_some();
-        let feedback = self
+        let copied = self
             .workspace
             .copied
-            .filter(|(_, until)| *until > Instant::now());
-        let label = if feedback.is_some() { "Copied" } else { "Copy" };
-        let (button, menu) = egui::containers::menu::MenuButton::from_button(
-            egui::Button::new(label).min_size(Vec2::new(68.0, CONTROL_HEIGHT)),
-        )
-        .ui(ui, |ui| {
+            .is_some_and(|(_, until)| until > Instant::now());
+        let label = if copied {
+            "Copied"
+        } else {
+            "Copy source or preview"
+        };
+        let menu = Icon::Copy.menu(ui, tokens, label, copied, |ui| {
             ui.set_min_width(166.0);
             if ui.button("Sketch source").clicked() {
                 ui.ctx().copy_text(self.source.text());
@@ -186,37 +164,21 @@ impl Editor {
             }
             None
         });
-        button.on_hover_text(feedback.map_or(
-            "Copy source or the selected preview branch",
-            |(message, _)| message,
-        ));
-        if let Some(message) = menu.and_then(|menu| menu.inner) {
+        if let Some(message) = menu.flatten() {
             self.workspace.copied = Some((message, Instant::now() + COPY_FEEDBACK));
             ui.ctx().request_repaint_after(COPY_FEEDBACK);
         }
     }
 
-    fn workspace_pane(&mut self, ui: &mut Ui, tokens: &Tokens, pane: Pane, split: bool) {
+    fn workspace_pane(&mut self, ui: &mut Ui, pane: Pane, split: bool) {
         let mut active = pane;
-        if !split || pane == Pane::Preview {
+        if !split {
             ui.horizontal(|ui| {
                 ui.set_min_height(CONTROL_HEIGHT);
-                if split {
-                    ui.label(RichText::new("Preview").strong().color(tokens.text.strong));
-                } else {
-                    ui.selectable_value(&mut active, Pane::Source, "Source");
-                    ui.selectable_value(&mut active, Pane::Preview, "Preview");
-                    self.workspace.active_pane = active;
-                }
-                if active == Pane::Preview {
-                    ui.with_layout(
-                        Layout::right_to_left(Align::Center).with_main_wrap(true),
-                        |ui| {
-                            self.preview_controls(ui, tokens);
-                        },
-                    );
-                }
+                ui.selectable_value(&mut active, Pane::Source, "Source");
+                ui.selectable_value(&mut active, Pane::Preview, "Preview");
             });
+            self.workspace.active_pane = active;
             ui.add_space(8.0);
         }
         match active {
@@ -226,58 +188,56 @@ impl Editor {
     }
 
     fn preview_controls(&mut self, ui: &mut Ui, tokens: &Tokens) {
-        ui.spacing_mut().item_spacing.x = 6.0;
         let has_geometry = self.geometry().is_some();
-        ui.add_enabled_ui(has_geometry, |ui| {
-            if ui
-                .add(egui::Button::new("Fit").frame_when_inactive(false))
-                .on_hover_text("Fit the entire sketch")
-                .clicked()
-            {
-                self.view.fit();
-            }
-            Frame::new()
-                .inner_margin(Margin::symmetric(5, 2))
-                .corner_radius(4)
-                .stroke(Stroke::new(1.0, tokens.border.default))
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.x = 1.0;
-                    if ui
-                        .add(egui::Button::new("+").frame_when_inactive(false))
-                        .on_hover_text("Zoom in")
-                        .clicked()
-                    {
-                        self.view.zoom_by(1.25);
-                    }
-                    ui.add_sized(
-                        [43.0, 19.0],
-                        egui::Label::new(
-                            RichText::new(format!("{}%", self.view.zoom_percent()))
-                                .small()
-                                .monospace()
-                                .color(tokens.text.muted),
-                        ),
-                    )
-                    .on_hover_text("Scroll to zoom around the pointer. Drag to pan.");
-                    if ui
-                        .add(egui::Button::new("−").frame_when_inactive(false))
-                        .on_hover_text("Zoom out")
-                        .clicked()
-                    {
-                        self.view.zoom_by(0.8);
-                    }
-                });
-        });
-        egui::ComboBox::from_id_salt("grid")
-            .width(88.0)
-            .selected_text(format!("Grid: {}", self.view.grid.label()))
-            .show_ui(ui, |ui| {
+        if Icon::Fit
+            .button(ui, tokens, "Fit sketch to view", has_geometry, false)
+            .clicked()
+        {
+            self.view.fit();
+        }
+        if Icon::ZoomIn
+            .button(ui, tokens, "Zoom in", has_geometry, false)
+            .clicked()
+        {
+            self.view.zoom_by(1.25);
+        }
+        ui.add_sized(
+            [43.0, CONTROL_HEIGHT],
+            egui::Label::new(
+                RichText::new(format!("{}%", self.view.zoom_percent()))
+                    .small()
+                    .monospace()
+                    .color(tokens.text.muted),
+            ),
+        )
+        .on_hover_text("Scroll to zoom around the pointer. Drag to pan.");
+        if Icon::ZoomOut
+            .button(ui, tokens, "Zoom out", has_geometry, false)
+            .clicked()
+        {
+            self.view.zoom_by(0.8);
+        }
+        let grid = match self.view.grid {
+            canvas::GridMode::Lines => Icon::GridLines,
+            canvas::GridMode::Points => Icon::GridPoints,
+            canvas::GridMode::Off => Icon::GridOff,
+        };
+        grid.menu(
+            ui,
+            tokens,
+            &format!("Grid: {}", self.view.grid.label()),
+            false,
+            |ui| {
                 for mode in canvas::GridMode::ALL {
-                    ui.selectable_value(&mut self.view.grid, mode, mode.label());
+                    if ui
+                        .selectable_value(&mut self.view.grid, mode, mode.label())
+                        .clicked()
+                    {
+                        ui.close();
+                    }
                 }
-            })
-            .response
-            .on_hover_text("Grid display");
+            },
+        );
         let constraints = Self::source_map_at(self.preview.as_ref(), self.source.version())
             .map_or(&[][..], geomera::SourceMap::constraints);
         self.view.constraints.menu(ui, tokens, constraints);

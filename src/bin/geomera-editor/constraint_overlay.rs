@@ -28,11 +28,7 @@ pub(super) struct Marker<'a> {
 
 impl Overlay {
     pub fn menu(&mut self, ui: &mut Ui, tokens: &Tokens, constraints: &[ConstraintSource]) {
-        let button = egui::Button::new("")
-            .min_size(Vec2::new(26.0, 24.0))
-            .selected(self.enabled)
-            .frame_when_inactive(false);
-        let (response, _) = egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
+        Icon::Constraints.menu(ui, tokens, "Constraints", self.enabled, |ui| {
             ui.checkbox(&mut self.enabled, "Show constraint markers");
             ui.add_enabled_ui(self.enabled, |ui| {
                 ui.separator();
@@ -55,19 +51,6 @@ impl Overlay {
                 });
             });
         });
-        response.widget_info(|| {
-            egui::WidgetInfo::selected(egui::Role::Button, true, self.enabled, "Constraints")
-        });
-        Icon::Constraints.paint(
-            ui.painter(),
-            Rect::from_center_size(response.rect.center(), Vec2::splat(GLYPH)),
-            if self.enabled {
-                tokens.accent.default
-            } else {
-                tokens.text.muted
-            },
-        );
-        response.on_hover_text("Constraints");
     }
 
     fn visible(&self, source: &ConstraintSource) -> bool {

@@ -4,8 +4,9 @@
 
 Accepted.
 
-The constraint overlay and its menu use a typed native glyph catalog.
-Migration of existing toolbar controls and a glyph sheet are pending.
+The document toolbar and constraint overlay use the typed native glyph
+catalog. The [icon study](../editor-icon-study.md) renders the production
+glyphs at two sizes and includes an interactive toolbar sample.
 
 ## Context
 
@@ -75,7 +76,8 @@ cost in dense overlays.
 
 ## Verification
 
-Implementation checks are pending.
+The icon study runs in the desktop editor. It shares the toolbar control
+API and the glyph painter used by constraint markers.
 
 - Render every catalog entry in a sheet at its actual use sizes at 1× and
   2×. Check optical alignment and contrast on toolbar and canvas surfaces

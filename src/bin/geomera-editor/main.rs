@@ -1,6 +1,7 @@
 mod canvas;
 mod constraint_overlay;
 mod highlight;
+mod icon_study;
 mod icons;
 mod keyword_help;
 mod links;
@@ -329,7 +330,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
     let path = args.next().map(PathBuf::from);
     if args.next().is_some() {
-        return Err("usage: geomera-editor [SKETCH.geom]".into());
+        return Err("usage: geomera-editor [SKETCH.geom | --icon-study]".into());
+    }
+    if path.as_deref() == Some(std::path::Path::new("--icon-study")) {
+        return icon_study::run();
     }
     let source = path
         .as_ref()
@@ -353,6 +357,49 @@ mod tests {
     use super::*;
     use std::io::Write;
     use std::time::Duration;
+
+    #[test]
+    fn pane_names_are_navigation_only_in_compact_windows() {
+        let labels_at = |width| {
+            let ctx = egui::Context::default();
+            let mut editor = Editor::new(geomera::BRACKET.into(), None, &ctx);
+            let (sketch, map) = geomera::parse_with_source_map(geomera::BRACKET).unwrap();
+            editor.publish_preview(
+                editor.source.version(),
+                Ok((geomera::solve(&sketch).into(), map)),
+            );
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 620.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| editor.show_workspace(ui),
+            );
+            output.textures_delta.clear();
+            output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let wide = labels_at(1000.0);
+        assert!(
+            !wide
+                .iter()
+                .any(|label| matches!(label.as_str(), "Source" | "Preview"))
+        );
+        assert!(wide.iter().any(|label| label == "100%"));
+        assert!(wide.iter().any(|label| label.starts_with("Branch ")));
+        let compact = labels_at(590.0);
+        assert!(compact.iter().any(|label| label == "Source"));
+        assert!(compact.iter().any(|label| label == "Preview"));
+    }
 
     #[test]
     fn resting_over_a_keyword_shows_help_in_the_standalone_source_pane() {

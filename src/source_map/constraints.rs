@@ -13,6 +13,8 @@ macro_rules! constraint_kinds {
         pub enum ConstraintKind { $($kind),+ }
 
         impl ConstraintKind {
+            pub const ALL: &'static [Self] = &[$(Self::$kind),+];
+
             pub fn label(self) -> &'static str {
                 match self { $(Self::$kind => $label),+ }
             }

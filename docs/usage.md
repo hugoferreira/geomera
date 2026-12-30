@@ -94,11 +94,11 @@ indentation. Pause over a highlighted keyword for a short explanation and
 an example. Hover over a gutter marker or open **Diagnostics** in the status
 bar to see solver messages.
 
-Use **Grid** in the preview header to show **Lines**, **Points**, or **Off**.
+Use **Grid** in the top toolbar to show **Lines**, **Points**, or **Off**.
 The grid is anchored at the sketch origin. **Off** hides the grid and axes while
 keeping the pointer coordinates visible. Drag to pan, scroll to zoom around
-the pointer, or use the zoom controls and **Fit**. A branch selector appears
-when alternatives are available. Use **Copy** in the document bar to copy
+the pointer, or use the zoom controls and **Fit sketch to view**. A branch selector appears
+when alternatives are available. Use **Copy source or preview** in the top toolbar to copy
 the sketch source or the selected preview as SVG or DXF.
 
 Click a point or the stroke of a line, arc, or circle in **Preview** to select
@@ -124,6 +124,9 @@ their span. Explicit sides stay fixed. Exports use drawing-space layout.
 [Section hatching](language.md#section-hatching) appears behind the profile
 outlines. The preview omits hatching when its spacing falls below three
 logical points. SVG and DXF use the spacing in the sketch source.
+
+The [icon study](editor-icon-study.md) shows the toolbar and constraint
+glyphs together at two sizes.
 
 ## MCP server
 
