@@ -21,7 +21,7 @@ use std::sync::{Arc, mpsc::TryRecvError};
 
 struct DragPreview {
     edit: point_drag::PointDrag,
-    preview: Option<Preview>,
+    preview: Option<(u64, Preview)>,
     pending: bool,
     point: usize,
 }
@@ -144,7 +144,7 @@ impl Editor {
                     && drag.edit.draft.version() == revision
                 {
                     Self::set_source_diagnostics(&drag.edit.draft, &result, self.branch);
-                    drag.preview = Some(result);
+                    drag.preview = Some((revision, result));
                 }
             }
             _ => {}
@@ -293,8 +293,13 @@ impl Editor {
 
     fn cancel_point_drag(&mut self, ctx: &egui::Context) {
         self.view.cancel_point_drag(ctx);
-        self.drag = None;
-        self.cancel_preview_job(ctx);
+        if let Some(drag) = self.drag.take()
+            && let Some(worker) = &self.worker
+            && matches!(worker.request, PreviewRequest::Drag { id, .. } if id == drag.edit.id)
+        {
+            worker.cancel();
+        }
+        ctx.request_repaint();
     }
 
     fn drag_point(
@@ -340,8 +345,21 @@ impl Editor {
         let changed = drag.edit.update(target);
         if finished {
             let drag = self.drag.take().unwrap();
+            let revision = drag.edit.draft.version();
             if drag.edit.finish(&self.source) {
-                self.queue_source_preview(ctx);
+                if let Some((solved_revision, preview)) = drag.preview
+                    && solved_revision == revision
+                    && preview
+                        .as_ref()
+                        .err()
+                        .is_none_or(|problem| problem.code != "preview_failed")
+                {
+                    self.pending = false;
+                    self.publish_preview(self.source.version(), preview);
+                    ctx.request_repaint();
+                } else {
+                    self.queue_source_preview(ctx);
+                }
                 self.source.request_focus();
             } else {
                 self.cancel_preview_job(ctx);
@@ -423,12 +441,16 @@ impl Editor {
         let geometry = self
             .drag
             .as_ref()
-            .and_then(|drag| drag.preview.as_ref()?.as_ref().ok())
+            .and_then(|drag| drag.preview.as_ref()?.1.as_ref().ok())
             .and_then(|(report, _)| {
                 drawable_geometry(report, self.branch.min(report.alternatives.len()))
             })
             .or_else(|| self.last_solved.as_ref()?.branch_geometry(self.branch));
-        if let Some(pick) = self.view.show(ui, geometry, &selection, source_map) {
+        let pick = self
+            .view
+            .show(ui, geometry, &selection, source_map, self.source.version());
+        drop(selection);
+        if let Some(pick) = pick {
             match pick {
                 canvas::Pick::Entity(entity) => self.reveal_entity(entity),
                 canvas::Pick::Dimension(id) => self.reveal_dimension(id),
@@ -752,6 +774,46 @@ mod tests {
         assert!(editor.source.undo(None, "test").unwrap().is_some());
         assert_eq!(editor.source.text(), source);
         assert!(!editor.source.can_undo());
+    }
+
+    #[test]
+    fn releasing_a_solved_point_drag_reuses_its_report_and_ranges() {
+        let ctx = egui::Context::default();
+        let text = "sketch drag\n    point A\n    constrain\n        A = (4, 5)\n";
+        let mut editor = Editor::new(text.into(), None, &ctx);
+        let (sketch, map) = geomera::parse_with_source_map(text).unwrap();
+        editor.publish_preview(
+            editor.source.version(),
+            Ok((geomera::solve(&sketch).into(), map)),
+        );
+        editor.pending = false;
+        let start = geomera::Position { x: 4.0, y: 5.0 };
+        let end = geomera::Position { x: 6.0, y: 5.0 };
+        editor.drag_point(&ctx, 0, start, end, 2, false);
+        editor.poll_preview(&ctx);
+        let worker = editor.worker.take().unwrap();
+        let (result, solver) = worker.result.recv_timeout(Duration::from_secs(2)).unwrap();
+        editor.preview_solver = solver;
+        let result = result.unwrap();
+        let expected = Arc::clone(&result.as_ref().unwrap().0);
+        editor.accept_preview(worker.request, result);
+        editor.drag_point(&ctx, 0, start, end, 2, true);
+        assert!(
+            !editor.pending,
+            "the accepted draft already solved these exact edits"
+        );
+        let (_, preview) = editor.preview.as_ref().unwrap();
+        let (report, map) = preview.as_ref().unwrap();
+        assert!(Arc::ptr_eq(report, &expected));
+        assert_eq!(editor.current_geometry().unwrap().points[0].position, end);
+        let span = map.point_position(0).unwrap().x[0]
+            .literal
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            &editor.source.lines(span.line, span.line + 1)[span.bytes.clone()],
+            "6"
+        );
     }
 
     #[test]

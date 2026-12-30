@@ -115,7 +115,9 @@ The editor displays provisional replacements in a temporary read-only
 buffer during the gesture. The committed source keeps its edit history.
 On release the editor applies the changed numeric spans as one edit.
 Solves for that provisional buffer carry both the gesture identity and
-its revision.
+its revision. A stationary hold leaves the buffer and worker untouched.
+Release reuses the accepted result when its draft matches the committed
+edit.
 Changing a value re-solves its relations, so moving one point or editing one
 dimension can move other geometry. A drag gives authors direct access to
 position targets already recorded in the sketch.

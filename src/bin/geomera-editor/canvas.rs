@@ -101,16 +101,25 @@ impl View {
         geometry: Option<&Geometry>,
         selection: &CanvasSelection<'_>,
         source_map: Option<&SourceMap>,
+        source_revision: u64,
     ) -> Option<Pick> {
         let (response, painter) =
             ui.allocate_painter(ui.available_size(), egui::Sense::click_and_drag());
         let rect = response.rect;
         let pointer = response.hover_pos();
-        let mut picked = self.point_drag(ui, &response, geometry, selection, source_map);
-        if picked.is_none() && response.dragged() {
+        let mut picked = self.point_drag(
+            ui,
+            &response,
+            geometry,
+            selection,
+            source_map,
+            source_revision,
+        );
+        if picked.is_none() && self.point_gesture.is_none() && response.dragged() {
             self.pan += response.drag_delta();
         }
         if picked.is_none()
+            && self.point_gesture.is_none()
             && let Some(point) = pointer
         {
             let scroll = ui.input(|input| input.smooth_scroll_delta.y);
@@ -360,7 +369,16 @@ impl View {
         geometry: Option<&Geometry>,
         selection: &CanvasSelection<'_>,
         source_map: Option<&SourceMap>,
+        source_revision: u64,
     ) -> Option<Pick> {
+        if self
+            .point_gesture
+            .as_ref()
+            .is_some_and(|gesture| gesture.revision != source_revision)
+        {
+            self.cancel_point_drag(ui.ctx());
+            return Some(Pick::CancelPointDrag);
+        }
         let button = egui::PointerButton::Primary;
         let click_distance = ui
             .ctx()
@@ -417,10 +435,12 @@ impl View {
                 let start = geometry.points[point].position;
                 self.point_gesture = Some(PointGesture {
                     point,
+                    revision: source_revision,
                     press,
                     start,
                     target: start,
                     axes,
+                    moved: false,
                     transform,
                     bounds: self
                         .camera_bounds
@@ -449,7 +469,8 @@ impl View {
                 gesture.target.y = gesture.start.y - f64::from(delta.y) / gesture.transform.scale;
             }
         }
-        let pick = Pick::DragPoint {
+        gesture.moved |= gesture.target != gesture.start;
+        let pick = gesture.moved.then_some(Pick::DragPoint {
             point: gesture.point,
             start: gesture.start,
             target: gesture.target,
@@ -458,12 +479,14 @@ impl View {
                 .ceil()
                 .clamp(0.0, 12.0) as usize,
             finished,
-        };
+        });
         if finished {
-            self.camera_bounds = Some(gesture.bounds);
+            if gesture.moved {
+                self.camera_bounds = Some(gesture.bounds);
+            }
             self.point_gesture = None;
         }
-        Some(pick)
+        pick
     }
 
     fn transform(&self, rect: Rect, geometry: &Geometry) -> Transform {
@@ -476,10 +499,12 @@ impl View {
 
 struct PointGesture {
     point: usize,
+    revision: u64,
     press: Pos2,
     start: Position,
     target: Position,
     axes: [bool; 2],
+    moved: bool,
     transform: Transform,
     bounds: Bounds,
 }
@@ -1310,12 +1335,14 @@ mod tests {
     }
 
     #[rstest::rstest]
-    #[case(false, false)]
-    #[case(true, false)]
-    #[case(false, true)]
+    #[case(false, false, false)]
+    #[case(true, false, false)]
+    #[case(false, true, false)]
+    #[case(false, false, true)]
     fn dragging_a_point_updates_provisional_source_then_commits_or_cancels(
         #[case] cancel: bool,
         #[case] one_frame: bool,
+        #[case] replace_source: bool,
     ) {
         let source = "sketch drag
     point A, B
@@ -1390,6 +1417,31 @@ mod tests {
             &mut editor,
             vec![egui::Event::PointerMoved(start), press(start, true)],
         );
+        for _ in 0..60 {
+            frame(&mut editor, Vec::new());
+        }
+        assert!(
+            editor.view.point_gesture.is_some(),
+            "holding the button arms the gesture"
+        );
+        assert!(
+            editor.drag.is_none(),
+            "holding still does not allocate a draft"
+        );
+        assert!(editor.worker.is_none());
+        assert!(!editor.pending);
+        if replace_source {
+            let replacement = source.replace("(5, 10)", "(8, 14)");
+            let revision = editor.source.set_text(None, &replacement, "test").unwrap();
+            let (sketch, map) = geomera::parse_with_source_map(&replacement).unwrap();
+            editor.publish_preview(revision, Ok((geomera::solve(&sketch).into(), map)));
+            frame(&mut editor, vec![egui::Event::PointerMoved(release)]);
+            frame(&mut editor, vec![press(release, false)]);
+            assert!(editor.drag.is_none());
+            assert!(editor.view.point_gesture.is_none());
+            assert_eq!(editor.source.text(), replacement);
+            return;
+        }
         frame(&mut editor, vec![egui::Event::PointerMoved(at(12.0, -5.0))]);
         assert_eq!(editor.source.text(), source);
         assert!(
@@ -1517,6 +1569,7 @@ mod tests {
                     Some(&geometry),
                     &CanvasSelection::default(),
                     interactive.then_some(&map),
+                    0,
                 );
             })
             .textures_delta

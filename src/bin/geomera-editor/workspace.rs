@@ -285,6 +285,7 @@ impl Editor {
                     .on_hover_text("The same constraints can allow several shapes or orientations. Choose which solution to display.");
             });
             if previous != self.branch {
+                self.view.cancel_point_drag(ui.ctx());
                 self.update_source_diagnostics();
             }
         }
@@ -312,7 +313,7 @@ impl Editor {
             if drag.pending {
                 return None;
             }
-            if let Some(preview) = &drag.preview {
+            if let Some((_, preview)) = &drag.preview {
                 return Some(preview);
             }
         }

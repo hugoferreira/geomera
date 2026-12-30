@@ -41,3 +41,5 @@ and alternate solution branches.
 Install [cargo-nextest](https://nexte.st/docs/installation/) and run the test
 suite with `cargo nextest run --locked --all-features`. Use `cargo test
 --locked --doc` for documentation tests.
+
+See [Editor performance](docs/editor-performance.md) for profiling workloads and results.

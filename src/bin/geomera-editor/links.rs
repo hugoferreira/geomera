@@ -4,29 +4,31 @@ use egui_pop_editors::selection::Selection;
 use geomera::{
     ConstraintSource, DimensionId, DimensionSource, SourceEntity, SourceMap, SourceSpan,
 };
+use smallvec::SmallVec;
 
 #[derive(Default)]
 pub(super) struct CanvasSelection<'a> {
     pub entity: Option<SourceEntity>,
-    pub dimensions: Vec<&'a DimensionSource>,
+    pub dimensions: SmallVec<[&'a DimensionSource; 2]>,
     pub constraint: Option<&'a ConstraintSource>,
 }
 
 impl<'a> CanvasSelection<'a> {
     pub fn from_source(source: &EditorState, map: &'a SourceMap) -> Self {
         let span = source.selection().span();
-        let mut dimensions = Vec::new();
-        let mut constraint = None;
-        if span.start.line == span.end.line {
-            let line = source.lines(span.start.line, span.start.line + 1);
-            let start = byte_at(&line, span.start.col);
-            let end = byte_at(&line, span.end.col);
-            dimensions.extend(map.dimensions_at(span.start.line, start..end));
-            if dimensions.is_empty() {
-                constraint = map.constraint_at(span.start.line, start..end);
-            }
+        if span.start.line != span.end.line {
+            return Self::default();
         }
-        let entity = selected_entity(source, map);
+        let row = span.start.line;
+        let line = source.lines(row, row + 1);
+        let start = byte_at(&line, span.start.col);
+        let end = byte_at(&line, span.end.col);
+        let mut dimensions: SmallVec<_> = map.dimensions_at(row, start..end).collect();
+        let mut constraint = None;
+        if dimensions.is_empty() {
+            constraint = map.constraint_at(row, start..end);
+        }
+        let entity = selected_entity(map, row, start, end, span.is_empty());
         if let Some(dimension) =
             entity.and_then(|entity| map.dimension(DimensionId::Automatic(entity)))
         {
@@ -40,21 +42,20 @@ impl<'a> CanvasSelection<'a> {
     }
 }
 
-pub(super) fn selected_entity(source: &EditorState, map: &SourceMap) -> Option<SourceEntity> {
-    let span = source.selection().span();
-    if span.start.line != span.end.line {
-        return None;
-    }
-    let line = source.lines(span.start.line, span.start.line + 1);
-    let start = byte_at(&line, span.start.col);
-    let entity = map.entity_at(span.start.line, start);
-    if span.is_empty() {
+fn selected_entity(
+    map: &SourceMap,
+    row: usize,
+    start: usize,
+    end: usize,
+    caret: bool,
+) -> Option<SourceEntity> {
+    let entity = map.entity_at(row, start);
+    if caret {
         // Clicking the right half of a name places the caret just after it.
-        return entity.or_else(|| map.entity_at(span.start.line, start.checked_sub(1)?));
+        return entity.or_else(|| map.entity_at(row, start.checked_sub(1)?));
     }
     let entity = entity?;
-    let end = byte_at(&line, span.end.col);
-    (map.entity_at(span.end.line, end.checked_sub(1)?) == Some(entity)).then_some(entity)
+    (map.entity_at(row, end.checked_sub(1)?) == Some(entity)).then_some(entity)
 }
 
 pub(super) fn reveal(source: &EditorState, span: &SourceSpan) {
@@ -124,25 +125,25 @@ mod tests {
 
         reveal(&state, map.declaration(b).unwrap());
         assert_eq!(state.selected_text(), "B");
-        assert_eq!(selected_entity(&state, &map), Some(b));
+        assert_eq!(CanvasSelection::from_source(&state, &map).entity, Some(b));
 
         let declaration = map.declaration(b).unwrap();
         state.set_selection(Selection::caret(Pos::new(
             declaration.line,
             declaration.bytes.end,
         )));
-        assert_eq!(selected_entity(&state, &map), Some(b));
+        assert_eq!(CanvasSelection::from_source(&state, &map).entity, Some(b));
         state.set_selection(Selection::caret(Pos::new(
             declaration.line,
             declaration.bytes.end + 1,
         )));
-        assert_eq!(selected_entity(&state, &map), None);
+        assert_eq!(CanvasSelection::from_source(&state, &map).entity, None);
 
         let reference = source.lines().nth(3).unwrap().rfind('B').unwrap();
         state.set_selection(Selection::caret(Pos::new(3, reference)));
-        assert_eq!(selected_entity(&state, &map), Some(b));
+        assert_eq!(CanvasSelection::from_source(&state, &map).entity, Some(b));
 
         state.set_selection(Selection::caret(Pos::new(0, 7)));
-        assert_eq!(selected_entity(&state, &map), None);
+        assert_eq!(CanvasSelection::from_source(&state, &map).entity, None);
     }
 }
