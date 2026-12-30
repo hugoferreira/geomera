@@ -293,8 +293,14 @@ for the bearing of a line from the positive X axis, or
 The shortest signed turn is positive clockwise and negative
 counterclockwise. Opposite directions display as 180°. Use
 `dimension Right.sweep` for the arc's full directed sweep, including turns
-larger than 180°. Angular rows use automatic placement. Annotations show
-solved measurements and add no constraints.
+larger than 180°. Use `dimension angle Edge Cap at P` to draw the angle
+between the line direction and the arc tangent at `P`. A circle's tangent
+runs counterclockwise. An arc's tangent follows its solved sweep.
+The contact dimension appears on branches where `P` lies on both operands.
+Use `Edge.support` or `Cap.support` to measure beyond a segment or arc on
+its supporting line or circle. See the [contact angle example](../examples/contact-angle.geom).
+Angular rows use automatic placement. Annotations show solved measurements
+and add no constraints.
 Explicit rows can measure hidden construction geometry. Automatic
 dimensions follow the visibility of the underlying entities.
 

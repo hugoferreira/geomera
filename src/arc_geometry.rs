@@ -28,3 +28,14 @@ pub(crate) fn point_on_circle(center: Position, radius: f64, angle: f64) -> Posi
 pub(crate) fn angle_travel(start: f64, sweep: f64, angle: f64) -> f64 {
     ((angle - start) * sweep.signum()).rem_euclid(TAU)
 }
+
+/// Angular distance past the nearest end of a bounded sweep, or zero inside it.
+pub(crate) fn outside_sweep(from: Position, radial: Position, sweep: f64) -> f64 {
+    let phase = (sweep.signum() * from.angle_to(radial)).rem_euclid(TAU);
+    (phase - sweep.abs()).min(TAU - phase).max(0.0)
+}
+
+pub(crate) fn directed_tangent(radial: Position, direction: f64) -> Position {
+    let radial = radial.unit();
+    Position::new(-radial.y, radial.x).scaled(direction)
+}

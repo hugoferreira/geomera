@@ -1,6 +1,6 @@
 //! Shared graphical layout for sketch dimensions in y-up drawing coordinates.
 
-use crate::arc_geometry::{angle_travel, point_on_circle};
+use crate::arc_geometry::{angle_travel, directed_tangent, outside_sweep, point_on_circle};
 use crate::planar::{Angle, Locus, Measure, PointRef};
 use crate::{Bounds, Geometry, Position, SourceEntity, view_bounds};
 use serde::Serialize;
@@ -25,6 +25,7 @@ pub(crate) enum DimensionMeasure {
 #[serde(tag = "kind", content = "operands", rename_all = "snake_case")]
 pub(crate) enum AngularMeasure {
     Angle(Angle),
+    Contact(Locus, Locus, PointRef),
     Sweep(usize),
 }
 
@@ -281,11 +282,11 @@ fn layout_dimensions(
         geometry
             .dimension_annotations
             .iter()
-            .map(|annotation| {
-                (
+            .filter_map(|annotation| {
+                Some((
                     DimensionId::Annotation(annotation.source_line),
-                    graphic(geometry, *annotation),
-                )
+                    graphic(geometry, *annotation)?,
+                ))
             })
             .collect()
     };
@@ -345,19 +346,23 @@ fn distance(points: [Position; 2], side: DimensionSide) -> Graphic {
     }
 }
 
-fn graphic(geometry: &Geometry, annotation: DimensionAnnotation) -> Graphic {
-    let position = |point: usize| geometry.points[point].position;
-    let resolve = |point| match point {
-        PointRef::Point(index) => position(index),
+fn resolve_point(geometry: &Geometry, point: PointRef) -> Position {
+    match point {
+        PointRef::Point(index) => geometry.points[index].position,
         PointRef::Center(index) => geometry.circles[index].center,
         PointRef::Origin => Position::new(0.0, 0.0),
-    };
+    }
+}
+
+fn graphic(geometry: &Geometry, annotation: DimensionAnnotation) -> Option<Graphic> {
+    let position = |point: usize| geometry.points[point].position;
+    let resolve = |point| resolve_point(geometry, point);
     let side = annotation.side;
     let measure = match annotation.measure {
         DimensionMeasure::Linear(measure) => measure,
         DimensionMeasure::Angular(measure) => return angular(geometry, measure),
     };
-    match measure {
+    Some(match measure {
         Measure::Length(index) => {
             let line = &geometry.lines[index];
             distance([position(line.start), position(line.end)], side)
@@ -383,7 +388,7 @@ fn graphic(geometry: &Geometry, annotation: DimensionAnnotation) -> Graphic {
             }
         }
         other => round(geometry, other),
-    }
+    })
 }
 
 fn round(geometry: &Geometry, measure: Measure) -> Graphic {
@@ -494,7 +499,17 @@ enum AngularSource {
     },
 }
 
-fn angular(geometry: &Geometry, measure: AngularMeasure) -> Graphic {
+fn directed_sweep(a: Position, b: Position) -> f64 {
+    let cross = a.cross(b);
+    let dot = a.dot(b);
+    if cross.abs() < 1e-9 {
+        if dot < 0.0 { -PI } else { 0.0 }
+    } else {
+        cross.atan2(dot)
+    }
+}
+
+fn angular(geometry: &Geometry, measure: AngularMeasure) -> Option<Graphic> {
     let point = |index: usize| geometry.points[index].position;
     let (curve, source) = match measure {
         AngularMeasure::Sweep(index) => {
@@ -523,12 +538,6 @@ fn angular(geometry: &Geometry, measure: AngularMeasure) -> Graphic {
             let (a, first) = direction(angle.from);
             let (b, second) = direction(angle.to);
             let cross = a.cross(b);
-            let dot = a.dot(b);
-            let sweep = if cross.abs() < 1e-9 {
-                if dot < 0.0 { -PI } else { 0.0 }
-            } else {
-                cross.atan2(dot)
-            };
             let mut center = second
                 .or(first)
                 .map_or(Position::new(0.0, 0.0), |line| line[0]);
@@ -561,7 +570,7 @@ fn angular(geometry: &Geometry, measure: AngularMeasure) -> Graphic {
                     center,
                     radius: 0.32 * span,
                     start: a.y.atan2(a.x),
-                    sweep,
+                    sweep: directed_sweep(a, b),
                 },
                 AngularSource::Directions {
                     anchors: [first, second],
@@ -569,8 +578,91 @@ fn angular(geometry: &Geometry, measure: AngularMeasure) -> Graphic {
                 },
             )
         }
+        AngularMeasure::Contact(first, second, point) => {
+            let center = resolve_point(geometry, point);
+            let (a, a_span, a_reach) = contact_ray(geometry, first, center)?;
+            let (b, b_span, b_reach) = contact_ray(geometry, second, center)?;
+            (
+                DimensionArc {
+                    center,
+                    radius: 0.32 * a_span.max(b_span),
+                    start: a.y.atan2(a.x),
+                    sweep: directed_sweep(a, b),
+                },
+                AngularSource::Directions {
+                    anchors: [Some([center; 2]), None],
+                    reach: [a_reach, b_reach],
+                },
+            )
+        }
     };
-    Graphic::Angular { curve, source }
+    Some(Graphic::Angular { curve, source })
+}
+
+// Return the tangent, a local size for placement, and any forward line
+// already drawn from the contact point that can serve as an extension ray.
+fn contact_ray(geometry: &Geometry, locus: Locus, point: Position) -> Option<(Position, f64, f64)> {
+    let tolerance = |span: f64| 1e-7 * span + 32.0 * f64::EPSILON * point.norm();
+    match locus {
+        Locus::XAxis => (point.y.abs() <= tolerance(point.x.abs())).then_some((
+            Position::new(1.0, 0.0),
+            0.0,
+            0.0,
+        )),
+        Locus::YAxis => (point.x.abs() <= tolerance(point.y.abs())).then_some((
+            Position::new(0.0, 1.0),
+            0.0,
+            0.0,
+        )),
+        Locus::Line(index) | Locus::Segment(index) => {
+            let line = &geometry.lines[index];
+            let start = geometry.points[line.start].position;
+            let edge = geometry.points[line.end].position.minus(start);
+            let length = edge.norm();
+            let direction = edge.unit();
+            let offset = point.minus(start);
+            let along = direction.dot(offset);
+            let perpendicular = direction.cross(offset).abs();
+            let epsilon = tolerance(length);
+            if perpendicular > epsilon
+                || matches!(locus, Locus::Segment(_))
+                    && !(-epsilon..=length + epsilon).contains(&along)
+            {
+                return None;
+            }
+            let reach = if along >= -epsilon && (geometry.render.construction || !line.construction)
+            {
+                (length - along).max(0.0)
+            } else {
+                0.0
+            };
+            Some((direction, length, reach))
+        }
+        Locus::Circle(_) | Locus::Arc(_) | Locus::SupportingArc(_) => {
+            let (center, radius, direction) = match locus {
+                Locus::Circle(index) => {
+                    let circle = &geometry.circles[index];
+                    (circle.center, circle.radius, 1.0)
+                }
+                Locus::Arc(index) | Locus::SupportingArc(index) => {
+                    let arc = &geometry.arcs[index];
+                    let center = geometry.points[arc.center].position;
+                    let from = geometry.points[arc.start].position.minus(center);
+                    if matches!(locus, Locus::Arc(_))
+                        && outside_sweep(from, point.minus(center), arc.sweep) > 1e-7
+                    {
+                        return None;
+                    }
+                    (center, arc.radius, arc.sweep.signum())
+                }
+                _ => unreachable!("round contact locus"),
+            };
+            let radial = point.minus(center);
+            let length = radial.norm();
+            (length > 0.0 && (length - radius).abs() <= tolerance(radius))
+                .then(|| (directed_tangent(radial, direction), radius, 0.0))
+        }
+    }
 }
 
 fn angular_layout(

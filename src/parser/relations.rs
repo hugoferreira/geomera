@@ -304,12 +304,7 @@ impl OperandReader<'_> {
         tokens: &[Token<'_>],
     ) -> Result<DimensionAnnotation, Diagnostic> {
         let angular = match tokens {
-            [Word(K::Angle), _, _, Word(K::At), _] => {
-                return Err(
-                    self.error("contact angles do not have graphical dimension notation yet")
-                );
-            }
-            [Word(K::Angle), ..] => Some(AngularMeasure::Angle(self.angle(tokens)?)),
+            [Word(K::Angle), ..] => Some(self.angular_measure(tokens)?),
             [token, suffix @ ..]
                 if let Some((name, Property::Sweep)) = Property::split(token.text()) =>
             {
@@ -455,16 +450,23 @@ impl OperandReader<'_> {
             [number] => AngleTarget::Degrees((-self.number(number.text())?).rem_euclid(360.0)),
             tokens => AngleTarget::Angle(self.angle(tokens)?),
         };
-        let relation = match lhs {
-            [Word(K::Angle), a, b, Word(K::At), p] => Planar::ContactAngle(
+        let relation = match self.angular_measure(lhs)? {
+            AngularMeasure::Contact(a, b, point) => Planar::ContactAngle(a, b, point, target),
+            AngularMeasure::Angle(angle) => Planar::Angle(angle, target),
+            AngularMeasure::Sweep(_) => unreachable!("angle rows do not parse sweep operands"),
+        };
+        Ok(Relation::Planar(relation))
+    }
+
+    fn angular_measure(&self, tokens: &[Token<'_>]) -> Result<AngularMeasure, Diagnostic> {
+        match tokens {
+            [Word(K::Angle), a, b, Word(K::At), p] => Ok(AngularMeasure::Contact(
                 self.locus(a.text())?,
                 self.locus(b.text())?,
                 self.point_ref(p.text())?,
-                target,
-            ),
-            _ => Planar::Angle(self.angle(lhs)?, target),
-        };
-        Ok(Relation::Planar(relation))
+            )),
+            _ => self.angle(tokens).map(AngularMeasure::Angle),
+        }
     }
 
     fn contact_pair(

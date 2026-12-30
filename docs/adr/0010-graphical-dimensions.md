@@ -5,9 +5,9 @@
 Proposed.
 
 Automatic and selective linear dimensions, radial leaders, directed angles,
-and arc sweeps use shared layout in the editor, SVG, and DXF. The preview
-retries automatic linear dimensions on the other side of the span and
-reports hidden labels. Contact angles, fixed offsets, and driving-dimension
+contact angles, and arc sweeps use shared layout in the editor, SVG, and DXF.
+The preview retries automatic linear dimensions on the other side of the
+span and reports hidden labels. Fixed offsets and driving-dimension export
 links remain pending.
 
 ## Context
@@ -73,6 +73,11 @@ measures the shortest signed turn between directions. `dimension Right.sweep`
 shows the solved signed sweep even when it exceeds 180° in magnitude.
 Angular graphics can use a translated reference ray for parallel or nearly
 parallel lines so their annotations remain near the geometry.
+The contact form `dimension angle Edge Cap at P` uses the tangents at the
+named point. It appears only when the branch places that point on both
+operands. The `.support` qualifier includes extensions beyond bounded
+segments or sweeps. Missing contact contributes no zoom-hidden label.
+[Contact angle example](../../examples/contact-angle.geom)
 
 An explicit annotation displays the solved measurement by default. Where
 one driving constraint matches its typed measurement, retain that
@@ -162,6 +167,9 @@ The original rounded slot layout had coincident text anchors at 2.52
 logical points per millimeter. The shared layout tests now check that
 scale and two others, along with separate lanes for overlapping spans,
 outside labels for short spans, and clearance from nearby geometry.
+Contact angle tests exercise bounded arcs across two branches, explicit
+supporting lines and arcs, and selection of a matching source target.
+[Dimension tests](../../tests/dimensions.rs)
 
 - Render the rounded slot with automatic dimensions and with the proposed
   list at several zoom levels. At the coincident-anchor scale, use a

@@ -1,4 +1,7 @@
-use geomera::{BRACKET, Geometry, SolveStatus, dimension_drawings, parse, solve};
+use geomera::{
+    BRACKET, Bounds, DimensionId, DimensionViewport, Geometry, Position, SolveStatus, SourceEntity,
+    dimension_drawings, parse, parse_with_source_map, preview_dimension_drawings, solve,
+};
 use rstest::rstest;
 
 fn geometry(source: &str) -> Geometry {
@@ -99,4 +102,115 @@ fn a_zero_projection_displays_unsigned_zero() {
     let geometry = geometry(source);
     let drawings = dimension_drawings(&geometry, 1.0, |_| (4.0, 1.0));
     assert_eq!(drawings[0].label, "0 mm");
+}
+
+#[test]
+fn contact_annotations_respect_the_selected_arc_branch_and_explicit_support() {
+    let source = "sketch contact
+    point A, B, O, L, R, P
+    arc Cap = A -- B around O
+    line Edge = L -- R
+    constrain
+        Cap = (4, 0) -- (0, 4) around (0, 0)
+        Edge = (-5, 0) -- (5, 0)
+        P = (-4, 0)
+";
+    let baseline = solve(&parse(source).unwrap());
+    let source = format!(
+        "{source}    render\n        dimension angle Edge Cap at P\n        dimension angle Edge Cap.support at P"
+    );
+    let result = solve(&parse(&source).unwrap());
+    assert_eq!(result.degrees_of_freedom, baseline.degrees_of_freedom);
+    assert_eq!(result.alternatives.len(), 1);
+    assert_eq!(result.alternatives.len(), baseline.alternatives.len());
+    for geometry in result.geometry.iter().chain(&result.alternatives) {
+        let clockwise = geometry.arcs[0].sweep < 0.0;
+        let bounds = Bounds {
+            min: Position { x: -30.0, y: -30.0 },
+            max: Position { x: 30.0, y: 30.0 },
+        };
+        let (drawings, hidden) = preview_dimension_drawings(
+            geometry,
+            0.25,
+            DimensionViewport {
+                canvas: bounds,
+                labels: bounds,
+            },
+            |_| (1.2, 0.25),
+        );
+        assert_eq!(hidden, 0);
+        assert_eq!(drawings.len(), if clockwise { 2 } else { 1 });
+        for drawing in drawings {
+            assert_eq!(drawing.label, if clockwise { "-90°" } else { "90°" });
+            assert_eq!(drawing.arc.unwrap().center, Position { x: -4.0, y: 0.0 });
+        }
+    }
+}
+
+#[test]
+fn contact_annotations_link_matching_constraint_and_point_references() {
+    let source = "sketch joint
+    point A, B, at
+    line Edge = A -- B
+    circle H
+    constrain
+        Edge = (-4, 0) -- (4, 0)
+        H = (0, 0) radius 2
+        at = (2, 0)
+        angle Edge H at at = -90
+    render
+        dimension angle Edge H at at
+";
+    let (sketch, map) = parse_with_source_map(source).unwrap();
+    let dimension = map.dimension(DimensionId::Annotation(11)).unwrap();
+    assert_eq!(dimension.target.as_ref().unwrap().literal, Some(-90.0));
+    assert_eq!(
+        dimension.entities,
+        [
+            SourceEntity::Line(0),
+            SourceEntity::Circle(0),
+            SourceEntity::Point(2)
+        ]
+    );
+    let geometry = solve(&sketch).geometry.unwrap();
+    let drawing = &dimension_drawings(&geometry, 0.25, |_| (1.2, 0.25))[0];
+    assert_eq!(drawing.label, "-90°");
+    assert_eq!(drawing.arc.unwrap().center, Position { x: 2.0, y: 0.0 });
+}
+
+#[test]
+fn only_line_support_extends_a_contact_beyond_the_segment() {
+    let source = "sketch extensions
+    point A, B, P
+    line Edge = A -- B
+    constrain
+        Edge = (0, 2) -- (1, 1)
+        P = (2, 0)
+    render
+        dimension angle Edge x_axis at P
+        dimension angle Edge.support x_axis at P
+";
+    let geometry = geometry(source);
+    let drawings = dimension_drawings(&geometry, 0.25, |_| (1.2, 0.25));
+    assert_eq!(drawings.len(), 1);
+    assert_eq!(drawings[0].id, DimensionId::Annotation(9));
+    assert_eq!(drawings[0].label, "-45°");
+}
+
+#[test]
+fn contact_tolerance_scales_with_small_geometry() {
+    let source = "sketch small_contact
+    point A, B, P
+    line Tiny = A -- B
+    constrain
+        Tiny = (0, 0) -- (0.00000002, 0)
+        P = (0, 0.00000002)
+    render
+        dimension angle Tiny y_axis at P
+        dimension angle Tiny y_axis at A
+";
+    let geometry = geometry(source);
+    let drawings = dimension_drawings(&geometry, 1e-9, |_| (5e-9, 1e-9));
+    assert_eq!(drawings.len(), 1);
+    assert_eq!(drawings[0].id, DimensionId::Annotation(9));
 }

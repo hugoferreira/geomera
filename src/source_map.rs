@@ -371,6 +371,9 @@ fn dimension_target(
         Relation::Planar(Planar::Angle(angle, _)) => {
             DimensionMeasure::Angular(AngularMeasure::Angle(angle))
         }
+        Relation::Planar(Planar::ContactAngle(a, b, point, _)) => {
+            DimensionMeasure::Angular(AngularMeasure::Contact(a, b, point))
+        }
         Relation::Planar(Planar::Sweep(index, _)) => {
             DimensionMeasure::Angular(AngularMeasure::Sweep(index))
         }
@@ -449,6 +452,9 @@ fn measured_entities(measure: DimensionMeasure) -> Vec<SourceEntity> {
         Linear(Measure::Offset(a, direction)) => [point_entity(a), locus_entity(direction), None],
         Angular(AngularMeasure::Angle(angle)) => {
             [locus_entity(angle.from), locus_entity(angle.to), None]
+        }
+        Angular(AngularMeasure::Contact(a, b, point)) => {
+            [locus_entity(a), locus_entity(b), point_entity(point)]
         }
     };
     let mut unique = Vec::new();

@@ -1,8 +1,8 @@
 //! Typed operands and residuals for planar sketch relations.
 use super::*;
+use crate::arc_geometry::{directed_tangent, outside_sweep};
 use crate::solver::{ResidualValues, Residuals};
 use std::cell::RefCell;
-use std::f64::consts::TAU;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(tag = "kind", content = "index", rename_all = "snake_case")]
@@ -527,8 +527,7 @@ impl ArcSample {
     }
 
     fn outside(self, radial: Position) -> f64 {
-        let phase = (self.sweep.signum() * self.from.angle_to(radial)).rem_euclid(TAU);
-        (phase - self.sweep.abs()).min(TAU - phase).max(0.0)
+        outside_sweep(self.from, radial, self.sweep)
     }
 }
 
@@ -713,13 +712,11 @@ impl Evaluation<'_> {
     fn tangent_direction(&self, locus: Locus, at: Position) -> Position {
         match locus {
             Locus::Circle(circle) => {
-                let radial = at.minus(self.point(PointRef::Center(circle))).unit();
-                Position::new(-radial.y, radial.x)
+                directed_tangent(at.minus(self.point(PointRef::Center(circle))), 1.0)
             }
             Locus::Arc(index) | Locus::SupportingArc(index) => {
                 let arc = self.arc(index);
-                let radial = at.minus(arc.center).unit();
-                Position::new(-radial.y, radial.x).scaled(arc.sweep.signum())
+                directed_tangent(at.minus(arc.center), arc.sweep.signum())
             }
             _ => self.frame(locus).1,
         }
