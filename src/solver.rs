@@ -189,6 +189,18 @@ impl<'a> Graph<'a> {
             })
             && (0..self.sketch.circles.len())
                 .all(|index| x[self.sketch.circle_offset(index) + 2] * self.scale > 1e-9)
+            && self
+                .edges
+                .iter()
+                .filter(|edge| !edge.constraint.soft)
+                .all(|edge| match &edge.constraint.relation {
+                    Relation::Planar(relation) => relation.valid(&planar::Evaluation {
+                        sketch: self.sketch,
+                        scale: self.scale,
+                        read: &|index| x[index],
+                    }),
+                    _ => true,
+                })
     }
 
     fn geometry(&self, x: &[f64]) -> (Geometry, Vec<Diagnostic>) {
@@ -275,8 +287,13 @@ fn seed(graph: &Graph<'_>, attempt: usize) -> Vec<f64> {
         x.extend([sx * angle.cos(), sy * angle.sin()]);
     }
     for index in 0..sketch.circles.len() {
-        let center_x = if index == 0 { 0.0 } else { index as f64 * 0.7 };
-        x.extend([center_x, 0.0, 0.25]);
+        let radius = index as f64 * 0.7;
+        let offset = if attempt == 0 { 0.0 } else { 0.3 };
+        x.extend([
+            sx * (radius * rotation.cos() + offset),
+            sy * (radius * rotation.sin() + offset),
+            0.25,
+        ]);
     }
     for constraint in sketch
         .constraints

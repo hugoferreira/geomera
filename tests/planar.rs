@@ -277,3 +277,133 @@ fn soft_dimensions_do_not_loosen_hard_residuals() {
             .is_feasible()
     );
 }
+
+#[test]
+fn line_tangency_chooses_a_side_and_checks_the_contact() {
+    let source = r"sketch side
+    point A,B,P
+    construction line AB=A--B
+    circle H
+    constrain
+        A=(-5,0)
+        B=(5,0)
+        H.center.x=2
+        H.radius=3
+        tangent AB H left at P
+";
+    let left = solve_body(source);
+    assert_eq!(left.status, SolveStatus::Solved, "{:?}", left.diagnostics);
+    let left = left.geometry.unwrap();
+    near(left.circles[0].center.y, 3.0);
+    near(left.points[2].position.x, 2.0);
+    near(left.points[2].position.y, 0.0);
+
+    let right = solve_body(&source.replace("H left", "H right"))
+        .geometry
+        .unwrap();
+    near(right.circles[0].center.y, -3.0);
+
+    let either = solve_body(&source.replace("H left", "H"));
+    assert_eq!(either.alternatives.len(), 1);
+    let outside = source.replace("H.center.x=2", "H.center.x=7");
+    assert!(!solve_body(&outside).status.is_feasible());
+    let extended = outside.replace("tangent AB", "tangent supporting AB");
+    near(
+        solve_body(&extended).geometry.unwrap().points[2].position.x,
+        7.0,
+    );
+}
+
+#[test]
+fn circle_tangency_distinguishes_internal_and_external_contact() {
+    let source = r"sketch circles
+    point P
+    construction circle H,J
+    constrain
+        H.center=origin
+        J.center.y=0
+        H.radius=5
+        J.radius=2
+        tangent H J internal at P
+";
+    let internal = solve_body(source);
+    assert_eq!(internal.alternatives.len(), 1, "{:?}", internal.diagnostics);
+    for geometry in internal.geometry.iter().chain(&internal.alternatives) {
+        near(geometry.circles[1].center.x.abs(), 3.0);
+        near(
+            geometry.points[0].position.x / geometry.circles[1].center.x,
+            5.0 / 3.0,
+        );
+    }
+    let external = solve_body(&source.replace("internal", "external"));
+    assert_eq!(external.alternatives.len(), 1);
+    for geometry in external.geometry.iter().chain(&external.alternatives) {
+        near(geometry.circles[1].center.x.abs(), 7.0);
+    }
+    let coincident = source.replace("J.radius=2", "J.radius=5");
+    assert!(!solve_body(&coincident).status.is_feasible());
+}
+
+#[test]
+fn gaps_and_angles_have_explicit_geometry() {
+    let source = r"sketch checked
+    point A,B,C,D,P
+    construction line AB=A--B
+    construction line CD=C--D
+    construction circle H,J
+    constrain
+        A=origin
+        B=(10,0)
+        C.x=0
+        D.x=10
+        gap AB CD=-3
+        H.center=(4,1)
+        H.radius=1
+        J.center.y=1
+        J.center.x=9
+        gap H J external=2
+        angle AB H at P=0
+";
+    let report = solve_body(source);
+    assert_eq!(
+        report.status,
+        SolveStatus::Solved,
+        "{:?}",
+        report.diagnostics
+    );
+    let geometry = report.geometry.unwrap();
+    near(geometry.points[2].position.y, -3.0);
+    near(geometry.points[3].position.y, -3.0);
+    near(geometry.points[4].position.x, 4.0);
+    near(geometry.points[4].position.y, 0.0);
+    near(geometry.circles[1].radius, 2.0);
+
+    let circle_gap = solve_body(
+        r"sketch nested
+    construction circle Outer, Inner
+    constrain
+        Outer.center=origin
+        Outer.radius=6
+        Inner.center=(3,0)
+        gap Outer Inner internal=2
+",
+    );
+    near(circle_gap.geometry.unwrap().circles[1].radius, 1.0);
+    let line_gap = r"sketch gap
+    point A,B
+    construction line AB=A--B
+    circle H
+    constrain
+        A=origin
+        B=(8,0)
+        H.center.x=4
+        H.radius=2
+        gap AB H right=3
+";
+    near(
+        solve_body(line_gap).geometry.unwrap().circles[0].center.y,
+        -5.0,
+    );
+    let opposite = line_gap.replace("right=3", "left=-5");
+    assert!(!solve_body(&opposite).status.is_feasible());
+}

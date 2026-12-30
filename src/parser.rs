@@ -1,5 +1,8 @@
 use super::*;
-use planar::{Angle, AngleTarget, Axis, Locus, Measure, MeasureTarget, PointRef, Symmetry};
+use planar::{
+    Angle, AngleTarget, Axis, CircleBranch, Gap, Locus, Measure, MeasureTarget, PointRef, Side,
+    Symmetry,
+};
 use std::collections::HashMap;
 
 const MAX_SOURCE_BYTES: usize = 64 * 1024;
@@ -350,6 +353,14 @@ impl OperandReader<'_> {
         })
     }
 
+    fn locus(&self, name: &str) -> Result<Locus, Diagnostic> {
+        match self.entities.get(name) {
+            Some(Entity::Line(index)) => Ok(Locus::Segment(*index)),
+            Some(Entity::Circle(index)) => Ok(Locus::Circle(*index)),
+            _ => self.supporting_line(name),
+        }
+    }
+
     fn number(&self, text: &str) -> Result<f64, Diagnostic> {
         text.parse::<f64>()
             .ok()
@@ -486,18 +497,99 @@ impl OperandReader<'_> {
     }
 
     fn angle_relation(&self, lhs: &[&str], rhs: &[&str]) -> Result<Relation, Diagnostic> {
-        let angle = self.angle(lhs)?;
         let target = match rhs {
             [number] => AngleTarget::Degrees(self.number(number)?.rem_euclid(360.0)),
             tokens => AngleTarget::Angle(self.angle(tokens)?),
         };
-        Ok(Relation::Planar(Planar::Angle(angle, target)))
+        let relation = match lhs {
+            ["angle", a, b, "at", p] => {
+                Planar::ContactAngle(self.locus(a)?, self.locus(b)?, self.point_ref(p)?, target)
+            }
+            _ => Planar::Angle(self.angle(lhs)?, target),
+        };
+        Ok(Relation::Planar(relation))
+    }
+
+    fn gap(&self, operands: &[&str]) -> Result<Gap, Diagnostic> {
+        let [a, b, modifiers @ ..] = operands else {
+            return Err(self.error("expected two lines or circles"));
+        };
+        match (self.entities.get(*a), self.entities.get(*b)) {
+            (Some(Entity::Line(first)), Some(Entity::Line(second))) if modifiers.is_empty() => {
+                Ok(Gap::Lines {
+                    first: *first,
+                    second: *second,
+                })
+            }
+            (Some(Entity::Line(line)), Some(Entity::Circle(circle)))
+            | (Some(Entity::Circle(circle)), Some(Entity::Line(line))) => {
+                let side = match modifiers {
+                    [] => Side::Either,
+                    ["left"] => Side::Left,
+                    ["right"] => Side::Right,
+                    _ => return Err(self.error("expected optional 'left' or 'right'")),
+                };
+                Ok(Gap::LineCircle {
+                    line: *line,
+                    circle: *circle,
+                    side,
+                })
+            }
+            (Some(Entity::Circle(first)), Some(Entity::Circle(second))) if first != second => {
+                let branch = match modifiers {
+                    ["external"] => CircleBranch::External,
+                    ["internal"] => CircleBranch::Internal,
+                    _ => {
+                        return Err(self.error("expected 'external' or 'internal' between circles"));
+                    }
+                };
+                Ok(Gap::Circles {
+                    first: *first,
+                    second: *second,
+                    branch,
+                })
+            }
+            _ => Err(self.error("expected a compatible pair of distinct lines or circles")),
+        }
+    }
+
+    fn tangent(&self, operands: &[&str]) -> Result<Planar, Diagnostic> {
+        let (operands, bounded) = match operands {
+            ["supporting", rest @ ..] => (rest, false),
+            tokens => (tokens, true),
+        };
+        let (operands, contact) = match operands {
+            [rest @ .., "at", point] => (rest, Some(self.point_ref(point)?)),
+            tokens => (tokens, None),
+        };
+        let pair = self.gap(operands)?;
+        match pair {
+            Gap::Lines { .. } => return Err(self.error("use 'collinear' for two lines")),
+            Gap::Circles { .. } if !bounded => {
+                return Err(self.error("'supporting' requires a line"));
+            }
+            _ => {}
+        }
+        Ok(Planar::Tangent {
+            pair,
+            contact,
+            bounded,
+        })
     }
 
     fn relation(&self, tokens: &[&str]) -> Result<Relation, Diagnostic> {
         if let Some(equal) = tokens.iter().position(|token| *token == "=") {
             let (lhs, rhs) = (&tokens[..equal], &tokens[equal + 1..]);
             match lhs {
+                ["gap", _, ..] => {
+                    let [value] = rhs else {
+                        return Err(self.error("expected a numeric gap"));
+                    };
+                    return Ok(Relation::Planar(Planar::Gap(
+                        self.gap(&lhs[1..])?,
+                        self.number(value)?,
+                    )));
+                }
                 ["angle", _, ..] => return self.angle_relation(lhs, rhs),
                 ["length" | "distance", _, ..] => return self.measure_relation(lhs, rhs),
                 [property] if property.ends_with(".radius") || property.ends_with(".diameter") => {
@@ -548,14 +640,10 @@ impl OperandReader<'_> {
                 }
                 (a, b) => Planar::Coincident(a, b),
             },
-            ["on", point, name] => {
-                let locus = match self.entities.get(*name) {
-                    Some(Entity::Line(index)) => Locus::Segment(*index),
-                    Some(Entity::Circle(index)) => Locus::Circle(*index),
-                    _ => self.supporting_line(name)?,
-                };
-                Planar::On(p(point)?, locus)
+            ["tangent", operands @ ..] if !operands.starts_with(&["="]) => {
+                self.tangent(operands)?
             }
+            ["on", point, name] => Planar::On(p(point)?, self.locus(name)?),
             ["on", point, "supporting", name] => Planar::On(p(point)?, Locus::Line(line(name)?)),
             [axis @ ("horizontal" | "vertical"), a, b] => Planar::CoordinateDifference(
                 if *axis == "horizontal" {

@@ -91,6 +91,19 @@ With one direction, the first direction is the sketch's positive X axis.
 | `angle AB = 30` or `angle AB CD = -45` | Set the bearing or angle between directions. Use 0° for the same heading and 180° for opposite headings. |
 | `angle AB CD = angle EF GH` | Require two directed angles to agree. |
 
+### Contact and clearance
+
+| Entry | Effect |
+| --- | --- |
+| `angle AB H at P = 90` | Put `P` on both entities and set the directed angle between their tangents there. A circle's tangent is counterclockwise. A line refers to its bounded segment. |
+| `tangent AB H` | Make a circle tangent to a line segment on either side. |
+| `tangent AB H left at P` | Require the circle center on the left of AB and name the contact point. `right` selects the opposite side. Both qualifiers are optional. |
+| `tangent supporting AB H` | Allow contact anywhere on the supporting line. |
+| `tangent H J external` or `tangent H J internal` | Select circle contact with center distance equal to the radii sum or difference. For internal contact, the first circle encloses the second. Append `at P` to name the contact point. |
+| `gap AB CD = -3` | Make two supporting lines parallel and set the signed offset of CD from AB. Left of AB is positive. |
+| `gap AB H right = 3` | Set the clearance between the supporting line and the circle. The optional side limits the circle center to that half-plane. Zero is contact and negative clearance crosses the line. |
+| `gap H J external = 3` or `gap H J internal = 3` | Set the boundary clearance in the selected configuration. External clearance is center distance minus both radii. Internal clearance is the first radius minus the second radius and the center distance. |
+
 ## Soft constraints
 
 Prefix any constraint with `prefer` to make it soft. For example, adding

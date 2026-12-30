@@ -10,6 +10,8 @@ for points, lines, and circles. Explicit hard coincidence joins endpoint
 classes for topology. Original endpoint and entity indices remain in the
 typed IR and solved lines. [Dimensions and angles](../language.md#dimensions-and-angles)
 share typed measurement operands, and angular comparisons preserve direction.
+[Contact and clearance](../language.md#contact-and-clearance) distinguish bounded
+contact, signed offsets, and internal and external circle branches.
 
 ## Context
 

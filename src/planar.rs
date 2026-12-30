@@ -83,6 +83,40 @@ pub(super) enum AngleTarget {
     Angle(Angle),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Side {
+    Either,
+    Left,
+    Right,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum CircleBranch {
+    External,
+    Internal,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(super) enum Gap {
+    Lines {
+        first: usize,
+        second: usize,
+    },
+    LineCircle {
+        line: usize,
+        circle: usize,
+        side: Side,
+    },
+    Circles {
+        first: usize,
+        second: usize,
+        branch: CircleBranch,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", content = "operands", rename_all = "snake_case")]
 pub(super) enum Planar {
@@ -96,21 +130,77 @@ pub(super) enum Planar {
     Symmetric(Vec<(PointRef, PointRef)>, Symmetry),
     Measure(Measure, MeasureTarget),
     Angle(Angle, AngleTarget),
+    ContactAngle(Locus, Locus, PointRef, AngleTarget),
+    Gap(Gap, f64),
+    Tangent {
+        pair: Gap,
+        contact: Option<PointRef>,
+        bounded: bool,
+    },
 }
 
 impl Planar {
     pub(super) fn equality_rows(&self, total: usize) -> usize {
         match self {
             Self::On(_, Locus::Segment(_)) => 1,
+            Self::ContactAngle(a, b, _, _) => {
+                total
+                    - 2 * usize::from(matches!(a, Locus::Segment(_)))
+                    - 2 * usize::from(matches!(b, Locus::Segment(_)))
+            }
+            Self::Gap(
+                Gap::LineCircle {
+                    side: Side::Left | Side::Right,
+                    ..
+                },
+                _,
+            )
+            | Self::Gap(
+                Gap::Circles {
+                    branch: CircleBranch::Internal,
+                    ..
+                },
+                _,
+            ) => total - 1,
+            Self::Tangent {
+                pair: Gap::LineCircle { .. },
+                bounded: true,
+                ..
+            } => total - 2,
             _ => total,
         }
     }
 
     pub(super) fn dimension_scale(&self) -> Option<f64> {
-        if let Self::Measure(_, target) = self {
-            return (target.offset.abs() >= 1e-6).then_some(target.offset.abs());
+        let value = match self {
+            Self::Measure(_, target) => target.offset,
+            Self::Gap(_, gap) => *gap,
+            _ => return None,
+        };
+        (value.abs() >= 1e-6).then_some(value.abs())
+    }
+
+    pub(super) fn valid(&self, state: &Evaluation<'_>) -> bool {
+        match *self {
+            Self::Tangent {
+                pair:
+                    Gap::Circles {
+                        first,
+                        second,
+                        branch: CircleBranch::Internal,
+                    },
+                ..
+            } => {
+                state.radius(first) > state.radius(second)
+                    && state
+                        .point(PointRef::Center(first))
+                        .minus(state.point(PointRef::Center(second)))
+                        .norm()
+                        * state.scale
+                        > 1e-9
+            }
+            _ => true,
         }
-        None
     }
 
     pub(super) fn parameters(&self, sketch: &Sketch) -> Vec<usize> {
@@ -141,16 +231,52 @@ impl Planar {
                 vec![state.measure(*measure) - target.factor * value - target.offset / state.scale]
             }
             Self::Angle(angle, target) => {
-                let (a, b) = state.angle(*angle);
-                let (target_cos, target_sin) = match *target {
-                    AngleTarget::Degrees(degrees) => {
-                        let (sin, cos) = degrees.to_radians().sin_cos();
-                        (cos, sin)
-                    }
-                    AngleTarget::Angle(rhs) => state.angle(rhs),
-                };
-                vec![a - target_cos, b - target_sin]
+                let (cos, sin) = state.angle(*angle);
+                state.angle_residual(cos, sin, *target)
             }
+            Self::ContactAngle(a, b, p, target) => {
+                let p = point(*p);
+                let a_tangent = state.tangent_direction(*a, p);
+                let b_tangent = state.tangent_direction(*b, p);
+                let mut rows = state.angle_residual(
+                    a_tangent.dot(b_tangent),
+                    a_tangent.cross(b_tangent),
+                    *target,
+                );
+                let a_rows = state.incidence(p, *a);
+                let b_rows = state.incidence(p, *b);
+                rows.extend([a_rows[0], b_rows[0]]);
+                rows.extend(&a_rows[1..]);
+                rows.extend(&b_rows[1..]);
+                rows
+            }
+            Self::Gap(gap, value) => {
+                let mut rows = state.gap(*gap);
+                match *gap {
+                    Gap::LineCircle {
+                        circle,
+                        side: Side::Left | Side::Right,
+                        ..
+                    } => {
+                        rows.push((rows[0] + state.radius(circle)).min(0.0));
+                    }
+                    Gap::Circles {
+                        first,
+                        second,
+                        branch: CircleBranch::Internal,
+                    } => {
+                        rows.push((state.radius(first) - state.radius(second)).min(0.0));
+                    }
+                    _ => {}
+                }
+                rows[0] -= value / state.scale;
+                rows
+            }
+            Self::Tangent {
+                pair,
+                contact,
+                bounded,
+            } => state.tangent(*pair, *contact, *bounded),
             Self::FixPoint(p, target) => pair(point(*p).minus(target.scaled(1.0 / state.scale))),
             Self::Coincident(a, b) => pair(point(*a).minus(point(*b))),
             Self::Midpoint(p, a, b) => pair(point(*p).minus(point(*a).midpoint(point(*b)))),
@@ -258,6 +384,91 @@ impl Evaluation<'_> {
         let (_, a) = self.frame(angle.from);
         let (_, b) = self.frame(angle.to);
         (a.dot(b), a.cross(b))
+    }
+
+    fn angle_residual(&self, cos: f64, sin: f64, target: AngleTarget) -> Vec<f64> {
+        let (target_cos, target_sin) = match target {
+            AngleTarget::Degrees(degrees) => {
+                let (sin, cos) = degrees.to_radians().sin_cos();
+                (cos, sin)
+            }
+            AngleTarget::Angle(angle) => self.angle(angle),
+        };
+        vec![cos - target_cos, sin - target_sin]
+    }
+
+    fn tangent_direction(&self, locus: Locus, at: Position) -> Position {
+        match locus {
+            Locus::Circle(circle) => {
+                let radial = at.minus(self.point(PointRef::Center(circle))).unit();
+                Position::new(-radial.y, radial.x)
+            }
+            _ => self.frame(locus).1,
+        }
+    }
+
+    fn gap(&self, gap: Gap) -> Vec<f64> {
+        match gap {
+            Gap::Lines { first, second } => {
+                let (a, direction) = self.frame(Locus::Line(first));
+                let (b, other) = self.frame(Locus::Line(second));
+                vec![direction.cross(b.minus(a)), direction.cross(other)]
+            }
+            Gap::LineCircle { line, circle, side } => {
+                let (a, direction) = self.frame(Locus::Line(line));
+                let offset = direction.cross(self.point(PointRef::Center(circle)).minus(a));
+                let offset = match side {
+                    Side::Either => offset.abs(),
+                    Side::Left => offset,
+                    Side::Right => -offset,
+                };
+                vec![offset - self.radius(circle)]
+            }
+            Gap::Circles {
+                first,
+                second,
+                branch,
+            } => {
+                let a = self.point(PointRef::Center(first));
+                let b = self.point(PointRef::Center(second));
+                let distance = b.minus(a).norm();
+                vec![match branch {
+                    CircleBranch::External => distance - self.radius(first) - self.radius(second),
+                    CircleBranch::Internal => self.radius(first) - self.radius(second) - distance,
+                }]
+            }
+        }
+    }
+
+    fn tangent(&self, pair: Gap, contact: Option<PointRef>, bounded: bool) -> Vec<f64> {
+        let mut rows = self.gap(pair);
+        match pair {
+            Gap::LineCircle { line, circle, .. } => {
+                let (a, b) = self.endpoints(line);
+                let edge = b.minus(a);
+                let dir = edge.unit();
+                let along = dir.dot(self.point(PointRef::Center(circle)).minus(a));
+                if let Some(point) = contact {
+                    let delta = self.point(point).minus(a.plus(dir.scaled(along)));
+                    rows.extend([delta.x, delta.y]);
+                }
+                if bounded {
+                    rows.extend([along.min(0.0), (along - edge.norm()).max(0.0)]);
+                }
+            }
+            Gap::Circles { first, second, .. } => {
+                if let Some(point) = contact {
+                    let a = self.point(PointRef::Center(first));
+                    let b = self.point(PointRef::Center(second));
+                    let delta = self
+                        .point(point)
+                        .minus(a.plus(b.minus(a).unit().scaled(self.radius(first))));
+                    rows.extend([delta.x, delta.y]);
+                }
+            }
+            Gap::Lines { .. } => unreachable!("line-line tangency uses collinearity"),
+        }
+        rows
     }
 
     fn incidence(&self, point: Position, locus: Locus) -> Vec<f64> {
