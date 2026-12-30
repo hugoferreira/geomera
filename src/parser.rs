@@ -486,6 +486,15 @@ fn parse_sketch(
         let mut dimension = reader.dimension_annotation(&tokens[1..])?;
         dimension.driver = unique_dimension_target(&dimension_targets, dimension.measure)
             .map(|target| target.driver());
+        if let Some(driver) = dimension.driver.filter(|driver| driver.literal.is_none()) {
+            dimension.expression = sketch
+                .constraints
+                .iter()
+                .find(|constraint| constraint.line == driver.constraint_line)
+                .and_then(|constraint| {
+                    dimensions::DimensionExpression::from_relation(&constraint.relation)
+                });
+        }
         sketch.dimension_annotations.push(dimension);
     }
     for (line, tokens) in pending_hatches {

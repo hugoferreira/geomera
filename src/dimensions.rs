@@ -1,8 +1,8 @@
 //! Shared graphical layout for sketch dimensions in y-up drawing coordinates.
 
 use crate::arc_geometry::{angle_travel, directed_tangent, outside_sweep, point_on_circle};
-use crate::planar::{Angle, Locus, Measure, PointRef};
-use crate::{Bounds, Geometry, Position, SourceEntity, view_bounds};
+use crate::planar::{Angle, AngleTarget, Locus, Measure, MeasureTarget, Measurements, PointRef};
+use crate::{Bounds, Geometry, Planar, Position, Relation, SourceEntity, view_bounds};
 use serde::Serialize;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
@@ -15,6 +15,8 @@ pub struct DimensionAnnotation {
     /// Unique matching dimensional constraint, when one exists.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub driver: Option<DimensionDriver>,
+    #[serde(skip)]
+    pub(crate) expression: Option<DimensionExpression>,
 }
 
 /// Source identity and target of a dimensional constraint linked to an annotation.
@@ -27,6 +29,43 @@ pub struct DimensionDriver {
     pub literal: Option<f64>,
     /// True when this constraint is a preference.
     pub soft: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum DimensionExpression {
+    Linear(MeasureTarget),
+    Angle(Angle),
+}
+
+impl DimensionExpression {
+    pub(crate) fn from_relation(relation: &Relation) -> Option<Self> {
+        match *relation {
+            Relation::Planar(Planar::Measure(_, target)) => {
+                target.measure.map(|_| Self::Linear(target))
+            }
+            Relation::Planar(
+                Planar::Angle(_, AngleTarget::Angle(angle))
+                | Planar::ContactAngle(_, _, _, AngleTarget::Angle(angle)),
+            ) => Some(Self::Angle(angle)),
+            _ => None,
+        }
+    }
+}
+
+impl DimensionAnnotation {
+    fn target(self, geometry: &Geometry) -> Option<f64> {
+        let target = match self.expression {
+            Some(DimensionExpression::Linear(target)) => {
+                target.factor * geometry.measure(target.measure?) + target.offset
+            }
+            Some(DimensionExpression::Angle(angle)) => {
+                let (cosine, sine) = geometry.angle(angle);
+                -shortest_turn(cosine, sine).to_degrees()
+            }
+            None => self.driver?.literal?,
+        };
+        target.is_finite().then_some(target)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -127,15 +166,50 @@ impl Graphic {
         )
     }
 
-    fn label(&self, units: crate::Units) -> String {
-        let (prefix, value) = match *self {
-            Self::Linear { value, .. } => ("", value),
-            Self::Leader { prefix, value, .. } => (prefix, value),
-            Self::Angular { curve, .. } => {
-                return format!("{}°", dimension_number(-curve.sweep.to_degrees()));
-            }
+    fn value(&self) -> f64 {
+        match *self {
+            Self::Linear { value, .. } | Self::Leader { value, .. } => value,
+            Self::Angular { curve, .. } => -curve.sweep.to_degrees(),
+        }
+    }
+
+    fn format_value(&self, value: f64, units: crate::Units) -> String {
+        let value = dimension_number(value);
+        match self {
+            Self::Angular { .. } => format!("{value}°"),
+            Self::Leader { prefix, .. } => format!("{prefix}{value} {units}"),
+            Self::Linear { .. } => format!("{value} {units}"),
+        }
+    }
+
+    fn label(&self, geometry: &Geometry, annotation: Option<&DimensionAnnotation>) -> String {
+        let measured = self.value();
+        let shown = self.format_value(measured, geometry.units);
+        let Some(target) = annotation.and_then(|annotation| annotation.target(geometry)) else {
+            return shown;
         };
-        format!("{prefix}{} {units}", dimension_number(value))
+        let requested = self.format_value(target, geometry.units);
+        let delta = target - measured;
+        let agrees = match self {
+            Self::Angular {
+                source: AngularSource::Directions { .. },
+                ..
+            } => ((delta + 180.0).rem_euclid(360.0) - 180.0).abs() <= 1e-7,
+            Self::Angular {
+                source: AngularSource::Sweep,
+                ..
+            } => delta.abs() <= 1e-7,
+            Self::Linear { anchors, .. } => {
+                let span = anchors[1].minus(anchors[0]).norm();
+                delta.abs() <= linear_label_tolerance(target.abs().max(span))
+            }
+            _ => delta.abs() <= linear_label_tolerance(target.abs().max(measured.abs())),
+        };
+        if agrees || requested == shown {
+            requested
+        } else {
+            format!("Target {requested} / measured {shown}")
+        }
     }
 
     fn layout(
@@ -181,6 +255,11 @@ impl Graphic {
     }
 }
 
+fn linear_label_tolerance(scale: f64) -> f64 {
+    // Preserve differences that survive ordinary three-decimal formatting.
+    (1e-9 * scale).min(0.0005)
+}
+
 /// Stable identity of a dimension within the current source revision.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DimensionId {
@@ -198,7 +277,16 @@ pub struct DimensionDrawing {
     pub anchor: Position,
     pub label: String,
     pub label_bounds: Bounds,
+    label_role: Option<&'static str>,
     baseline: Option<[Position; 2]>,
+}
+
+impl DimensionDrawing {
+    /// Identifies the role and value of an explicit annotation for accessible output.
+    pub fn label_description(&self) -> Option<String> {
+        self.label_role
+            .map(|role| format!("{role} · {}", self.label))
+    }
 }
 
 /// Lay out dimension graphics at the requested text height in sketch units.
@@ -278,18 +366,21 @@ fn layout_dimensions(
                 (
                     DimensionId::Automatic(SourceEntity::Line(index)),
                     distance(line_points(line), DimensionSide::Auto),
+                    None,
                 )
             })
             .chain(circles.map(|(index, _)| {
                 (
                     DimensionId::Automatic(SourceEntity::Circle(index)),
                     round(geometry, Measure::Diameter(index)),
+                    None,
                 )
             }))
             .chain(arcs.map(|(index, _)| {
                 (
                     DimensionId::Automatic(SourceEntity::Arc(index)),
                     round(geometry, Measure::ArcRadius(index)),
+                    None,
                 )
             }))
             .collect()
@@ -301,12 +392,13 @@ fn layout_dimensions(
                 Some((
                     DimensionId::Annotation(annotation.source_line),
                     graphic(geometry, *annotation)?,
+                    Some(annotation),
                 ))
             })
             .collect()
     };
     let mut order: Vec<_> = graphics.iter().enumerate().collect();
-    order.sort_by(|(_, (_, a)), (_, (_, b))| {
+    order.sort_by(|(_, (_, a, _)), (_, (_, b, _))| {
         a.automatic()
             .cmp(&b.automatic())
             .then_with(|| a.length().total_cmp(&b.length()))
@@ -319,11 +411,11 @@ fn layout_dimensions(
     };
     let mut drawings = Vec::new();
     let mut hidden = 0;
-    for (index, (id, graphic)) in order {
+    for (index, (id, graphic, annotation)) in order {
         if viewport.is_some_and(|viewport| !graphic.touches(viewport.canvas)) {
             continue;
         }
-        let label = graphic.label(geometry.units);
+        let label = graphic.label(geometry, *annotation);
         let size = measure(&label);
         let candidate = |shift, flip| {
             graphic.layout(middle, text_height, size, shift, flip, placement.viewport)
@@ -338,6 +430,11 @@ fn layout_dimensions(
                     anchor: layout.anchor,
                     label,
                     label_bounds: layout.label_bounds,
+                    label_role: annotation.map(|annotation| match annotation.driver {
+                        Some(driver) if driver.soft => "Preference",
+                        Some(_) => "Driving dimension",
+                        None => "Reference measurement",
+                    }),
                     baseline: layout.baseline,
                 },
             ));
@@ -361,17 +458,8 @@ fn distance(points: [Position; 2], side: DimensionSide) -> Graphic {
     }
 }
 
-fn resolve_point(geometry: &Geometry, point: PointRef) -> Position {
-    match point {
-        PointRef::Point(index) => geometry.points[index].position,
-        PointRef::Center(index) => geometry.circles[index].center,
-        PointRef::Origin => Position::new(0.0, 0.0),
-    }
-}
-
 fn graphic(geometry: &Geometry, annotation: DimensionAnnotation) -> Option<Graphic> {
-    let position = |point: usize| geometry.points[point].position;
-    let resolve = |point| resolve_point(geometry, point);
+    let resolve = |point| geometry.point(point);
     let side = annotation.side;
     let measure = match annotation.measure {
         DimensionMeasure::Linear(measure) => measure,
@@ -379,21 +467,13 @@ fn graphic(geometry: &Geometry, annotation: DimensionAnnotation) -> Option<Graph
     };
     Some(match measure {
         Measure::Length(index) => {
-            let line = &geometry.lines[index];
-            distance([position(line.start), position(line.end)], side)
+            let (a, b) = geometry.endpoints(index);
+            distance([a, b], side)
         }
         Measure::Distance(a, b) => distance([resolve(a), resolve(b)], side),
         Measure::Projection(a, b, locus) => {
             let points = [resolve(a), resolve(b)];
-            let direction = match locus {
-                Locus::XAxis => Position::new(1.0, 0.0),
-                Locus::YAxis => Position::new(0.0, 1.0),
-                Locus::Line(index) => {
-                    let line = &geometry.lines[index];
-                    position(line.end).minus(position(line.start)).unit()
-                }
-                _ => unreachable!("a projection resolves to a line direction"),
-            };
+            let (_, direction) = geometry.frame(locus);
             let value = points[1].minus(points[0]).dot(direction);
             Graphic::Linear {
                 anchors: points,
@@ -515,12 +595,14 @@ enum AngularSource {
 }
 
 fn directed_sweep(a: Position, b: Position) -> f64 {
-    let cross = a.cross(b);
-    let dot = a.dot(b);
-    if cross.abs() < 1e-9 {
-        if dot < 0.0 { -PI } else { 0.0 }
+    shortest_turn(a.dot(b), a.cross(b))
+}
+
+fn shortest_turn(cosine: f64, sine: f64) -> f64 {
+    if sine.abs() < 1e-9 {
+        if cosine < 0.0 { -PI } else { 0.0 }
     } else {
-        cross.atan2(dot)
+        sine.atan2(cosine)
     }
 }
 
@@ -594,7 +676,7 @@ fn angular(geometry: &Geometry, measure: AngularMeasure) -> Option<Graphic> {
             )
         }
         AngularMeasure::Contact(first, second, point) => {
-            let center = resolve_point(geometry, point);
+            let center = geometry.point(point);
             let (a, a_span, a_reach) = contact_ray(geometry, first, center)?;
             let (b, b_span, b_reach) = contact_ray(geometry, second, center)?;
             (

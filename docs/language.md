@@ -299,8 +299,11 @@ runs counterclockwise. An arc's tangent follows its solved sweep.
 The contact dimension appears on branches where `P` lies on both operands.
 Use `Edge.support` or `Cap.support` to measure beyond a segment or arc on
 its supporting line or circle. See the [contact angle example](../examples/contact-angle.geom).
-Angular rows use automatic placement. Annotations show solved measurements
-and add no constraints.
+Angular rows use automatic placement. Annotations add no constraints.
+An explicit row shows the solved measurement by default. When exactly one
+dimensional constraint matches, it shows the target and also shows the
+measurement if the two differ. An expression target uses the selected
+solution. See [dimension targets](../examples/dimension-targets.geom).
 Explicit rows can measure hidden construction geometry. Automatic
 dimensions follow the visibility of the underlying entities.
 

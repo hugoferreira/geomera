@@ -1,6 +1,7 @@
 use geomera::{
     BRACKET, Bounds, DimensionId, DimensionViewport, Geometry, Position, SolveStatus, SourceEntity,
-    dimension_drawings, parse, parse_with_source_map, preview_dimension_drawings, solve,
+    dimension_drawings, parse, parse_with_source_map, preview_dimension_drawings, render_dxf,
+    render_svg, solve,
 };
 use rstest::rstest;
 
@@ -213,4 +214,75 @@ fn contact_tolerance_scales_with_small_geometry() {
     let drawings = dimension_drawings(&geometry, 1e-9, |_| (5e-9, 1e-9));
     assert_eq!(drawings.len(), 1);
     assert_eq!(drawings[0].id, DimensionId::Annotation(9));
+}
+
+#[test]
+fn labels_distinguish_reference_measurements_and_unmet_targets() {
+    let geometry = geometry(include_str!("../examples/dimension-targets.geom"));
+    let drawings = dimension_drawings(&geometry, 0.4, |label| (label.len() as f64 * 0.19, 0.4));
+    let labels: Vec<_> = drawings
+        .iter()
+        .map(|drawing| drawing.label.as_str())
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            "Target 14 mm / measured 12 mm",
+            "5 mm",
+            "Target R3 mm / measured R2 mm"
+        ]
+    );
+    assert_eq!(
+        drawings[1].label_description().as_deref(),
+        Some("Reference measurement · 5 mm")
+    );
+    let svg = render_svg(&geometry);
+    assert!(svg.contains(
+        "<desc>Preference · Target 14 mm / measured 12 mm. Reference measurement · 5 mm."
+    ));
+    assert!(svg.contains(">Target R3 mm / measured R2 mm</text>"));
+    assert!(render_dxf(&geometry).contains("Target 14 mm / measured 12 mm"));
+}
+
+#[test]
+fn angle_expression_targets_follow_the_selected_branch() {
+    let source = include_str!("../examples/linkage-branches.geom")
+        .replace("prefer Joint.y = 18", "prefer angle Base = angle LeftArm")
+        .replace(
+            "dimension length Base\n        dimension length LeftArm",
+            "dimension angle Base",
+        );
+    let report = solve(&parse(&source).unwrap());
+    assert_eq!(report.status, SolveStatus::Solved);
+    assert_eq!(report.alternatives.len(), 1);
+    for geometry in report.geometry.iter().chain(&report.alternatives) {
+        let drawing = &dimension_drawings(geometry, 0.4, |_| (4.0, 0.4))[0];
+        let target = if geometry.points[2].position.y > 0.0 {
+            "-51.318°"
+        } else {
+            "51.318°"
+        };
+        assert_eq!(drawing.label, format!("Target {target} / measured 0°"));
+    }
+}
+
+#[test]
+fn solver_noise_on_zero_projection_does_not_create_a_second_value() {
+    let source = "sketch zero_target
+    point A, B
+    line Edge = A -- B
+    constrain
+        A = origin
+        length Edge = 12
+        distance A B along x_axis = 0
+    render
+        dimension distance A B along x_axis
+";
+    let geometry = geometry(source);
+    let drawing = &dimension_drawings(&geometry, 0.4, |_| (2.0, 0.4))[0];
+    assert_eq!(drawing.label, "0 mm");
+    assert_eq!(
+        drawing.label_description().as_deref(),
+        Some("Driving dimension · 0 mm")
+    );
 }

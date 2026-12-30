@@ -321,6 +321,7 @@ impl OperandReader<'_> {
                 side: DimensionSide::Auto,
                 source_line: self.line,
                 driver: None,
+                expression: None,
             });
         }
         let arity = match tokens {
@@ -372,6 +373,7 @@ impl OperandReader<'_> {
             side,
             source_line: self.line,
             driver: None,
+            expression: None,
         })
     }
 

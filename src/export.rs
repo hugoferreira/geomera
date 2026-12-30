@@ -34,6 +34,13 @@ pub fn render_svg(geometry: &Geometry) -> String {
         span.y + 2.0 * margin,
         xml(&geometry.name),
     );
+    let descriptions: Vec<_> = drawings
+        .iter()
+        .filter_map(DimensionDrawing::label_description)
+        .collect();
+    if !descriptions.is_empty() {
+        writeln!(svg, "<desc>{}</desc>", xml(&descriptions.join(". "))).unwrap();
+    }
     let hatches = hatch_strokes(geometry, 0.0);
     if !hatches.is_empty() {
         writeln!(

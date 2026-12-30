@@ -9,8 +9,8 @@ contact angles, and arc sweeps use shared layout in the editor, SVG, and DXF.
 The preview retries automatic linear dimensions on the other side of the
 span and reports hidden labels. Explicit annotations carry unique driving
 constraints in CAD sketch JSON and link to their source in the editor.
-Fixed offsets and graphical target and measurement presentation remain
-pending.
+Their labels show both values when a driving target differs from the solved
+measurement. Fixed offsets remain pending.
 
 ## Context
 

@@ -235,9 +235,10 @@ impl View {
                         _ => None,
                     };
                 }
-                let label = dimension_at(&dimensions, transform.to_world(pointer))
-                    .and_then(|id| map.dimension(id))
+                let drawing = dimension_at(&dimensions, transform.to_world(pointer))
                     .filter(|_| !matches!(candidates.first(), Some(SourceEntity::Point(_))));
+                let label = drawing.and_then(|drawing| map.dimension(drawing.id));
+                let description = drawing.and_then(DimensionDrawing::label_description);
                 if response.clicked_by(egui::PointerButton::Primary) {
                     picked = label
                         .map(|dimension| Pick::Dimension(dimension.id))
@@ -261,7 +262,9 @@ impl View {
                     (_, [.., _, _]) => Some("Click again to cycle through overlapping entities"),
                     (_, [_]) => Some("Click to reveal this entity in source"),
                 };
-                if let Some(message) = message {
+                if let Some(description) = description {
+                    response.clone().on_hover_text(description);
+                } else if let Some(message) = message {
                     response.clone().on_hover_text(message);
                 }
             }
@@ -788,15 +791,12 @@ fn draw_dimensions(
     }
 }
 
-fn dimension_at(layout: &[DimensionDrawing], point: Position) -> Option<DimensionId> {
-    layout
-        .iter()
-        .find(|drawing| {
-            let bounds = drawing.label_bounds;
-            (bounds.min.x..=bounds.max.x).contains(&point.x)
-                && (bounds.min.y..=bounds.max.y).contains(&point.y)
-        })
-        .map(|drawing| drawing.id)
+fn dimension_at(layout: &[DimensionDrawing], point: Position) -> Option<&DimensionDrawing> {
+    layout.iter().find(|drawing| {
+        let bounds = drawing.label_bounds;
+        (bounds.min.x..=bounds.max.x).contains(&point.x)
+            && (bounds.min.y..=bounds.max.y).contains(&point.y)
+    })
 }
 
 fn arc_screen_points(geometry: &Geometry, arc: &SolvedArc, transform: &Transform) -> Vec<Pos2> {

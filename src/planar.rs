@@ -579,7 +579,62 @@ impl Contact {
     }
 }
 
-impl Evaluation<'_> {
+/// Measurement operands can read either normalized solver parameters or final geometry.
+pub(super) trait Measurements {
+    fn point(&self, reference: PointRef) -> Position;
+    fn endpoints(&self, line: usize) -> (Position, Position);
+    fn radius(&self, circle: usize) -> f64;
+    fn arc_size(&self, index: usize) -> (f64, f64);
+
+    fn frame(&self, locus: Locus) -> (Position, Position) {
+        let origin = Position::new(0.0, 0.0);
+        match locus {
+            Locus::XAxis => (origin, Position::new(1.0, 0.0)),
+            Locus::YAxis => (origin, Position::new(0.0, 1.0)),
+            Locus::Line(line) | Locus::Segment(line) => {
+                let (a, b) = self.endpoints(line);
+                (a, b.minus(a).unit())
+            }
+            Locus::Circle(_) | Locus::Arc(_) | Locus::SupportingArc(_) => {
+                unreachable!("a round curve has no supporting line")
+            }
+        }
+    }
+
+    fn measure(&self, measure: Measure) -> f64 {
+        match measure {
+            Measure::Length(index) => {
+                let (a, b) = self.endpoints(index);
+                b.minus(a).norm()
+            }
+            Measure::Distance(a, b) => self.point(b).minus(self.point(a)).norm(),
+            Measure::Offset(point, locus) => {
+                let (a, dir) = self.frame(locus);
+                dir.cross(self.point(point).minus(a))
+            }
+            Measure::Projection(a, b, locus) => {
+                let (_, dir) = self.frame(locus);
+                dir.dot(self.point(b).minus(self.point(a)))
+            }
+            Measure::Radius(index) => self.radius(index),
+            Measure::Diameter(index) => 2.0 * self.radius(index),
+            Measure::ArcLength(index) => {
+                let (radius, sweep) = self.arc_size(index);
+                radius * sweep.abs()
+            }
+            Measure::ArcRadius(index) => self.arc_size(index).0,
+            Measure::ArcDiameter(index) => 2.0 * self.arc_size(index).0,
+        }
+    }
+
+    fn angle(&self, angle: Angle) -> (f64, f64) {
+        let (_, a) = self.frame(angle.from);
+        let (_, b) = self.frame(angle.to);
+        (a.dot(b), a.cross(b))
+    }
+}
+
+impl Measurements for Evaluation<'_> {
     fn point(&self, reference: PointRef) -> Position {
         match reference.offset(self.sketch) {
             Some(offset) => Position::new((self.read)(offset), (self.read)(offset + 1)),
@@ -591,6 +646,48 @@ impl Evaluation<'_> {
         (self.read)(self.sketch.circle_offset(circle) + 2)
     }
 
+    fn endpoints(&self, line: usize) -> (Position, Position) {
+        let line = &self.sketch.lines[line];
+        (
+            self.point(PointRef::Point(line.start)),
+            self.point(PointRef::Point(line.end)),
+        )
+    }
+
+    fn arc_size(&self, index: usize) -> (f64, f64) {
+        let arc = self.arc(index);
+        (arc.radius(), arc.sweep)
+    }
+}
+
+impl Measurements for Geometry {
+    fn point(&self, reference: PointRef) -> Position {
+        match reference {
+            PointRef::Point(index) => self.points[index].position,
+            PointRef::Center(index) => self.circles[index].center,
+            PointRef::Origin => Position::new(0.0, 0.0),
+        }
+    }
+
+    fn endpoints(&self, line: usize) -> (Position, Position) {
+        let line = &self.lines[line];
+        (
+            self.points[line.start].position,
+            self.points[line.end].position,
+        )
+    }
+
+    fn radius(&self, circle: usize) -> f64 {
+        self.circles[circle].radius
+    }
+
+    fn arc_size(&self, index: usize) -> (f64, f64) {
+        let arc = &self.arcs[index];
+        (arc.radius, arc.sweep)
+    }
+}
+
+impl Evaluation<'_> {
     fn arc(&self, index: usize) -> ArcSample {
         let arc = &self.sketch.arcs[index];
         let center = self.point(PointRef::Point(arc.center));
@@ -641,61 +738,6 @@ impl Evaluation<'_> {
             .iter()
             .map(|&(circle, radius)| self.radius(circle) - radius / self.scale)
             .collect()
-    }
-
-    fn endpoints(&self, line: usize) -> (Position, Position) {
-        let line = &self.sketch.lines[line];
-        (
-            self.point(PointRef::Point(line.start)),
-            self.point(PointRef::Point(line.end)),
-        )
-    }
-
-    fn frame(&self, locus: Locus) -> (Position, Position) {
-        let origin = Position::new(0.0, 0.0);
-        match locus {
-            Locus::XAxis => (origin, Position::new(1.0, 0.0)),
-            Locus::YAxis => (origin, Position::new(0.0, 1.0)),
-            Locus::Line(line) | Locus::Segment(line) => {
-                let (a, b) = self.endpoints(line);
-                (a, b.minus(a).unit())
-            }
-            Locus::Circle(_) | Locus::Arc(_) | Locus::SupportingArc(_) => {
-                unreachable!("a round curve has no supporting line")
-            }
-        }
-    }
-
-    fn measure(&self, measure: Measure) -> f64 {
-        match measure {
-            Measure::Length(index) => {
-                let (a, b) = self.endpoints(index);
-                b.minus(a).norm()
-            }
-            Measure::Distance(a, b) => self.point(b).minus(self.point(a)).norm(),
-            Measure::Offset(point, locus) => {
-                let (a, dir) = self.frame(locus);
-                dir.cross(self.point(point).minus(a))
-            }
-            Measure::Projection(a, b, locus) => {
-                let (_, dir) = self.frame(locus);
-                dir.dot(self.point(b).minus(self.point(a)))
-            }
-            Measure::Radius(index) => self.radius(index),
-            Measure::Diameter(index) => 2.0 * self.radius(index),
-            Measure::ArcLength(index) => {
-                let arc = self.arc(index);
-                arc.radius() * arc.sweep.abs()
-            }
-            Measure::ArcRadius(index) => self.arc(index).radius(),
-            Measure::ArcDiameter(index) => 2.0 * self.arc(index).radius(),
-        }
-    }
-
-    fn angle(&self, angle: Angle) -> (f64, f64) {
-        let (_, a) = self.frame(angle.from);
-        let (_, b) = self.frame(angle.to);
-        (a.dot(b), a.cross(b))
     }
 
     fn angle_residual(&self, cos: f64, sin: f64, target: AngleTarget) -> ResidualValues {
