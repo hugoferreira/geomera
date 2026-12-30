@@ -121,6 +121,37 @@ impl OperandReader<'_> {
         }
     }
 
+    pub(super) fn extended(
+        &self,
+        hit: &str,
+        guide: &str,
+        target: &str,
+    ) -> Result<Relation, Diagnostic> {
+        use planar::ExtensionTarget;
+        if [guide, target]
+            .iter()
+            .any(|name| matches!(Property::split(name), Some((_, Property::Support))))
+        {
+            return Err(self.error("'extended' takes a declared line guide and a point or bounded curve; remove '.support'"));
+        }
+        let guide = self.segment(guide)?;
+        let hit = self.point_ref(hit)?;
+        let line = &self.sketch.lines[guide];
+        if [PointRef::Point(line.start), PointRef::Point(line.end)].contains(&hit) {
+            return Err(self.error("an extended point must be distinct from both guide endpoints"));
+        }
+        let target = match self.entities.get(target) {
+            Some(Entity::Line(index)) => ExtensionTarget::Path(Locus::Segment(*index)),
+            Some(Entity::Circle(index)) => ExtensionTarget::Path(Locus::Circle(*index)),
+            Some(Entity::Arc(index)) => ExtensionTarget::Path(Locus::Arc(*index)),
+            _ => ExtensionTarget::Point(self.point_ref(target)?),
+        };
+        if target == ExtensionTarget::Point(hit) {
+            return Err(self.error("an extended point needs a different target point"));
+        }
+        Ok(Relation::Planar(Planar::Extended { hit, guide, target }))
+    }
+
     fn circle(&self, name: &str) -> Result<usize, Diagnostic> {
         match self.entities.get(name) {
             Some(Entity::Circle(index)) => Ok(*index),

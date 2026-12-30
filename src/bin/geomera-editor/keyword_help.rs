@@ -100,7 +100,7 @@ pub(super) fn completions(request: &Request) -> Vec<CompletionItem> {
             operation == Some("point") && words.next().is_some() && words.next().is_none()
         })
     {
-        return language_items(["intersection"], prefix, ItemKind::Keyword);
+        return language_items(["extended", "intersection"], prefix, ItemKind::Keyword);
     }
 
     let keywords = source_keywords().filter(|word| match *word {
@@ -111,7 +111,7 @@ pub(super) fn completions(request: &Request) -> Vec<CompletionItem> {
                 && request.at.line > 0
                 && at_sketch_body(request, before_word.len())
         }
-        "intersection" => false,
+        "extended" | "intersection" => false,
         _ => true,
     });
     let mut items = language_items(keywords, prefix, ItemKind::Keyword);

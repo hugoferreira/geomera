@@ -350,7 +350,12 @@ fn refresh_metadata(
 fn has_solver_line(diagnostic: &Diagnostic) -> bool {
     matches!(
         diagnostic.code,
-        "redundant" | "locally_dependent" | "branch_selection" | "residual" | "grid_search"
+        "redundant"
+            | "locally_dependent"
+            | "branch_selection"
+            | "residual"
+            | "grid_search"
+            | "extension_hit"
     ) && diagnostic.line.is_some()
 }
 

@@ -78,6 +78,7 @@ spellings!(Keyword {
     Symmetric => "symmetric",
     Midpoint => "midpoint",
     Intersection => "intersection",
+    Extended => "extended",
     Along => "along",
     At => "at",
     Left => "left",
@@ -249,6 +250,10 @@ impl Keyword {
             Self::Intersection => (
                 "point P = intersection(Edge, Cap.support)",
                 "Declare a point on both operands. Use .support to extend a line or use an arc's full circle.",
+            ),
+            Self::Extended => (
+                "point Hit = extended(Guide, Boundary)",
+                "Follow a line past its end to a point or the nearest forward hit on a bounded curve.",
             ),
             Self::Along => (
                 "along KeptLine LineGuide\nalong KeptArc ArcGuide",
@@ -760,7 +765,7 @@ fn keyword_indices(tokens: &[Token<'_>]) -> SmallVec<[usize; 8]> {
             Word(K::Point),
             _,
             Punct(Symbol::Equal),
-            Word(K::Intersection),
+            Word(K::Intersection | K::Extended),
             ..,
         ] => modifier(3),
         [

@@ -4,6 +4,8 @@ use crate::arc_geometry::{directed_tangent, outside_sweep};
 use crate::solver::{ResidualValues, Residuals};
 use std::cell::RefCell;
 
+mod extension;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(tag = "kind", content = "index", rename_all = "snake_case")]
 pub(super) enum PointRef {
@@ -40,6 +42,13 @@ pub(super) enum Locus {
     Circle(usize),
     Arc(usize),
     SupportingArc(usize),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", content = "operand", rename_all = "snake_case")]
+pub(super) enum ExtensionTarget {
+    Point(PointRef),
+    Path(Locus),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -297,6 +306,11 @@ pub(super) enum Planar {
     Sweep(usize, f64),
     LineAlong(usize, usize),
     ArcAlong(usize, usize),
+    Extended {
+        hit: PointRef,
+        guide: usize,
+        target: ExtensionTarget,
+    },
     On(PointRef, Locus),
     CoordinateDifference(Axis, PointRef, PointRef, f64),
     CollinearPoints(PointRef, PointRef, PointRef),
@@ -369,6 +383,7 @@ impl Planar {
                 let (first, last) = state.endpoints(guide);
                 end.minus(start).dot(last.minus(first)) > 0.0
             }
+            Self::Extended { guide, target, .. } => state.extension_hit(guide, target).is_ok(),
             _ => true,
         }
     }
@@ -470,6 +485,9 @@ impl Planar {
             }
             Self::Sweep(index, degrees) => {
                 ResidualValues::from_slice(&[state.sweep(*index) - degrees.to_radians()])
+            }
+            Self::Extended { hit, guide, target } => {
+                return state.extension_residual(*hit, *guide, *target);
             }
             Self::LineAlong(part, guide) => {
                 let (start, end) = state.endpoints(*part);
@@ -979,6 +997,11 @@ pub(super) fn coincident_vertices(sketch: &Sketch) -> Vec<usize> {
     {
         let (a, b) = match constraint.relation {
             Relation::Planar(Planar::Coincident(a, b)) => (a, b),
+            Relation::Planar(Planar::Extended {
+                hit,
+                target: ExtensionTarget::Point(point),
+                ..
+            }) => (hit, point),
             Relation::Center(circle, point) => (PointRef::Center(circle), PointRef::Point(point)),
             _ => continue,
         };

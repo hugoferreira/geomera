@@ -1,7 +1,9 @@
 use super::{SourceEntity as Entity, SourceSpan, locus_entity, measured_entities, point_entity};
 use crate::Relation;
 use crate::dimensions::{AngularMeasure, DimensionMeasure};
-use crate::planar::{Angle, AngleTarget, Gap, Measure, Planar, Pose, RoundCurve, Symmetry};
+use crate::planar::{
+    Angle, AngleTarget, ExtensionTarget, Gap, Measure, Planar, Pose, RoundCurve, Symmetry,
+};
 use crate::syntax::{Keyword, Property, Token, tokens};
 use std::collections::HashMap;
 use std::ops::Range;
@@ -29,6 +31,7 @@ constraint_kinds! {
     Midpoint => "Midpoint",
     Incidence => "Point on geometry",
     Along => "Along guide",
+    Extended => "Extended point",
     Horizontal => "Horizontal",
     Vertical => "Vertical",
     Coordinate => "Coordinate",
@@ -239,6 +242,15 @@ fn planar_operands(planar: &Planar, push: &mut impl FnMut(Option<Entity>)) -> Co
                 push(Some(Entity::Line(line)));
             }
             Kind::Along
+        }
+        P::Extended { hit, guide, target } => {
+            push(point_entity(hit));
+            push(Some(Entity::Line(guide)));
+            push(match target {
+                ExtensionTarget::Point(point) => point_entity(point),
+                ExtensionTarget::Path(locus) => locus_entity(locus),
+            });
+            Kind::Extended
         }
         P::On(point, locus) => {
             push(point_entity(point));

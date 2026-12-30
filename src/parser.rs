@@ -44,6 +44,11 @@ struct PendingArc<'a> {
 
 enum PendingConstraint<'a> {
     Statement(Vec<Token<'a>>),
+    Extended {
+        hit: &'a str,
+        guide: &'a str,
+        target: &'a str,
+    },
     Rigid {
         soft: bool,
         indent: Option<usize>,
@@ -109,7 +114,7 @@ fn parse_sketch(
     let mut pending_lines = Vec::new();
     let mut pending_arcs = Vec::new();
     let mut pending_constraints = Vec::new();
-    let mut intersection_references = Vec::new();
+    let mut derived_point_references = Vec::new();
     let mut pending_dimensions = Vec::new();
     let mut pending_drafting = Vec::new();
     let mut pending_hatches = Vec::new();
@@ -220,30 +225,44 @@ fn parse_sketch(
                 Word(K::Point),
                 name,
                 Punct(S::Equal),
-                Word(K::Intersection),
+                Word(method @ (K::Intersection | K::Extended)),
                 Punct(S::Open),
                 first,
                 Punct(S::Comma),
                 second,
                 Punct(S::Close),
             ] => {
-                if pending_constraints.len() + 2 > MAX_CONSTRAINTS {
+                let count = if *method == K::Intersection { 2 } else { 1 };
+                if pending_constraints.len() + count > MAX_CONSTRAINTS {
                     return Err(diagnostic(
                         "sketch_limit",
                         Some(line),
-                        "an intersection counts as two constraints toward the limit of 192",
+                        "the derived point exceeds the limit of 192 constraints",
                     ));
                 }
-                for (index, operand) in [(5, first), (7, second)] {
+                if *method == K::Extended {
                     pending_constraints.push((
                         line,
-                        PendingConstraint::Statement(vec![Word(K::On), *name, *operand]),
+                        PendingConstraint::Extended {
+                            hit: name.text(),
+                            guide: first.text(),
+                            target: second.text(),
+                        },
                     ));
+                } else {
+                    for operand in [first, second] {
+                        pending_constraints.push((
+                            line,
+                            PendingConstraint::Statement(vec![Word(K::On), *name, *operand]),
+                        ));
+                    }
+                }
+                for (index, operand) in [(5, first), (7, second)] {
                     let operand_name = operand.text();
                     let entity_name = syntax::Property::split(operand_name)
                         .map_or(operand_name, |(name, _)| name);
                     if let Some(span) = token_spans.get(index + usize::from(construction)) {
-                        intersection_references.push((
+                        derived_point_references.push((
                             entity_name,
                             SourceSpan {
                                 line: line - 1,
@@ -257,7 +276,7 @@ fn parse_sketch(
             [Word(K::Point), _, Punct(S::Equal), ..] => {
                 return Err(syntax(
                     line,
-                    "expected 'point NAME = intersection(FIRST, SECOND)'",
+                    "expected 'point NAME = intersection(FIRST, SECOND)' or 'point NAME = extended(GUIDE, TARGET)'",
                 ));
             }
             _ => tokens,
@@ -528,6 +547,9 @@ fn parse_sketch(
                 }
                 _ => (false, reader.relation(&tokens)?, Vec::new()),
             },
+            PendingConstraint::Extended { hit, guide, target } => {
+                (false, reader.extended(hit, guide, target)?, Vec::new())
+            }
             PendingConstraint::Rigid { soft, members, .. } => {
                 let relation = reader.rigid(&members)?;
                 (
@@ -648,7 +670,7 @@ fn parse_sketch(
         sketch.drafting_annotations.push(annotation);
     }
     if let (Some(map), Some(lines)) = (source_map, source_lines) {
-        for (name, span) in intersection_references {
+        for (name, span) in derived_point_references {
             if let Some(&entity) = entities.get(name) {
                 map.reference(entity, span);
             }

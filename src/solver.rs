@@ -590,6 +590,20 @@ fn seed(graph: &Graph<'_>, attempt: usize) -> Vec<f64> {
         }
         x.push(sweep);
     }
+    for edge in &graph.edges {
+        if let Relation::Planar(relation @ Planar::Extended { .. }) = &edge.constraint.relation
+            && let Some((PointRef::Point(point), target)) =
+                relation.extended_seed(&planar::Evaluation {
+                    sketch,
+                    scale: graph.scale,
+                    read: &|index| x[index],
+                })
+            && !locked[graph.point_vertices[point]]
+        {
+            x[2 * point] = target.x;
+            x[2 * point + 1] = target.y;
+        }
+    }
     x
 }
 
@@ -1040,6 +1054,60 @@ fn contradiction(sketch: &Sketch, vertices: &[usize]) -> Option<Diagnostic> {
             ));
         }
     }
+    let mut extensions = earlier
+        .iter()
+        .filter_map(|constraint| {
+            if let Relation::Planar(relation @ Planar::Extended { .. }) = &constraint.relation {
+                Some((constraint.line, relation))
+            } else {
+                None
+            }
+        })
+        .peekable();
+    if extensions.peek().is_some() {
+        let scale = Graph::normalization_scale(sketch, vertices);
+        let mut values = vec![None; sketch.arc_offset(sketch.arcs.len())];
+        let mut record_point = |point: PointRef| {
+            if let Some(offset) = point.offset(sketch)
+                && let Some((position, _)) = fixed[vertices[point.slot(sketch)]]
+            {
+                values[offset] = Some(position.x / scale);
+                values[offset + 1] = Some(position.y / scale);
+            }
+        };
+        for point in (0..sketch.points.len())
+            .map(PointRef::Point)
+            .chain((0..sketch.circles.len()).map(PointRef::Center))
+        {
+            record_point(point);
+        }
+        for (index, radius) in radii.iter().enumerate() {
+            values[sketch.circle_offset(index) + 2] = radius.map(|(radius, _)| radius / scale);
+        }
+        for constraint in &earlier {
+            if let Relation::Planar(Planar::Sweep(index, degrees)) = constraint.relation {
+                values[sketch.arc_offset(index)] = Some(degrees.to_radians());
+            }
+        }
+        for (line, relation) in extensions {
+            let fully_fixed = std::cell::Cell::new(true);
+            let failure = relation.extension_failure(&planar::Evaluation {
+                sketch,
+                scale,
+                read: &|index| {
+                    values[index].unwrap_or_else(|| {
+                        fully_fixed.set(false);
+                        0.0
+                    })
+                },
+            });
+            if let Some(message) = failure
+                && fully_fixed.get()
+            {
+                return Some(diagnostic("extension_hit", Some(line), message));
+            }
+        }
+    }
     None
 }
 
@@ -1140,6 +1208,20 @@ fn solve_continuous(
             "no feasible, nondegenerate geometry found by the sampled solver",
         )];
         for edge in graph.edges.iter().filter(|edge| !edge.constraint.soft) {
+            if let Relation::Planar(relation) = &edge.constraint.relation
+                && let Some(message) = relation.extension_failure(&planar::Evaluation {
+                    sketch,
+                    scale: graph.scale,
+                    read: &|index| best_trial.1[index],
+                })
+            {
+                diagnostics.push(diagnostic(
+                    "extension_hit",
+                    Some(edge.constraint.line),
+                    message,
+                ));
+                continue;
+            }
             let max = graph
                 .residual(&edge.constraint.relation, &best_trial.1)
                 .values

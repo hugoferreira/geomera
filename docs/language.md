@@ -167,6 +167,17 @@ arc's full circle. Multiple crossings can yield separate solution branches.
 Use `construction point` to hide the point by default.
 [Trim with guides](../examples/trim-with-guides.geom)
 
+Declare `point Hit = extended(Guide, Boundary)` to continue a line from its
+end in its start-to-end direction. A named point target must lie on that
+forward ray. For a bounded line segment, arc, or circle target, use the first
+isolated hit strictly past the guide end. Hits at target endpoints and
+grazing contacts count. Skip a hit at the guide end and look farther along
+the ray. A collinear overlap gives an error because it contains a span of
+hits. Use bare curve names for these bounded targets. The nearest hit is
+computed for each solved guide and target configuration.
+[Extend to a point](../examples/extend-to-point.geom) ·
+[Extend to a path](../examples/extend-to-path.geom)
+
 Use `along KeptLine LineGuide` or `along KeptArc ArcGuide` to keep a curve
 on a contiguous portion of a bounded guide of the same kind. The start and
 end must lie on the guide in its direction of travel. The guide's endpoints

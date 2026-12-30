@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-3.92 -15.92 56.84 17.84" role="img">
+<title>extend_to_path</title>
+<desc>Reference measurement · 11 mm</desc>
+<g fill="none" stroke="#164454" stroke-width="0.147">
+<line id="Tail" x1="28" y1="-7" x2="39" y2="-7"/>
+<circle id="Boundary" cx="44" cy="-7" r="5"/>
+</g>
+<g fill="none" stroke="#708597" stroke-width="0.147" stroke-dasharray="0.735 0.588">
+<line id="Guide" x1="0" y1="-7" x2="28" y2="-7"/>
+</g>
+<g fill="#355d70" font-family="sans-serif" font-size="1.715" text-anchor="middle" dominant-baseline="central">
+<line x1="28" y1="-6.657" x2="28" y2="-4.393199999999999" stroke="#355d70" stroke-width="0.09555"/>
+<line x1="39" y1="-6.657" x2="39" y2="-4.393199999999999" stroke="#355d70" stroke-width="0.09555"/>
+<line x1="28" y1="-4.856249999999999" x2="30.404425" y2="-4.856249999999999" stroke="#355d70" stroke-width="0.09555"/>
+<line x1="36.595575" y1="-4.856249999999999" x2="39" y2="-4.856249999999999" stroke="#355d70" stroke-width="0.09555"/>
+<line x1="28" y1="-4.856249999999999" x2="28.8232" y2="-5.199249999999999" stroke="#355d70" stroke-width="0.09555"/>
+<line x1="28" y1="-4.856249999999999" x2="28.8232" y2="-4.513249999999999" stroke="#355d70" stroke-width="0.09555"/>
+<line x1="39" y1="-4.856249999999999" x2="38.1768" y2="-4.513249999999999" stroke="#355d70" stroke-width="0.09555"/>
+<line x1="39" y1="-4.856249999999999" x2="38.1768" y2="-5.199249999999999" stroke="#355d70" stroke-width="0.09555"/>
+<text x="33.5" y="-4.856249999999999">11 mm</text>
+</g>
+</svg>
