@@ -1,0 +1,329 @@
+use super::{SourceEntity as Entity, SourceSpan, locus_entity, measured_entities, point_entity};
+use crate::Relation;
+use crate::dimensions::{AngularMeasure, DimensionMeasure};
+use crate::planar::{Angle, AngleTarget, Gap, Measure, Planar, Pose, RoundCurve, Symmetry};
+use crate::syntax::{Keyword, Property, Token, tokens};
+use std::collections::HashMap;
+use std::ops::Range;
+
+macro_rules! constraint_kinds {
+    ($($kind:ident => $label:literal),+ $(,)?) => {
+        /// Kind of source relation used for presentation and filtering.
+        #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
+        pub enum ConstraintKind { $($kind),+ }
+
+        impl ConstraintKind {
+            pub fn label(self) -> &'static str {
+                match self { $(Self::$kind => $label),+ }
+            }
+        }
+    };
+}
+
+constraint_kinds! {
+    Fixed => "Fixed geometry",
+    Rigid => "Rigid group",
+    Coincident => "Coincident",
+    Midpoint => "Midpoint",
+    Incidence => "Point on geometry",
+    Horizontal => "Horizontal",
+    Vertical => "Vertical",
+    Coordinate => "Coordinate",
+    Parallel => "Parallel",
+    Perpendicular => "Perpendicular",
+    Collinear => "Collinear",
+    Symmetric => "Symmetric",
+    Length => "Length",
+    Distance => "Distance",
+    Radius => "Radius",
+    Diameter => "Diameter",
+    Angle => "Angle",
+    Sweep => "Arc sweep",
+    Gap => "Clearance",
+    Tangent => "Tangent",
+}
+
+/// A typed relation and the ranges from which it was declared.
+#[derive(Debug)]
+pub struct ConstraintSource {
+    pub statement: SourceSpan,
+    pub kind: ConstraintKind,
+    pub soft: bool,
+    pub entities: Vec<Entity>,
+    members: Vec<SourceSpan>,
+}
+
+impl ConstraintSource {
+    pub(super) fn new(
+        relation: &Relation,
+        statement: SourceSpan,
+        members: Vec<SourceSpan>,
+        soft: bool,
+        text: &str,
+        names: &HashMap<String, Entity>,
+    ) -> Self {
+        let (mut kind, mut entities) = operands(relation);
+        let operation = tokens(text)
+            .map(|(token, _)| token)
+            .find(|token| *token != Token::Word(Keyword::Prefer));
+        // Lowering shares a solver relation between these source forms.
+        kind = match (kind, operation) {
+            (ConstraintKind::Coordinate, Some(Token::Word(Keyword::Horizontal))) => {
+                ConstraintKind::Horizontal
+            }
+            (ConstraintKind::Coordinate, Some(Token::Word(Keyword::Vertical))) => {
+                ConstraintKind::Vertical
+            }
+            (ConstraintKind::Diameter, Some(token))
+                if matches!(
+                    Property::circle_size(token.text()),
+                    Some((_, Property::Radius))
+                ) =>
+            {
+                ConstraintKind::Radius
+            }
+            (kind, _) => kind,
+        };
+        // Fixed poses and line symmetry expand named geometry into point operands.
+        // Retain the typed IDs of the shapes the author named.
+        let mut tokens = tokens(text)
+            .map(|(token, _)| token)
+            .skip_while(|token| *token == Token::Word(Keyword::Prefer));
+        let count = match (relation, tokens.next()) {
+            (Relation::Planar(Planar::Fixed(_)), Some(Token::Word(Keyword::Fix))) => 1,
+            (Relation::Planar(Planar::Symmetric(..)), Some(Token::Word(Keyword::Symmetric))) => 2,
+            _ => 0,
+        };
+        for entity in tokens.take(count).filter_map(|name| names.get(name.text())) {
+            if !entities.contains(entity) {
+                entities.push(*entity);
+            }
+        }
+        Self {
+            statement,
+            kind,
+            soft,
+            entities,
+            members,
+        }
+    }
+
+    pub(super) fn covers(&self, line: usize, bytes: &Range<usize>) -> bool {
+        std::iter::once(&self.statement)
+            .chain(&self.members)
+            .any(|range| {
+                range.line == line
+                    && range.bytes.start <= bytes.start
+                    && bytes.end <= range.bytes.end
+            })
+    }
+}
+
+fn operands(relation: &Relation) -> (ConstraintKind, Vec<Entity>) {
+    use ConstraintKind as Kind;
+    use Relation as R;
+
+    let mut entities = Vec::new();
+    let mut push = |candidate: Option<Entity>| {
+        if let Some(entity) = candidate
+            && !entities.contains(&entity)
+        {
+            entities.push(entity);
+        }
+    };
+    let kind = match *relation {
+        R::Fix(point, _) => {
+            push(Some(Entity::Point(point)));
+            Kind::Fixed
+        }
+        R::Horizontal(line) | R::Vertical(line) | R::Length(line, _) | R::MinLength(line, _) => {
+            push(Some(Entity::Line(line)));
+            match relation {
+                R::Horizontal(_) => Kind::Horizontal,
+                R::Vertical(_) => Kind::Vertical,
+                _ => Kind::Length,
+            }
+        }
+        R::Parallel(a, b) | R::Perpendicular(a, b) => {
+            [a, b]
+                .map(Entity::Line)
+                .map(Some)
+                .into_iter()
+                .for_each(&mut push);
+            if matches!(relation, R::Parallel(..)) {
+                Kind::Parallel
+            } else {
+                Kind::Perpendicular
+            }
+        }
+        R::Midpoint(circle, a, b) => {
+            [Entity::Circle(circle), Entity::Point(a), Entity::Point(b)]
+                .map(Some)
+                .into_iter()
+                .for_each(&mut push);
+            Kind::Midpoint
+        }
+        R::Center(circle, point) => {
+            push(Some(Entity::Circle(circle)));
+            push(Some(Entity::Point(point)));
+            Kind::Coincident
+        }
+        R::Diameter(index, _) => {
+            push(Some(Entity::Circle(index)));
+            Kind::Diameter
+        }
+        R::Planar(ref planar) => planar_operands(planar, &mut push),
+    };
+    (kind, entities)
+}
+
+fn planar_operands(planar: &Planar, push: &mut impl FnMut(Option<Entity>)) -> ConstraintKind {
+    use ConstraintKind as Kind;
+    use Planar as P;
+
+    match *planar {
+        P::FixPoint(point, _) => {
+            push(point_entity(point));
+            Kind::Fixed
+        }
+        P::Fixed(ref pose) => {
+            pose_operands(pose, push);
+            Kind::Fixed
+        }
+        P::Rigid(ref rigid) => {
+            pose_operands(&rigid.pose, push);
+            Kind::Rigid
+        }
+        P::Coincident(a, b) | P::CoordinateDifference(_, a, b, _) => {
+            [a, b].map(point_entity).into_iter().for_each(push);
+            match planar {
+                P::Coincident(..) => Kind::Coincident,
+                _ => Kind::Coordinate,
+            }
+        }
+        P::Midpoint(point, a, b) | P::CollinearPoints(point, a, b) => {
+            [point, a, b].map(point_entity).into_iter().for_each(push);
+            if matches!(planar, P::Midpoint(..)) {
+                Kind::Midpoint
+            } else {
+                Kind::Collinear
+            }
+        }
+        P::ArcMidpoint(point, arc) => {
+            push(point_entity(point));
+            push(Some(Entity::Arc(arc)));
+            Kind::Midpoint
+        }
+        P::CircularArc(arc) | P::Sweep(arc, _) => {
+            push(Some(Entity::Arc(arc)));
+            Kind::Sweep
+        }
+        P::On(point, locus) => {
+            push(point_entity(point));
+            push(locus_entity(locus));
+            Kind::Incidence
+        }
+        P::CollinearLines(a, b) => {
+            [a, b]
+                .map(Entity::Line)
+                .map(Some)
+                .into_iter()
+                .for_each(push);
+            Kind::Collinear
+        }
+        P::Symmetric(ref pairs, symmetry) => {
+            for &(a, b) in pairs {
+                push(point_entity(a));
+                push(point_entity(b));
+            }
+            push(symmetry_entity(symmetry));
+            Kind::Symmetric
+        }
+        P::ArcSymmetric {
+            first,
+            second,
+            symmetry,
+            ..
+        } => {
+            push(Some(Entity::Arc(first)));
+            push(Some(Entity::Arc(second)));
+            push(symmetry_entity(symmetry));
+            Kind::Symmetric
+        }
+        P::Measure(measure, target) => {
+            for measure in std::iter::once(measure).chain(target.measure) {
+                measured_entities(DimensionMeasure::Linear(measure))
+                    .into_iter()
+                    .map(Some)
+                    .for_each(&mut *push);
+            }
+            match measure {
+                Measure::Length(_) | Measure::ArcLength(_) => Kind::Length,
+                Measure::Radius(_) | Measure::ArcRadius(_) => Kind::Radius,
+                Measure::Diameter(_) | Measure::ArcDiameter(_) => Kind::Diameter,
+                _ => Kind::Distance,
+            }
+        }
+        P::Angle(_, target) | P::ContactAngle(_, _, _, target) => {
+            let angle = match *planar {
+                P::Angle(angle, _) => angle,
+                P::ContactAngle(from, to, point, _) => {
+                    push(point_entity(point));
+                    Angle { from, to }
+                }
+                _ => unreachable!(),
+            };
+            for direction in std::iter::once(angle).chain(match target {
+                AngleTarget::Angle(angle) => Some(angle),
+                AngleTarget::Degrees(_) => None,
+            }) {
+                measured_entities(DimensionMeasure::Angular(AngularMeasure::Angle(direction)))
+                    .into_iter()
+                    .map(Some)
+                    .for_each(&mut *push);
+            }
+            Kind::Angle
+        }
+        P::Gap(pair, _) | P::Tangent { pair, .. } => {
+            pair_entities(pair)
+                .map(Some)
+                .into_iter()
+                .for_each(&mut *push);
+            if let P::Tangent { contact, .. } = *planar {
+                push(contact.and_then(point_entity));
+                Kind::Tangent
+            } else {
+                Kind::Gap
+            }
+        }
+    }
+}
+
+fn pose_operands(pose: &Pose, push: &mut impl FnMut(Option<Entity>)) {
+    for &(point, _) in &pose.points {
+        push(point_entity(point));
+    }
+    for &(circle, _) in &pose.radii {
+        push(Some(Entity::Circle(circle)));
+    }
+}
+
+fn symmetry_entity(symmetry: Symmetry) -> Option<Entity> {
+    match symmetry {
+        Symmetry::Mirror(locus) => locus_entity(locus),
+        Symmetry::Central(point) => point_entity(point),
+    }
+}
+
+fn pair_entities(pair: Gap) -> [Entity; 2] {
+    match pair {
+        Gap::Lines { first, second } => [Entity::Line(first), Entity::Line(second)],
+        Gap::LineCircle { line, circle, .. } => [Entity::Line(line), Entity::Circle(circle)],
+        Gap::Circles { first, second, .. } => [Entity::Circle(first), Entity::Circle(second)],
+        Gap::LineArc { line, arc, .. } => [Entity::Line(line), Entity::Arc(arc)],
+        Gap::Curves { first, second, .. } => [first, second].map(|curve| match curve {
+            RoundCurve::Circle(index) => Entity::Circle(index),
+            RoundCurve::Arc(index) | RoundCurve::SupportingArc(index) => Entity::Arc(index),
+        }),
+    }
+}

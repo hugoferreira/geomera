@@ -10,7 +10,8 @@ highlights the matching geometry. Clicking a dimension label reveals its
 unique target, explicit render row, or entity declaration. Moving the
 source cursor onto a linked target or render row highlights the dimension
 and its operands. Clicking an editable target focuses its selected number
-in the source editor. Constraint overlays and point dragging are pending.
+in the source editor. Selecting a constraint statement highlights its
+operands. Constraint overlays and point dragging are pending.
 
 ## Context
 

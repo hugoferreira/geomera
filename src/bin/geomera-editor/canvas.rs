@@ -97,12 +97,22 @@ impl View {
             let (dimensions, hidden_dimensions) =
                 dimension_layout(&drawing, geometry, &transform, &tokens);
             let mut highlighted = Vec::new();
-            for entity in selection.entity.into_iter().chain(
-                selection
-                    .dimensions
-                    .iter()
-                    .flat_map(|dimension| dimension.entities.iter().copied()),
-            ) {
+            for entity in selection
+                .entity
+                .into_iter()
+                .chain(
+                    selection
+                        .dimensions
+                        .iter()
+                        .flat_map(|dimension| dimension.entities.iter().copied()),
+                )
+                .chain(
+                    selection
+                        .constraint
+                        .into_iter()
+                        .flat_map(|constraint| constraint.entities.iter().copied()),
+                )
+            {
                 if !highlighted.contains(&entity) {
                     draw_selection(&drawing, geometry, &transform, &tokens, entity);
                     highlighted.push(entity);

@@ -398,19 +398,32 @@ fn parse_sketch(
             style: chord.style,
         });
     }
+    let source_lines = source_map
+        .as_ref()
+        .map(|_| source.lines().collect::<Vec<_>>());
     for (line, pending) in pending_constraints {
         let reader = OperandReader {
             entities: &entities,
             sketch: &sketch,
             line,
         };
-        let (soft, relation) = match pending {
+        let (soft, relation, members) = match pending {
             PendingConstraint::Statement(tokens) => match tokens.as_slice() {
-                [Word(K::Prefer), rest @ ..] => (true, reader.relation(rest)?),
-                _ => (false, reader.relation(&tokens)?),
+                [Word(K::Prefer), rest @ ..] => (true, reader.relation(rest)?, Vec::new()),
+                _ => (false, reader.relation(&tokens)?, Vec::new()),
             },
-            PendingConstraint::Rigid { soft, members, .. } => (soft, reader.rigid(&members)?),
+            PendingConstraint::Rigid { soft, members, .. } => {
+                let relation = reader.rigid(&members)?;
+                (
+                    soft,
+                    relation,
+                    members.into_iter().map(|(line, _)| line).collect(),
+                )
+            }
         };
+        if let (Some(map), Some(lines)) = (&mut source_map, &source_lines) {
+            map.map_constraint(&relation, line, members, lines, soft, &entities);
+        }
         sketch.constraints.push(Constraint {
             line,
             soft,
@@ -437,8 +450,8 @@ fn parse_sketch(
     }
     sketch.render.dimensions =
         dimension_visibility.unwrap_or(!sketch.dimension_annotations.is_empty());
-    if let Some(map) = source_map {
-        map.map_dimensions(&sketch, source);
+    if let (Some(map), Some(lines)) = (source_map, source_lines) {
+        map.map_dimensions(&sketch, &lines);
     }
     Ok(sketch)
 }

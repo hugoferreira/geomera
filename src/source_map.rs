@@ -4,7 +4,10 @@ use crate::dimensions::{AngularMeasure, DimensionMeasure};
 use crate::planar::{Locus, Measure, PointRef};
 use crate::syntax::{self, Property, Symbol, Token};
 use crate::{DimensionId, Planar, Relation, Sketch};
-use std::ops::Range;
+use std::{collections::HashMap, ops::Range};
+
+mod constraints;
+pub use constraints::{ConstraintKind, ConstraintSource};
 
 /// An entity's index in the corresponding array of the sketch and solved geometry.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -46,6 +49,7 @@ pub struct SourceMap {
     declarations: Vec<(SourceEntity, SourceSpan)>,
     references: Vec<(SourceEntity, SourceSpan)>,
     dimensions: Vec<DimensionSource>,
+    constraints: Vec<ConstraintSource>,
 }
 
 impl SourceMap {
@@ -71,7 +75,7 @@ impl SourceMap {
         self.dimensions.iter().find(|dimension| dimension.id == id)
     }
 
-    /// Find dimensions whose render rows or driving statements cover this byte range.
+    /// Find dimensions whose render rows or driving values cover this byte range.
     pub fn dimensions_at(
         &self,
         line: usize,
@@ -85,15 +89,57 @@ impl SourceMap {
                 || dimension
                     .target
                     .as_ref()
-                    .is_some_and(|target| covers(&target.statement))
+                    .is_some_and(|target| covers(&target.value))
         })
     }
 
-    pub(crate) fn map_dimensions(&mut self, sketch: &Sketch, source: &str) {
+    /// Find the constraint at a source selection, including a rigid group member.
+    pub fn constraint_at(&self, line: usize, bytes: Range<usize>) -> Option<&ConstraintSource> {
+        self.constraints
+            .iter()
+            .find(|constraint| constraint.covers(line, &bytes))
+    }
+
+    /// List source constraints in their original order.
+    pub fn constraints(&self) -> &[ConstraintSource] {
+        &self.constraints
+    }
+
+    pub(crate) fn map_constraint(
+        &mut self,
+        relation: &Relation,
+        line: usize,
+        members: impl IntoIterator<Item = usize>,
+        lines: &[&str],
+        soft: bool,
+        names: &HashMap<String, SourceEntity>,
+    ) {
+        let span = |line: usize| {
+            let index = line - 1;
+            let text = lines[index]
+                .split('#')
+                .next()
+                .unwrap_or_default()
+                .trim_end();
+            SourceSpan {
+                line: index,
+                bytes: text.len() - text.trim_start().len()..text.len(),
+            }
+        };
+        self.constraints.push(ConstraintSource::new(
+            relation,
+            span(line),
+            members.into_iter().map(span).collect(),
+            soft,
+            lines[line - 1].split('#').next().unwrap_or_default(),
+            names,
+        ));
+    }
+
+    pub(crate) fn map_dimensions(&mut self, sketch: &Sketch, lines: &[&str]) {
         if !sketch.render.dimensions {
             return;
         }
-        let lines: Vec<_> = source.lines().collect();
         let targets: Vec<_> = sketch
             .constraints
             .iter()
@@ -235,18 +281,24 @@ fn same_measure(a: DimensionMeasure, b: DimensionMeasure) -> bool {
             if a == d && b == c)
 }
 
-fn measured_entities(measure: DimensionMeasure) -> Vec<SourceEntity> {
-    let point = |reference| match reference {
+fn point_entity(reference: PointRef) -> Option<SourceEntity> {
+    match reference {
         PointRef::Origin => None,
         PointRef::Point(index) => Some(SourceEntity::Point(index)),
         PointRef::Center(index) => Some(SourceEntity::Circle(index)),
-    };
-    let locus = |direction| match direction {
+    }
+}
+
+fn locus_entity(direction: Locus) -> Option<SourceEntity> {
+    match direction {
         Locus::XAxis | Locus::YAxis => None,
         Locus::Line(index) | Locus::Segment(index) => Some(SourceEntity::Line(index)),
         Locus::Arc(index) | Locus::SupportingArc(index) => Some(SourceEntity::Arc(index)),
         Locus::Circle(index) => Some(SourceEntity::Circle(index)),
-    };
+    }
+}
+
+fn measured_entities(measure: DimensionMeasure) -> Vec<SourceEntity> {
     use DimensionMeasure::{Angular, Linear};
     let entities = match measure {
         Linear(Measure::Length(index)) => [Some(SourceEntity::Line(index)), None, None],
@@ -257,10 +309,14 @@ fn measured_entities(measure: DimensionMeasure) -> Vec<SourceEntity> {
             Measure::ArcRadius(index) | Measure::ArcDiameter(index) | Measure::ArcLength(index),
         )
         | Angular(AngularMeasure::Sweep(index)) => [Some(SourceEntity::Arc(index)), None, None],
-        Linear(Measure::Distance(a, b)) => [point(a), point(b), None],
-        Linear(Measure::Projection(a, b, direction)) => [point(a), point(b), locus(direction)],
-        Linear(Measure::Offset(a, direction)) => [point(a), locus(direction), None],
-        Angular(AngularMeasure::Angle(angle)) => [locus(angle.from), locus(angle.to), None],
+        Linear(Measure::Distance(a, b)) => [point_entity(a), point_entity(b), None],
+        Linear(Measure::Projection(a, b, direction)) => {
+            [point_entity(a), point_entity(b), locus_entity(direction)]
+        }
+        Linear(Measure::Offset(a, direction)) => [point_entity(a), locus_entity(direction), None],
+        Angular(AngularMeasure::Angle(angle)) => {
+            [locus_entity(angle.from), locus_entity(angle.to), None]
+        }
     };
     let mut unique = Vec::new();
     for entity in entities.into_iter().flatten() {
@@ -275,6 +331,63 @@ fn measured_entities(measure: DimensionMeasure) -> Vec<SourceEntity> {
 mod tests {
     use super::*;
     use crate::parse_with_source_map;
+
+    #[test]
+    fn lowered_relations_keep_the_named_strokes_without_guessing_from_endpoints() {
+        let source = "sketch outlines
+    point A, B, C, D, O
+    line AB = A -- B
+    line Duplicate = A -- B
+    line CD = C -- D
+    arc Cap = C -- D around O
+    constrain
+        fix AB = (0, 0) -- (2, 0)
+        symmetric AB CD about y_axis
+        fix Cap = (-2, 0) -- (0, -2) around (0, 0)";
+        let (_, map) = parse_with_source_map(source).unwrap();
+        let constraints = map.constraints();
+        assert!(constraints[0].entities.contains(&SourceEntity::Line(0)));
+        assert!(constraints[1].entities.contains(&SourceEntity::Line(0)));
+        assert!(constraints[1].entities.contains(&SourceEntity::Line(2)));
+        assert!(!constraints[1].entities.contains(&SourceEntity::Line(1)));
+        assert!(constraints[2].entities.contains(&SourceEntity::Arc(0)));
+    }
+
+    #[test]
+    fn rigid_members_and_contact_operands_link_to_their_parsed_constraint() {
+        let source = include_str!("../examples/rigid-bracket.geom");
+        let (_, map) = parse_with_source_map(source).unwrap();
+        let rigid = map
+            .constraints()
+            .iter()
+            .find(|row| row.kind == ConstraintKind::Rigid)
+            .unwrap();
+        let member = rigid.statement.line + 1;
+        let text = source.lines().nth(member).unwrap();
+        assert_eq!(
+            map.constraint_at(member, text.len()..text.len())
+                .unwrap()
+                .statement,
+            rigid.statement
+        );
+        assert!(rigid.entities.contains(&SourceEntity::Point(0)));
+
+        let source = include_str!("../examples/rounded-slot.geom");
+        let (_, map) = parse_with_source_map(source).unwrap();
+        let tangent = map
+            .constraints()
+            .iter()
+            .find(|row| row.kind == ConstraintKind::Tangent)
+            .unwrap();
+        assert_eq!(
+            tangent.entities,
+            [
+                SourceEntity::Line(0),
+                SourceEntity::Arc(0),
+                SourceEntity::Point(1)
+            ]
+        );
+    }
 
     #[test]
     fn dimension_sources_distinguish_literal_expression_and_ambiguous_targets() {

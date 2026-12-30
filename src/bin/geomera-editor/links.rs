@@ -1,23 +1,30 @@
 use egui_pop_editors::EditorState;
 use egui_pop_editors::buffer::{Pos, byte_at};
 use egui_pop_editors::selection::Selection;
-use geomera::{DimensionId, DimensionSource, SourceEntity, SourceMap, SourceSpan};
+use geomera::{
+    ConstraintSource, DimensionId, DimensionSource, SourceEntity, SourceMap, SourceSpan,
+};
 
 #[derive(Default)]
 pub(super) struct CanvasSelection<'a> {
     pub entity: Option<SourceEntity>,
     pub dimensions: Vec<&'a DimensionSource>,
+    pub constraint: Option<&'a ConstraintSource>,
 }
 
 impl<'a> CanvasSelection<'a> {
     pub fn from_source(source: &EditorState, map: &'a SourceMap) -> Self {
         let span = source.selection().span();
         let mut dimensions = Vec::new();
+        let mut constraint = None;
         if span.start.line == span.end.line {
             let line = source.lines(span.start.line, span.start.line + 1);
             let start = byte_at(&line, span.start.col);
             let end = byte_at(&line, span.end.col);
             dimensions.extend(map.dimensions_at(span.start.line, start..end));
+            if dimensions.is_empty() {
+                constraint = map.constraint_at(span.start.line, start..end);
+            }
         }
         let entity = selected_entity(source, map);
         if let Some(dimension) =
@@ -25,7 +32,11 @@ impl<'a> CanvasSelection<'a> {
         {
             dimensions.push(dimension);
         }
-        Self { entity, dimensions }
+        Self {
+            entity,
+            dimensions,
+            constraint,
+        }
     }
 }
 
@@ -59,6 +70,50 @@ pub(super) fn reveal(source: &EditorState, span: &SourceSpan) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn constraint_selection_prioritizes_dimension_values_and_preserves_typed_operands() {
+        let source = geomera::BRACKET.replace("parallel AB CD", "prefer parallel AB CD # align λ");
+        let (_, map) = geomera::parse_with_source_map(&source).unwrap();
+        let state = EditorState::new("constraint-selection", &source);
+        let select = |text: &str| {
+            let (line, line_text) = source
+                .lines()
+                .enumerate()
+                .find(|(_, line)| line.contains(text))
+                .unwrap();
+            let col = line_text[..line_text.find(text).unwrap_or_default()]
+                .chars()
+                .count();
+            state.set_selection(Selection::caret(Pos::new(line, col)));
+            CanvasSelection::from_source(&state, &map)
+        };
+
+        let parallel = select("parallel AB CD").constraint.unwrap();
+        assert!(parallel.soft);
+        assert_eq!(parallel.kind, geomera::ConstraintKind::Parallel);
+        assert_eq!(
+            parallel.entities,
+            [SourceEntity::Line(0), SourceEntity::Line(2)]
+        );
+        let row =
+            &source.lines().nth(parallel.statement.line).unwrap()[parallel.statement.bytes.clone()];
+        assert_eq!(row, "prefer parallel AB CD");
+        assert!(select("align λ").constraint.is_none());
+
+        let length = select("length AB");
+        assert_eq!(
+            length.constraint.unwrap().kind,
+            geomera::ConstraintKind::Length
+        );
+        assert!(length.dimensions.is_empty());
+        let value = select("80");
+        assert!(value.constraint.is_none());
+        assert_eq!(
+            value.dimensions[0].id,
+            DimensionId::Automatic(SourceEntity::Line(0))
+        );
+    }
 
     #[test]
     fn editor_positions_preserve_source_identity_past_a_unicode_comment() {
