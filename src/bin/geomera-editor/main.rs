@@ -320,9 +320,12 @@ impl Editor {
 }
 
 impl eframe::App for Editor {
-    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.poll_preview(ui.ctx());
-        self.show_workspace(ui);
+        let bar = self.show_workspace(ui);
+        if cfg!(target_os = "macos") {
+            frame.set_traffic_lights_position(ui.ctx(), bar.y_range(), 12.0);
+        }
     }
 }
 
@@ -338,10 +341,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let source = path
         .as_ref()
         .map_or_else(|| Ok(geomera::BRACKET.to_owned()), std::fs::read_to_string)?;
+    let viewport = egui::ViewportBuilder::default()
+        .with_inner_size([1180.0, 740.0])
+        .with_min_inner_size([540.0, 390.0]);
+    #[cfg(target_os = "macos")]
+    let viewport = viewport
+        .with_fullsize_content_view(true)
+        .with_title_shown(false)
+        .with_titlebar_shown(false);
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1180.0, 740.0])
-            .with_min_inner_size([540.0, 390.0]),
+        viewport,
         ..Default::default()
     };
     eframe::run_native(
@@ -376,7 +385,9 @@ mod tests {
                     )),
                     ..Default::default()
                 },
-                |ui| editor.show_workspace(ui),
+                |ui| {
+                    editor.show_workspace(ui);
+                },
             );
             output.textures_delta.clear();
             output

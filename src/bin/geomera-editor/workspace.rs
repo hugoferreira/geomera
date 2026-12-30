@@ -9,6 +9,7 @@ const SOURCE_MIN_WIDTH: f32 = 260.0;
 const PREVIEW_MIN_WIDTH: f32 = 352.0;
 const CONTROL_HEIGHT: f32 = 26.0;
 const COPY_FEEDBACK: Duration = Duration::from_secs(2);
+const MACOS_TOOLBAR_INSET: i8 = 84;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Pane {
@@ -35,7 +36,7 @@ impl Workspace {
 }
 
 impl Editor {
-    pub(super) fn show_workspace(&mut self, ui: &mut Ui) {
+    pub(super) fn show_workspace(&mut self, ui: &mut Ui) -> egui::Rect {
         if ui.input_mut(|input| {
             input.consume_shortcut(&egui::KeyboardShortcut::new(
                 egui::Modifiers::COMMAND,
@@ -48,8 +49,12 @@ impl Editor {
         let width = ui.available_width();
         let split = width >= SPLIT_MIN_WIDTH;
         let preview_visible = split || self.workspace.active_pane == Pane::Preview;
-        egui::Panel::top("document-bar")
-            .frame(bar_frame(&tokens))
+        let mut toolbar_frame = bar_frame(&tokens);
+        if cfg!(target_os = "macos") {
+            toolbar_frame.inner_margin.left = MACOS_TOOLBAR_INSET;
+        }
+        let toolbar = egui::Panel::top("document-bar")
+            .frame(toolbar_frame)
             .show(ui, |ui| self.document_bar(ui, &tokens, preview_visible));
 
         egui::Panel::bottom("workspace-status")
@@ -77,6 +82,7 @@ impl Editor {
         egui::CentralPanel::default()
             .frame(pane_frame(&tokens, pane))
             .show(ui, |ui| self.workspace_pane(ui, pane, split));
+        toolbar.response.rect
     }
 
     fn document_bar(&mut self, ui: &mut Ui, tokens: &Tokens, preview_visible: bool) {
@@ -96,6 +102,16 @@ impl Editor {
                 if preview_visible {
                     ui.separator();
                     self.preview_controls(ui, tokens);
+                }
+                if cfg!(target_os = "macos") {
+                    let handle = ui.interact(
+                        ui.available_rect_before_wrap(),
+                        ui.scope_id().with("window-drag"),
+                        egui::Sense::drag(),
+                    );
+                    if handle.drag_started_by(egui::PointerButton::Primary) {
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                    }
                 }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     let (response, painter) =
@@ -432,7 +448,9 @@ mod tests {
                 )),
                 ..Default::default()
             },
-            |ui| editor.show_workspace(ui),
+            |ui| {
+                editor.show_workspace(ui);
+            },
         );
         output.textures_delta.clear();
         let mut frames = output.shapes.iter().filter_map(|shape| match &shape.shape {
@@ -487,9 +505,11 @@ mod tests {
             }],
             ..Default::default()
         };
-        ctx.run_ui(input, |ui| editor.show_workspace(ui))
-            .textures_delta
-            .clear();
+        ctx.run_ui(input, |ui| {
+            editor.show_workspace(ui);
+        })
+        .textures_delta
+        .clear();
 
         let saved = std::fs::read_to_string(&file).unwrap();
         std::fs::remove_file(file).unwrap();
