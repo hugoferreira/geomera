@@ -114,6 +114,28 @@ The edited assembly accounts for eight active scalars in both workloads.
 The probe measures preview work through the library and excludes UI scheduling
 and drawing.
 
+### Refinement with pinned coordinates
+
+A four-second CPU sample of the six-assembly release probe at `f75ce2c`
+identified matrix elimination, finite-difference Jacobian construction,
+and rank analysis among the most sampled functions. Fresh and scoped
+refinement now share the same active-column mapping and skip infeasible
+site proposals before iterating when a hard constraint reads only fixed
+coordinates. Published rank and mobility still account for hard equality rows,
+including the pins.
+
+The pinned normal matrix for the six-assembly probe has 24 instead of 48
+rows in a fresh solve, and 4 instead of 8 in a scoped solve. The relaxed
+search still includes the coordinates that will be pinned. Both release
+builds ran the same correctness checks and preview stages described above.
+
+| Constraint statements | Fresh before | Fresh after | Scoped before | Scoped after | Edits per run |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 14 | 2.30 ms | 1.40 ms | 0.61 ms | 0.43 ms | 150 |
+| 42 | 12.86 ms | 7.80 ms | 0.87 ms | 0.54 ms | 120 |
+
+Times are medians per edit across five runs on ARM64 macOS.
+
 ## Retaining profiles after a construction edit
 
 An ARM64 macOS release probe assembled a sketch with a hatched plate,

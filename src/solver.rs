@@ -12,6 +12,8 @@ mod preview;
 pub use preview::PreviewSolver;
 
 const FEASIBILITY: f64 = 1e-9;
+const BRANCH_LIMIT: usize = 8;
+const BRANCH_TOLERANCE: f64 = 1e-5;
 
 // Most relations produce at most four rows. Larger poses can spill without
 // imposing a fixed limit on the residual count.
@@ -34,6 +36,12 @@ impl Residuals {
     pub(super) fn with_bounds(mut self, bounds: impl IntoIterator<Item = f64>) -> Self {
         self.values.extend(bounds);
         self
+    }
+
+    fn max_abs(&self) -> f64 {
+        self.values
+            .iter()
+            .fold(0.0_f64, |max, value| max.max(value.abs()))
     }
 
     pub(super) fn equalities_slice(&self) -> &[f64] {
@@ -224,24 +232,24 @@ impl<'a> Graph<'a> {
     // caller reuses the probe and output buffers across edges.
     fn differentiate(
         &self,
-        edge: &Edge<'_>,
+        relation: &Relation,
+        parameters: &[usize],
         probe: &mut [f64],
         rows: &mut Vec<f64>,
         equalities_only: bool,
     ) -> Residuals {
-        let relation = &edge.constraint.relation;
         let residual = self.residual(relation, probe);
         let row_count = if equalities_only {
             residual.equality_count
         } else {
             residual.values.len()
         };
-        let columns = edge.parameters.len();
+        let columns = parameters.len();
         rows.resize(row_count * columns, 0.0);
         if row_count == 0 {
             return residual;
         }
-        for (col, &index) in edge.parameters.iter().enumerate() {
+        for (col, &index) in parameters.iter().enumerate() {
             let value = probe[index];
             let step = (value.abs() * 1e-12).max(1e-6);
             probe[index] = value + step;
@@ -269,16 +277,12 @@ impl<'a> Graph<'a> {
         let mut hard_cost = 0.0;
         let mut soft_cost = 0.0;
         for edge in &self.edges {
-            let residuals = self.residual(&edge.constraint.relation, x).values;
+            let residuals = self.residual(&edge.constraint.relation, x);
             if edge.constraint.soft {
-                soft_cost += squared_norm(&residuals);
+                soft_cost += squared_norm(&residuals.values);
             } else {
-                hard = hard.max(
-                    residuals
-                        .iter()
-                        .fold(0.0_f64, |max, value| max.max(value.abs())),
-                );
-                hard_cost += squared_norm(&residuals);
+                hard = hard.max(residuals.max_abs());
+                hard_cost += squared_norm(&residuals.values);
             }
         }
         Metrics {
@@ -476,6 +480,12 @@ fn write_parameters(geometry: &Geometry, scale: f64, result: &mut Vec<f64>) {
     result.extend(geometry.arcs.iter().map(|arc| arc.sweep));
 }
 
+fn same_parameters(a: &[f64], b: &[f64]) -> bool {
+    a.iter()
+        .zip(b)
+        .all(|(a, b)| (a - b).abs() <= BRANCH_TOLERANCE)
+}
+
 fn point_pair(offset: usize) -> [usize; 2] {
     [offset, offset + 1]
 }
@@ -641,13 +651,55 @@ struct SolverWorkspace {
     normal: Vec<f64>,
     rhs: Vec<f64>,
     candidate: Vec<f64>,
-    pinned: Vec<usize>,
     active: Option<ActiveColumns>,
 }
 
 struct ActiveColumns {
     parameters: Vec<usize>,
     index: Vec<usize>,
+}
+
+impl ActiveColumns {
+    fn new(count: usize, parameters: impl Iterator<Item = usize>) -> Self {
+        let parameters: Vec<_> = parameters.collect();
+        let mut index = vec![usize::MAX; count];
+        for (local, &parameter) in parameters.iter().enumerate() {
+            index[parameter] = local;
+        }
+        Self { parameters, index }
+    }
+
+    fn without_pins(
+        count: usize,
+        parameters: impl Iterator<Item = usize>,
+        offsets: impl Iterator<Item = usize>,
+    ) -> Self {
+        let mut pinned = vec![false; count];
+        for offset in offsets {
+            pinned[offset..offset + 2].fill(true);
+        }
+        Self::new(count, parameters.filter(|&i| !pinned[i]))
+    }
+
+    fn fixed_hard_edges<'a, 's>(&self, graph: &'a Graph<'s>) -> Vec<&'a Edge<'s>> {
+        graph
+            .edges
+            .iter()
+            .filter(|edge| {
+                !edge.constraint.soft && edge.parameters.iter().all(|&i| !self.contains(i))
+            })
+            .collect()
+    }
+
+    fn contains(&self, parameter: usize) -> bool {
+        self.index[parameter] != usize::MAX
+    }
+}
+
+fn violates_fixed_edge(graph: &Graph<'_>, edges: &[&Edge<'_>], values: &[f64]) -> bool {
+    edges
+        .iter()
+        .any(|edge| graph.residual(&edge.constraint.relation, values).max_abs() > FEASIBILITY)
 }
 
 impl SolverWorkspace {
@@ -658,6 +710,13 @@ impl SolverWorkspace {
         has_preferences: bool,
         cancelled: &impl Fn() -> bool,
     ) -> Option<Vec<f64>> {
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|active| active.parameters.is_empty())
+        {
+            return (!cancelled()).then_some(initial);
+        }
         let x = self.improve(graph, initial, 0.0, 80, cancelled)?;
         if !has_preferences {
             return Some(x);
@@ -708,16 +767,6 @@ impl SolverWorkspace {
                 break;
             }
             self.assemble(graph, &x, soft_weight, damping);
-            // The site is a discrete choice. Hold its coordinates fixed
-            // while refining the remaining continuous variables.
-            for &index in &self.pinned {
-                self.normal[index * n..(index + 1) * n].fill(0.0);
-                for row in self.normal.chunks_exact_mut(n) {
-                    row[index] = 0.0;
-                }
-                self.normal[index * n + index] = 1.0;
-                self.rhs[index] = 0.0;
-            }
             if !eliminate(&mut self.normal, &mut self.rhs) {
                 break;
             }
@@ -756,17 +805,38 @@ impl SolverWorkspace {
         self.probe.copy_from_slice(x);
         self.normal.fill(0.0);
         self.rhs.fill(0.0);
+        let mut free = SmallVec::<[usize; 8]>::new();
         for edge in &graph.edges {
             let weight = if edge.constraint.soft {
                 soft_weight
             } else {
                 1.0
             };
-            let columns = &edge.parameters;
-            if weight == 0.0 || columns.is_empty() {
+            if weight == 0.0 {
                 continue;
             }
-            let residuals = graph.differentiate(edge, &mut self.probe, &mut self.jacobian, false);
+            let columns = if let Some(active) = &self.active {
+                free.clear();
+                free.extend(
+                    edge.parameters
+                        .iter()
+                        .copied()
+                        .filter(|&i| active.contains(i)),
+                );
+                free.as_slice()
+            } else {
+                &edge.parameters
+            };
+            if columns.is_empty() {
+                continue;
+            }
+            let residuals = graph.differentiate(
+                &edge.constraint.relation,
+                columns,
+                &mut self.probe,
+                &mut self.jacobian,
+                false,
+            );
             for (&residual, row) in residuals
                 .values
                 .iter()
@@ -855,21 +925,31 @@ fn rank(
     let mut dependent = Vec::new();
     let mut probe = x.to_vec();
     let mut jacobian = Vec::new();
+    let mut row = vec![0.0; x.len()];
     for (index, edge) in graph
         .edges
         .iter()
         .enumerate()
         .filter(|(_, edge)| !edge.constraint.soft)
     {
+        if basis.len() == x.len() && !report_diagnostics {
+            break;
+        }
         // Only the equality rows remove local degrees of freedom.
-        let residual = graph.differentiate(edge, &mut probe, &mut jacobian, true);
+        let residual = graph.differentiate(
+            &edge.constraint.relation,
+            &edge.parameters,
+            &mut probe,
+            &mut jacobian,
+            true,
+        );
         if residual.equality_count == 0 {
             continue;
         }
         let columns = edge.parameters.len();
         let previous = basis.len();
         for local in 0..residual.equality_count {
-            let mut row = vec![0.0; x.len()];
+            row.fill(0.0);
             for (&index, &value) in edge
                 .parameters
                 .iter()
@@ -881,15 +961,17 @@ fn rank(
             for _ in 0..2 {
                 for direction in &basis {
                     let projection: f64 = row.iter().zip(direction).map(|(a, b)| a * b).sum();
-                    for (a, b) in row.iter_mut().zip(direction) {
-                        *a -= projection * b;
+                    if projection != 0.0 {
+                        for (a, b) in row.iter_mut().zip(direction) {
+                            *a -= projection * b;
+                        }
                     }
                 }
             }
             let norm = squared_norm(&row).sqrt();
             if norm > 1e-7 * initial.max(1.0) {
                 row.iter_mut().for_each(|value| *value /= norm);
-                basis.push(row);
+                basis.push(row.clone());
             }
         }
         if report_diagnostics && previous == basis.len() {
@@ -1179,15 +1261,22 @@ fn solve_continuous(
     let has_preferences = sketch.constraints.iter().any(|constraint| constraint.soft);
     let mut candidates: Vec<(Vec<f64>, f64)> = Vec::new();
     let mut best_trial = (f64::INFINITY, Vec::new());
-    let mut workspace = SolverWorkspace {
-        pinned: pins
-            .iter()
-            .filter_map(|(point, _)| point.offset(sketch))
-            .flat_map(point_pair)
-            .collect(),
-        ..Default::default()
+    let count = sketch.arc_offset(sketch.arcs.len());
+    let mut workspace = SolverWorkspace::default();
+    let fixed_edges = if pins.is_empty() {
+        Vec::new()
+    } else {
+        let active = ActiveColumns::without_pins(
+            count,
+            0..count,
+            pins.iter().filter_map(|(point, _)| point.offset(sketch)),
+        );
+        let fixed = active.fixed_hard_edges(&graph);
+        workspace.active = Some(active);
+        fixed
     };
-    for attempt in 0..if hint.is_some() { 1 } else { 8 } {
+    let attempts = if hint.is_some() { 1 } else { 8 };
+    for attempt in 0..attempts {
         let mut initial = if let Some(hint) = hint {
             let mut initial = Vec::new();
             graph.write_parameters(hint, &mut initial);
@@ -1201,25 +1290,30 @@ fn solve_continuous(
                 initial[offset + 1] = target.y / graph.scale;
             }
         }
-        let x = workspace.refine_candidate(&graph, initial, has_preferences, cancelled)?;
+        let x = if hint.is_some() && violates_fixed_edge(&graph, &fixed_edges, &initial) {
+            initial
+        } else {
+            workspace.refine_candidate(&graph, initial, has_preferences, cancelled)?
+        };
         let metrics = graph.metrics(&x, 0.0);
         let Metrics {
             hard_max: residual,
             soft_cost: cost,
             ..
         } = metrics;
-        if residual < best_trial.0 {
-            best_trial = (residual, x.clone());
-        }
         if residual > FEASIBILITY || !graph.valid_geometry(&x) {
+            if candidates.is_empty() && residual < best_trial.0 {
+                best_trial = (residual, x);
+            }
             continue;
         }
-        let underdetermined = !has_preferences && rank(&graph, &x, None, false).0 < x.len();
+        let underdetermined =
+            attempt + 1 < attempts && !has_preferences && rank(&graph, &x, None, false).0 < x.len();
         if candidates
             .iter()
-            .all(|(other, _)| other.iter().zip(&x).any(|(a, b)| (a - b).abs() > 1e-5))
+            .all(|(other, _)| !same_parameters(other, &x))
         {
-            candidates.push((x.clone(), cost));
+            candidates.push((x, cost));
         }
         if underdetermined {
             break;
@@ -1251,9 +1345,7 @@ fn solve_continuous(
             }
             let max = graph
                 .residual(&edge.constraint.relation, &best_trial.1)
-                .values
-                .into_iter()
-                .fold(0.0_f64, |max, value| max.max(value.abs()));
+                .max_abs();
             if max > FEASIBILITY {
                 diagnostics.push(diagnostic(
                     "residual",

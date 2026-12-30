@@ -2,9 +2,6 @@
 use super::*;
 use std::collections::HashSet;
 
-const BRANCH_LIMIT: usize = 8;
-const BRANCH_TOLERANCE: f64 = 1e-5;
-
 struct ParentSets(Vec<usize>);
 
 impl ParentSets {
@@ -266,19 +263,10 @@ pub(super) fn refine(
     for offset in snapped.iter().filter_map(|point| point.offset(sketch)) {
         site_columns[offset..offset + 2].fill(true);
     }
-    let parameters: Vec<_> = affected
-        .iter()
-        .enumerate()
-        .filter_map(|(i, &dirty)| dirty.then_some(i))
-        .collect();
-    if parameters.len() == affected.len() {
+    let active = ActiveColumns::new(affected.len(), (0..affected.len()).filter(|&i| affected[i]));
+    if active.parameters.len() == affected.len() {
         return None;
     }
-    let mut index = vec![usize::MAX; affected.len()];
-    for (local, &parameter) in parameters.iter().enumerate() {
-        index[parameter] = local;
-    }
-    let active = ActiveColumns { parameters, index };
     let scoped = Graph {
         sketch,
         point_vertices: graph.point_vertices,
@@ -388,7 +376,7 @@ pub(super) fn refine(
                 accept(values, &[]);
             } else if scoped.metrics(&values, 0.0).hard_max <= FEASIBILITY
                 && graph.valid_geometry(&values)
-                && !relaxed.iter().any(|seen| close_parameters(seen, &values))
+                && !relaxed.iter().any(|seen| same_parameters(seen, &values))
             {
                 relaxed.push(values);
             }
@@ -420,12 +408,6 @@ pub(super) fn refine(
     )
 }
 
-fn close_parameters(a: &[f64], b: &[f64]) -> bool {
-    a.iter()
-        .zip(b)
-        .all(|(a, b)| (a - b).abs() <= BRANCH_TOLERANCE)
-}
-
 fn push_candidate<'a>(
     graph: &Graph<'_>,
     candidates: &mut Vec<Candidate<'a>>,
@@ -438,7 +420,7 @@ fn push_candidate<'a>(
     }
     if candidates.iter().any(|existing| {
         existing.origin == candidate.origin
-            && close_parameters(&existing.parameters, &candidate.parameters)
+            && same_parameters(&existing.parameters, &candidate.parameters)
             && site_columns
                 .iter()
                 .enumerate()
@@ -470,25 +452,16 @@ fn search_sites(
     let Some((_, first)) = trials.peek() else {
         return Some(());
     };
-    let active = workspace.active.as_ref().expect("scoped lattice search");
-    // The normal matrix uses local columns, while sites are written into
-    // the full parameter vector. Every assignment pins the same columns.
-    workspace.pinned.extend(
-        search
-            .pins(graph.sketch, first)
-            .flat_map(|(offset, _)| point_pair(offset).map(|index| active.index[index])),
+    let active = workspace.active.take().expect("scoped lattice search");
+    // Each assignment pins the same coordinates. Remove those columns
+    // from both the Jacobian and the normal matrix.
+    let free = ActiveColumns::without_pins(
+        active.index.len(),
+        active.parameters.iter().copied(),
+        search.pins(graph.sketch, first).map(|(offset, _)| offset),
     );
-    let mut fixed = vec![false; active.parameters.len()];
-    for &column in &workspace.pinned {
-        fixed[column] = true;
-    }
-    let fixed_edges: Vec<_> = graph
-        .edges
-        .iter()
-        .filter(|edge| {
-            !edge.constraint.soft && edge.parameters.iter().all(|&i| fixed[active.index[i]])
-        })
-        .collect();
+    let fixed_edges = free.fixed_hard_edges(graph);
+    workspace.active = Some(free);
     let mut pins = Vec::new();
     for (hint, option) in trials {
         if cancelled() {
@@ -502,19 +475,13 @@ fn search_sites(
             trial[offset + 1] = position.y / graph.scale;
         }
         // Continuous refinement cannot fix a residual involving only pins.
-        if fixed_edges.iter().any(|edge| {
-            graph
-                .residual(&edge.constraint.relation, &trial)
-                .values
-                .iter()
-                .any(|value| value.abs() > FEASIBILITY)
-        }) {
+        if violates_fixed_edge(graph, &fixed_edges, &trial) {
             continue;
         }
         let values = workspace.refine_candidate(graph, trial, preferences, cancelled)?;
         accept(values, &pins);
     }
-    workspace.pinned.clear();
+    workspace.active = Some(active);
     Some(())
 }
 

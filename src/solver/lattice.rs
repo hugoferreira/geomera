@@ -4,7 +4,6 @@ use super::*;
 const SITES_PER_POINT: usize = 9;
 const ASSIGNMENTS_PER_SEED: usize = 16;
 const TRIAL_LIMIT: usize = 48;
-const BRANCH_LIMIT: usize = 8;
 
 struct SnapGroup {
     points: Vec<PointRef>,
@@ -246,11 +245,7 @@ pub(super) fn solve(
             };
             let unique = !candidates.iter().any(|existing| {
                 existing.sites == option.positions
-                    && existing
-                        .parameters
-                        .iter()
-                        .zip(&parameters)
-                        .all(|(a, b)| (a - b).abs() <= 1e-5)
+                    && same_parameters(&existing.parameters, &parameters)
             });
             if unique {
                 report.max_residual = Some(metrics.hard_max);
