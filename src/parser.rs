@@ -3,6 +3,10 @@ mod relations;
 
 use relations::OperandReader;
 use std::collections::HashMap;
+use syntax::{
+    Keyword as K, Symbol as S, Token,
+    Token::{Punct, Word},
+};
 
 const MAX_SOURCE_BYTES: usize = 64 * 1024;
 const MAX_PARAMETERS: usize = 96;
@@ -30,11 +34,11 @@ struct PendingLine<'a> {
 }
 
 enum PendingConstraint<'a> {
-    Statement(Vec<&'a str>),
+    Statement(Vec<Token<'a>>),
     Rigid {
         soft: bool,
         indent: Option<usize>,
-        members: Vec<(usize, Vec<&'a str>)>,
+        members: Vec<(usize, Vec<Token<'a>>)>,
     },
 }
 
@@ -53,9 +57,12 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
         return Err(syntax(line, "the sketch header must start at column 1"));
     }
     let header: Vec<_> = header.split_whitespace().collect();
-    let ["sketch", name] = header.as_slice() else {
+    let [operation, name] = header.as_slice() else {
         return Err(syntax(line, "expected 'sketch NAME'"));
     };
+    if K::parse(operation) != Some(K::Sketch) {
+        return Err(syntax(line, "expected 'sketch NAME'"));
+    }
     if !identifier(name) {
         return Err(syntax(line, "invalid sketch name"));
     }
@@ -82,7 +89,7 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
             return Err(syntax(line, "indent the sketch body with spaces"));
         }
         let body_indent = *body_indent.get_or_insert(indent);
-        let tokens = tokenize(content);
+        let tokens: Vec<_> = syntax::tokens(content).map(|(token, _)| token).collect();
         if indent < body_indent {
             return Err(syntax(line, "unexpected indentation"));
         }
@@ -110,30 +117,27 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
 
         block = None;
         let (construction, tokens) = match tokens.as_slice() {
-            ["construction", rest @ ..] => (true, rest),
+            [Word(K::Construction), rest @ ..] => (true, rest),
             tokens => (false, tokens),
         };
         match tokens {
-            ["constrain"] if !construction => block = Some(Block::Constraints { indent: None }),
-            ["render"] if !construction => block = Some(Block::Render { indent: None }),
-            ["units", unit] if !construction && !seen_units => {
-                seen_units = true;
-                sketch.units = match *unit {
-                    "mm" => Units::Mm,
-                    "cm" => Units::Cm,
-                    "m" => Units::M,
-                    "in" => Units::In,
-                    _ => return Err(syntax(line, "expected units mm, cm, m or in")),
-                };
+            [Word(K::Constrain)] if !construction => {
+                block = Some(Block::Constraints { indent: None })
             }
-            ["point", names @ ..] | ["circle", names @ ..] => {
-                let is_point = tokens[0] == "point";
+            [Word(K::Render)] if !construction => block = Some(Block::Render { indent: None }),
+            [Word(K::Units), unit] if !construction && !seen_units => {
+                seen_units = true;
+                sketch.units = Units::from_source(unit.text())
+                    .ok_or_else(|| syntax(line, "expected units mm, cm, m or in"))?;
+            }
+            [Word(K::Point), names @ ..] | [Word(K::Circle), names @ ..] => {
+                let is_point = matches!(tokens[0], Word(K::Point));
                 if names.is_empty() || names.len() % 2 == 0 {
                     return Err(syntax(line, "expected a comma-separated list of names"));
                 }
                 for (index, name) in names.iter().enumerate() {
                     if index % 2 == 1 {
-                        if *name != "," {
+                        if !matches!(name, Punct(S::Comma)) {
                             return Err(syntax(line, "expected ',' between names"));
                         }
                         continue;
@@ -154,21 +158,33 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
                     } else {
                         Entity::Circle(sketch.circles.len())
                     };
-                    declare(&mut entities, name, entity, line)?;
+                    declare(&mut entities, name.text(), entity, line)?;
                     let declarations = if is_point {
                         &mut sketch.points
                     } else {
                         &mut sketch.circles
                     };
                     declarations.push(Declaration {
-                        name: (*name).into(),
+                        name: name.text().into(),
                         construction,
                     });
                 }
             }
-            ["line", name, "=", start, operator @ ("--" | "---"), end] => {
-                declare(&mut entities, name, Entity::Line(pending_lines.len()), line)?;
-                let style = if *operator == "---" {
+            [
+                Word(K::Line),
+                name,
+                Punct(S::Equal),
+                start,
+                operator @ (Punct(S::Line) | Punct(S::DashedLine)),
+                end,
+            ] => {
+                declare(
+                    &mut entities,
+                    name.text(),
+                    Entity::Line(pending_lines.len()),
+                    line,
+                )?;
+                let style = if matches!(operator, Punct(S::DashedLine)) {
                     LineStyle::Dashed
                 } else {
                     LineStyle::Default
@@ -176,11 +192,11 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
                 pending_lines.push(PendingLine {
                     line,
                     declaration: Declaration {
-                        name: (*name).into(),
+                        name: name.text().into(),
                         construction,
                     },
-                    start,
-                    end,
+                    start: start.text(),
+                    end: end.text(),
                     style,
                 });
             }
@@ -220,7 +236,7 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
         };
         let (soft, relation) = match pending {
             PendingConstraint::Statement(tokens) => match tokens.as_slice() {
-                ["prefer", rest @ ..] => (true, reader.relation(rest)?),
+                [Word(K::Prefer), rest @ ..] => (true, reader.relation(rest)?),
                 _ => (false, reader.relation(&tokens)?),
             },
             PendingConstraint::Rigid { soft, members, .. } => (soft, reader.rigid(&members)?),
@@ -239,7 +255,7 @@ fn collect_constraint<'a>(
     base_indent: usize,
     indent: usize,
     line: usize,
-    tokens: Vec<&'a str>,
+    tokens: Vec<Token<'a>>,
 ) -> Result<(), Diagnostic> {
     match indent.cmp(&base_indent) {
         std::cmp::Ordering::Less => Err(syntax(line, "unexpected indentation")),
@@ -252,7 +268,7 @@ fn collect_constraint<'a>(
                 ));
             }
             let constraint = match tokens.as_slice() {
-                ["rigid"] | ["prefer", "rigid"] => PendingConstraint::Rigid {
+                [Word(K::Rigid)] | [Word(K::Prefer), Word(K::Rigid)] => PendingConstraint::Rigid {
                     soft: tokens.len() == 2,
                     indent: None,
                     members: Vec::new(),
@@ -293,7 +309,7 @@ fn collect_constraint<'a>(
 fn parse_render_option(
     render: &mut RenderOptions,
     line: usize,
-    tokens: &[&str],
+    tokens: &[Token<'_>],
 ) -> Result<(), Diagnostic> {
     let [option, value] = tokens else {
         return Err(syntax(
@@ -301,14 +317,14 @@ fn parse_render_option(
             "expected 'dimensions on|off' or 'construction on|off'",
         ));
     };
-    let on = match *value {
-        "on" => true,
-        "off" => false,
+    let on = match value {
+        Word(K::On) => true,
+        Word(K::Off) => false,
         _ => return Err(syntax(line, "expected 'on' or 'off'")),
     };
-    match *option {
-        "dimensions" => render.dimensions = on,
-        "construction" => render.construction = on,
+    match option {
+        Word(K::Dimensions) => render.dimensions = on,
+        Word(K::Construction) => render.construction = on,
         _ => return Err(syntax(line, "unknown render option")),
     }
     Ok(())
@@ -355,35 +371,5 @@ fn point(entities: &HashMap<String, Entity>, name: &str, line: usize) -> Result<
             line,
             format!("expected a declared point named '{name}'"),
         )),
-    }
-}
-
-fn tokenize(mut text: &str) -> Vec<&str> {
-    fn punctuation(text: &str) -> usize {
-        if text.starts_with("---") {
-            3
-        } else if text.starts_with("--") || text.starts_with(">=") {
-            2
-        } else {
-            usize::from(text.starts_with([',', '(', ')', '=']))
-        }
-    }
-    let mut tokens = Vec::new();
-    loop {
-        text = text.trim_start();
-        if text.is_empty() {
-            return tokens;
-        }
-        let length = match punctuation(text) {
-            0 => text
-                .char_indices()
-                .skip(1)
-                .find(|&(index, char)| char.is_whitespace() || punctuation(&text[index..]) != 0)
-                .map_or(text.len(), |(index, _)| index),
-            length => length,
-        };
-        let (token, rest) = text.split_at(length);
-        tokens.push(token);
-        text = rest;
     }
 }

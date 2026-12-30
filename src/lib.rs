@@ -5,6 +5,7 @@ mod planar;
 
 use planar::Planar;
 mod solver;
+mod syntax;
 mod topology;
 
 use serde::Serialize;
@@ -13,6 +14,7 @@ use std::fmt;
 pub use export::{dimensions, render_dxf, render_svg, view_bounds, visible_isolated_point};
 pub use parser::parse;
 pub use solver::solve;
+pub use syntax::{SourceHighlight, source_highlights};
 
 pub const BRACKET: &str = include_str!("../examples/bracket.geom");
 
@@ -75,14 +77,26 @@ pub enum Units {
     In,
 }
 
-impl fmt::Display for Units {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
+impl Units {
+    fn spelling(self) -> &'static str {
+        match self {
             Self::Mm => "mm",
             Self::Cm => "cm",
             Self::M => "m",
             Self::In => "in",
-        })
+        }
+    }
+
+    fn from_source(text: &str) -> Option<Self> {
+        [Self::Mm, Self::Cm, Self::M, Self::In]
+            .into_iter()
+            .find(|unit| unit.spelling() == text)
+    }
+}
+
+impl fmt::Display for Units {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.spelling())
     }
 }
 
