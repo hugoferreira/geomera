@@ -19,7 +19,36 @@ timings cover the named operation. They do not measure input-to-display latency.
 Releasing a dragged point reuses the accepted draft result when it matches the
 committed source. A regression test checks that release schedules no second
 preview job in that case. A stationary hold creates no draft. The source
-highlight cache retains up to 512 lines and 128 KiB of source text.
+highlight cache retains up to 512 lines and 128 KiB of source text, plus
+highlight runs and cache metadata.
+
+## Syntax highlighting and completion
+
+Compared with `1b25530` on ARM64 macOS. These are medians of five runs
+with Geomera compiled at optimization level 3. Each highlighting workload
+uses a 1,100-line mixed sketch corpus and a 48-line viewport. The completion
+comparison also compiles egui-pop-editors at level 3 and queries four
+prefixes in a 900-declaration sketch.
+
+| Workload | Before | After |
+| --- | ---: | ---: |
+| Tokenize and classify 330,000 lines | 165.8 ms | 70.1 ms |
+| Highlight 25,000 cached redraws | 38.9 ms | 19.9 ms |
+| Highlight 24,000 scrolling viewports | 121.9 ms | 57.4 ms |
+| Highlight 20,000 redraws with one edit every four frames | 53.4 ms | 33.2 ms |
+| Rank 1,600 completion requests | 1,103.8 ms | 216.8 ms |
+
+macOS `sample` showed allocation and resizing in the old token buffers.
+Typical lines now use inline token, span, and run storage. The lexer scans
+ASCII identifiers and punctuation as bytes and handles Unicode spacing
+without changing byte spans. A row cache compares visible line text
+directly, with two generations of content-keyed runs for scrolling and
+row shifts. Completion filters words before allocating and ranking the
+matches. Both builds returned the same number of suggestions per run.
+
+Instruments' CPU Counters template captured identical fixed-work runs of
+both highlighters. The table reports wall time from the separate timing
+probe. It excludes layout, GPU rendering, and background solving.
 
 ## Metadata edits
 

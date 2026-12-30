@@ -1,5 +1,6 @@
 //! Lexical spellings shared by the sketch parser and editor.
 use crate::grid::{HEXAGONAL, SQUARE, TRIANGULAR};
+use smallvec::SmallVec;
 use std::ops::Range;
 
 macro_rules! spellings {
@@ -17,7 +18,7 @@ macro_rules! spellings {
                 }
             }
 
-            fn spelling(self) -> &'static str {
+            const fn spelling(self) -> &'static str {
                 match self {
                     $(Self::$variant => $text,)+
                 }
@@ -306,7 +307,7 @@ spellings!(Symbol {
     Add => "+",
     Subtract => "-",
     Multiply => "*",
-});
+}; ALL);
 
 spellings!(Property {
     Start => "start",
@@ -349,13 +350,30 @@ impl<'a> Token<'a> {
 }
 
 impl Symbol {
+    const fn prefix_len(bytes: &[u8]) -> usize {
+        match bytes {
+            [b'-', b'-', b'-', ..] => 3,
+            [b'-', b'-', ..] | [b'>', b'=', ..] => 2,
+            [b'=' | b'-' | b'(' | b')' | b',' | b'+' | b'*', ..] => 1,
+            _ => 0,
+        }
+    }
+
     fn prefix(text: &str) -> Option<(Self, usize)> {
-        [3, 2, 1].into_iter().find_map(|len| {
-            let symbol = Self::parse(text.get(..len)?)?;
-            Some((symbol, len))
-        })
+        let len = Self::prefix_len(text.as_bytes());
+        Some((Self::parse(&text[..len])?, len))
     }
 }
+
+// Any new operator must make it through the byte dispatch before spelling lookup.
+const _: () = {
+    let mut index = 0;
+    while index < Symbol::ALL.len() {
+        let spelling = Symbol::ALL[index].spelling().as_bytes();
+        assert!(Symbol::prefix_len(spelling) == spelling.len());
+        index += 1;
+    }
+};
 
 fn number_prefix(text: &str, allow_sign: bool) -> Option<usize> {
     let bytes = text.as_bytes();
@@ -386,19 +404,57 @@ fn number_prefix(text: &str, allow_sign: bool) -> Option<usize> {
     Some(end)
 }
 
+fn ascii_space(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t'..=b'\r')
+}
+
+fn trim_space(text: &str) -> &str {
+    let bytes = text.as_bytes();
+    let skip = bytes.iter().take_while(|&&byte| ascii_space(byte)).count();
+    let text = &text[skip..];
+    if bytes.get(skip).is_some_and(|byte| !byte.is_ascii()) {
+        text.trim_start()
+    } else {
+        text
+    }
+}
+
+fn word_len(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    let mut end = 0;
+    while let Some(&byte) = bytes.get(end) {
+        if byte.is_ascii() {
+            if end != 0 && (ascii_space(byte) || Symbol::prefix_len(&bytes[end..]) != 0) {
+                break;
+            }
+            end += 1;
+        } else {
+            // `end` advances by complete Unicode scalar values.
+            let ch = text[end..].chars().next().expect("remaining token text");
+            if ch.is_whitespace() {
+                break;
+            }
+            end += ch.len_utf8();
+        }
+    }
+    end
+}
+
 pub(super) fn tokens(mut text: &str) -> impl Iterator<Item = (Token<'_>, Range<usize>)> {
     let total = text.len();
-    text = text.trim_start();
+    text = trim_space(text);
     let first = total - text.len();
     let mut allow_sign = true;
     let mut after_close = false;
     std::iter::from_fn(move || {
-        text = text.trim_start();
+        text = trim_space(text);
         if text.is_empty() {
             return None;
         }
         let start = total - text.len();
-        if let Some(len) = number_prefix(text, allow_sign) {
+        if matches!(text.as_bytes()[0], b'0'..=b'9' | b'.' | b'+' | b'-')
+            && let Some(len) = number_prefix(text, allow_sign)
+        {
             let (number, rest) = text.split_at(len);
             text = rest;
             allow_sign = false;
@@ -415,14 +471,13 @@ pub(super) fn tokens(mut text: &str) -> impl Iterator<Item = (Token<'_>, Range<u
             after_close = symbol == Symbol::Close;
             return Some((Token::Punct(symbol), start..start + len));
         }
-        let len = text
-            .char_indices()
-            .skip(1)
-            .find(|&(index, ch)| ch.is_whitespace() || Symbol::prefix(&text[index..]).is_some())
-            .map_or(text.len(), |(index, _)| index);
+        let len = word_len(text);
         let (spelling, rest) = text.split_at(len);
         text = rest;
-        let token = Keyword::parse(spelling)
+        let token = spelling.as_bytes()[0]
+            .is_ascii_lowercase()
+            .then(|| Keyword::parse(spelling))
+            .flatten()
             .map(Token::Word)
             .unwrap_or(Token::Text(spelling));
         allow_sign = start == first && token == Token::Word(Keyword::Grid)
@@ -430,6 +485,13 @@ pub(super) fn tokens(mut text: &str) -> impl Iterator<Item = (Token<'_>, Range<u
         after_close = false;
         Some((token, start..start + len))
     })
+}
+
+type LineTokens<'a> = SmallVec<[Token<'a>; 16]>;
+type TokenSpans = SmallVec<[Range<usize>; 16]>;
+
+fn line_tokens(line: &str) -> (LineTokens<'_>, TokenSpans) {
+    tokens(line).unzip()
 }
 
 /// The byte range and kind of a source highlight in a single sketch line.
@@ -464,11 +526,15 @@ pub fn source_properties() -> impl Iterator<Item = &'static str> {
 /// Find keyword help using the same source roles as syntax highlighting.
 pub fn source_keyword_help(line: &str, byte: usize) -> Option<SourceKeywordHelp> {
     let code = line.split('#').next().unwrap_or_default();
-    let (parts, spans): (Vec<_>, Vec<_>) = tokens(code).unzip();
-    if let Some((keyword, bytes)) = keyword_spans(&parts, &spans)
+    let (parts, spans) = line_tokens(code);
+    if let Some(index) = keyword_indices(&parts)
         .into_iter()
-        .find(|(_, bytes)| bytes.contains(&byte))
+        .find(|&index| spans[index].contains(&byte))
     {
+        let Token::Word(keyword) = parts[index] else {
+            unreachable!("keyword indices only contain word tokens");
+        };
+        let bytes = spans[index].clone();
         let (example, description) = match (parts.first(), keyword) {
             (Some(Token::Word(Keyword::Hatch)), Keyword::Angle) => (
                 "hatch Wall angle 45 spacing 2",
@@ -548,8 +614,8 @@ pub fn source_highlights(line: &str) -> impl Iterator<Item = SourceHighlight> {
     let (code, comment) = line
         .split_once('#')
         .map_or((line, None), |(code, _)| (code, Some(code.len())));
-    let (parts, spans): (Vec<_>, Vec<_>) = tokens(code).unzip();
-    let keywords = keyword_spans(&parts, &spans);
+    let (parts, spans) = line_tokens(code);
+    let keywords = keyword_indices(&parts);
     let head = usize::from(
         matches!(parts.first(), Some(Token::Word(K::Construction)))
             && !matches!(parts.get(1), Some(Token::Punct(Symbol::Equal))),
@@ -565,20 +631,24 @@ pub fn source_highlights(line: &str) -> impl Iterator<Item = SourceHighlight> {
         .enumerate()
         .filter_map(move |(index, (token, bytes))| {
             let spelling = token.text();
-            if keywords.iter().any(|(_, range)| *range == bytes) {
+            if keywords.contains(&index) {
                 Some(SourceHighlight::Keyword(bytes))
             } else if (declares_many && index > head || declares_one && index == head + 1)
                 && !matches!(token, Token::Punct(_))
             {
                 Some(SourceHighlight::Declaration(bytes))
-            } else if spelling.parse::<f64>().is_ok_and(f64::is_finite) {
+            } else if matches!(token, Token::Punct(_)) {
+                Some(SourceHighlight::Operator(bytes))
+            } else if matches!(
+                spelling.as_bytes().first(),
+                Some(b'0'..=b'9' | b'.' | b'+' | b'-')
+            ) && spelling.parse::<f64>().is_ok_and(f64::is_finite)
+            {
                 Some(SourceHighlight::Number(bytes))
             } else if let Some((name, _)) = Property::split(spelling) {
                 Some(SourceHighlight::Property(
                     bytes.start + name.len() + 1..bytes.end,
                 ))
-            } else if matches!(token, Token::Punct(_)) {
-                Some(SourceHighlight::Operator(bytes))
             } else {
                 None
             }
@@ -586,14 +656,14 @@ pub fn source_highlights(line: &str) -> impl Iterator<Item = SourceHighlight> {
         .chain(comment.map(|start| SourceHighlight::Comment(start..line.len())))
 }
 
-fn keyword_spans(tokens: &[Token<'_>], spans: &[Range<usize>]) -> Vec<(Keyword, Range<usize>)> {
+fn keyword_indices(tokens: &[Token<'_>]) -> SmallVec<[usize; 8]> {
     use Keyword as K;
     use Token::{Punct, Word};
 
-    let mut marked = Vec::new();
+    let mut marked = SmallVec::new();
     let mut mark = |index: usize| {
-        if let Some(&Word(keyword)) = tokens.get(index) {
-            marked.push((keyword, spans[index].clone()));
+        if matches!(tokens.get(index), Some(Word(_))) {
+            marked.push(index);
         }
     };
     let start = usize::from(
@@ -773,6 +843,25 @@ fn contact_modifiers(tokens: &[Token<'_>], mark: &mut impl FnMut(usize)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lexer_preserves_unicode_whitespace_and_byte_spans() {
+        let line = "\u{000b}\u{2003}length\u{00a0}αβ>=-2.5e-3";
+        let spellings: Vec<_> = tokens(line)
+            .map(|(token, bytes)| (token, &line[bytes]))
+            .collect();
+        assert_eq!(
+            spellings,
+            [
+                (Token::Word(Keyword::Length), "length"),
+                (Token::Text("αβ"), "αβ"),
+                (Token::Punct(Symbol::AtLeast), ">="),
+                (Token::Text("-2.5e-3"), "-2.5e-3"),
+            ]
+        );
+        assert_eq!(word_len("A>B=C"), 3);
+        assert_eq!(word_len("A\u{2003}B"), 1);
+    }
 
     #[test]
     fn highlights_keywords_and_comments_without_reserving_point_names() {

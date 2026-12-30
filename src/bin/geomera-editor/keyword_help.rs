@@ -1,10 +1,13 @@
 use eframe::egui::Context;
 use egui_pop_editors::assist::{
-    AssistProvider, CompletionItem, Hover, ItemKind, Reply, Request, Trigger, WordCompletion,
-    reply_here,
+    AssistProvider, CompletionItem, Hover, ItemKind, Reply, Request, Trigger,
 };
 use egui_pop_editors::buffer::{Pos, Span, byte_at};
 use geomera::{GridShape, Units, source_keywords, source_properties};
+use std::collections::HashMap;
+
+const WORD_REACH: usize = 5000;
+const WORD_LIMIT: usize = 50;
 
 pub(super) struct KeywordHelp {
     ctx: Context,
@@ -86,21 +89,57 @@ pub(super) fn completions(request: &Request) -> Vec<CompletionItem> {
     }
 
     let mut items = language_items(source_keywords(), prefix, ItemKind::Keyword);
-    let (words, reply) = reply_here(request);
-    WordCompletion::default().complete(request, reply);
-    items.extend(
-        words
-            .take()
-            .into_iter()
-            .flatten()
-            .filter(|item| !source_keywords().any(|keyword| keyword == item.label)),
-    );
+    items.extend(document_words(request, prefix));
     items
 }
 
+fn document_words(request: &Request, prefix: &str) -> Vec<CompletionItem> {
+    let from = request.at.line.saturating_sub(WORD_REACH);
+    let text = request.state.lines(from, request.at.line + WORD_REACH);
+    // Keep borrowed matches only. Building an index of the whole document and
+    // then throwing away nonmatching words is costly on each keystroke.
+    let mut nearest = HashMap::<&str, usize>::new();
+    let lower = prefix.to_lowercase();
+    for (offset, line) in text.split('\n').enumerate() {
+        let distance = (from + offset).abs_diff(request.at.line);
+        for word in line.split(|ch| !word_char(ch)) {
+            if word.len() < 3 || word == prefix || word.as_bytes()[0].is_ascii_digit() {
+                continue;
+            }
+            let matches = if prefix.is_ascii() && word.is_ascii() {
+                word.get(..prefix.len())
+                    .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+            } else {
+                word.chars().count() >= 3 && word.to_lowercase().starts_with(&lower)
+            };
+            if matches {
+                let slot = nearest.entry(word).or_insert(distance);
+                *slot = (*slot).min(distance);
+            }
+        }
+    }
+    let mut ranked: Vec<_> = nearest
+        .into_iter()
+        .map(|(word, distance)| (distance, word))
+        .collect();
+    if ranked.len() > WORD_LIMIT {
+        ranked.select_nth_unstable(WORD_LIMIT);
+        ranked.truncate(WORD_LIMIT);
+    }
+    ranked.sort_unstable();
+    ranked
+        .into_iter()
+        .filter(|(_, word)| !source_keywords().any(|keyword| keyword == *word))
+        .map(|(_, word)| CompletionItem::new(word))
+        .collect()
+}
+
 fn word_start(text: &str) -> usize {
-    text.trim_end_matches(|ch: char| ch.is_alphanumeric() || ch == '_')
-        .len()
+    text.trim_end_matches(word_char).len()
+}
+
+fn word_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
 }
 
 fn language_items(
@@ -180,6 +219,16 @@ mod tests {
         );
         let labels: Vec<&str> = items.iter().map(|item| item.label.as_str()).collect();
         assert_eq!(labels, ["parallel", "panel"]);
+    }
+
+    #[test]
+    fn document_completion_is_case_insensitive_and_ranks_nearest_unique_words() {
+        let items = complete(
+            "sketch demo\n    point BeamFar, BeamNear\n    point BeamNear, BeamA\n    BEA",
+            Trigger::Typing,
+        );
+        let labels: Vec<_> = items.iter().map(|item| item.label.as_str()).collect();
+        assert_eq!(labels, ["BeamA", "BeamNear", "BeamFar"]);
     }
 
     #[test]
