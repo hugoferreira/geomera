@@ -91,6 +91,7 @@ pub(super) enum Property {
     Radius,
     Diameter,
     Sweep,
+    Support,
     X,
     Y,
 }
@@ -109,6 +110,7 @@ impl Property {
             RADIUS => Self::Radius,
             "diameter" => Self::Diameter,
             "sweep" => Self::Sweep,
+            "support" => Self::Support,
             "x" => Self::X,
             "y" => Self::Y,
             _ => return None,

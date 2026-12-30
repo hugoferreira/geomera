@@ -107,7 +107,7 @@ fn arc_incidence_distinguishes_a_bounded_arc_from_its_support() {
             .geometry
             .is_none()
     );
-    let geometry = feasible(&format!("{setup}    on P supporting Cap"));
+    let geometry = feasible(&format!("{setup}    on P Cap.support"));
     close(geometry.arcs[0].radius, 4.0);
     let endpoint = setup.replace("P = (-4, 0)", "P = (4, 0)");
     assert!(
@@ -182,7 +182,7 @@ fn arc_symmetry_concentricity_and_clearance_use_selected_branches() {
             .geometry
             .is_none()
     );
-    let supported = format!("{setup}    gap supporting Baseline Lower right = 2");
+    let supported = format!("{setup}    gap Baseline Lower.support right = 2");
     assert!(solve_source(&supported).status.is_feasible());
     let incompatible = setup.replace("around Q clockwise", "around Q");
     assert_eq!(parse(&incompatible).unwrap_err().line, Some(12));
@@ -200,10 +200,65 @@ fn concentric_gap_requires_a_shared_ray_for_bounded_arcs() {
 ";
     let blocked = format!("{setup}    gap Outer Inner internal = 2");
     assert!(solve_source(&blocked).geometry.is_none());
-    let supported = format!("{setup}    gap supporting Outer Inner internal = 2");
-    assert!(solve_source(&supported).status.is_feasible());
+    for relation in [
+        "gap Outer.support Inner internal = 2",
+        "gap Outer Inner.support internal = 2",
+        "gap Outer.support Inner.support internal = 2",
+        "gap supporting Outer Inner internal = 2",
+    ] {
+        assert!(
+            solve_source(&format!("{setup}    {relation}"))
+                .status
+                .is_feasible()
+        );
+    }
     let shared_endpoint = blocked.replace("(-2, 0) -- (0, -2)", "(0, 2) -- (-2, 0)");
     assert!(solve_source(&shared_endpoint).status.is_feasible());
+}
+
+#[test]
+fn ambiguous_legacy_support_is_rejected_instead_of_rebound() {
+    let source = "sketch qualifiers
+  point A, B, C, D, O
+  line right = A -- B
+  arc Cap = C -- D around O
+  constrain
+    gap supporting Cap right = 3";
+    assert!(parse(source).is_ok());
+    let with_name = source.replace("  arc Cap", "  line supporting = A -- B\n  arc Cap");
+    let error = parse(&with_name).unwrap_err();
+    assert!(error.message.contains("ambiguous 'supporting'"));
+    let explicit = with_name.replace("supporting Cap right", "Cap.support right");
+    assert!(parse(&explicit).is_ok());
+}
+
+#[test]
+fn tangency_extends_only_the_operands_marked_support() {
+    let source = "sketch support
+  point A, B, C, D, O
+  line Base = A -- B
+  arc Cap = C -- D around O
+  constrain
+    fix Base = (1, -2) -- (3, -2)
+    fix Cap = (2, 0) -- (0, 2) around (0, 0)
+";
+    for relation in ["tangent Base.support Cap", "tangent Base Cap.support"] {
+        assert!(
+            !solve_source(&format!("{source}    {relation}"))
+                .status
+                .is_feasible()
+        );
+    }
+    for relation in [
+        "tangent Base.support Cap.support",
+        "tangent supporting Base Cap",
+    ] {
+        assert!(
+            solve_source(&format!("{source}    {relation}"))
+                .status
+                .is_feasible()
+        );
+    }
 }
 
 #[test]

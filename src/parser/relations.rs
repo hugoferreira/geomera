@@ -96,6 +96,13 @@ impl OperandReader<'_> {
     }
 
     fn locus(&self, name: &str) -> Result<Locus, Diagnostic> {
+        if let Some((name, Property::Support)) = Property::split(name) {
+            return match self.entities.get(name) {
+                Some(Entity::Line(index)) => Ok(Locus::Line(*index)),
+                Some(Entity::Arc(index)) => Ok(Locus::SupportingArc(*index)),
+                _ => Err(self.error("'.support' requires a declared line or arc")),
+            };
+        }
         match self.entities.get(name) {
             Some(Entity::Line(index)) => Ok(Locus::Segment(*index)),
             Some(Entity::Circle(index)) => Ok(Locus::Circle(*index)),
@@ -313,104 +320,124 @@ impl OperandReader<'_> {
         Ok(Relation::Planar(relation))
     }
 
-    fn gap(&self, operands: &[Token<'_>]) -> Result<Gap, Diagnostic> {
-        if let [keyword @ Word(K::Supporting), rest @ ..] = operands {
-            if self.entities.contains_key(keyword.text())
-                && let Ok(pair) = self.gap_pair(operands, false)
-            {
-                return Ok(pair);
-            }
-            return self.gap_pair(rest, true);
+    fn contact_pair(
+        &self,
+        operands: &[Token<'_>],
+        tangent: bool,
+    ) -> Result<(Gap, bool), Diagnostic> {
+        let plain = self.pair(operands, tangent, false);
+        let [Word(K::Supporting), rest @ ..] = operands else {
+            return plain;
+        };
+        let legacy = self.pair(rest, tangent, true);
+        match (plain, legacy) {
+            (Ok(_), Ok(_)) => Err(self
+                .error("ambiguous 'supporting' qualifier; use '.support' on the intended operand")),
+            (Ok(pair), _) | (_, Ok(pair)) => Ok(pair),
+            (_, Err(error)) => Err(error),
         }
-        self.gap_pair(operands, false)
     }
 
-    fn gap_pair(&self, operands: &[Token<'_>], supporting: bool) -> Result<Gap, Diagnostic> {
+    fn pair(
+        &self,
+        operands: &[Token<'_>],
+        tangent: bool,
+        legacy_support: bool,
+    ) -> Result<(Gap, bool), Diagnostic> {
         let [a, b, modifiers @ ..] = operands else {
             return Err(self.error("expected two lines, circles or arcs"));
         };
-        let a_name = a.text();
-        let b_name = b.text();
-        let a_curve = self.curve(a_name);
-        let b_curve = self.curve(b_name);
-        let branches = || match modifiers {
-            [Word(K::External)] => Ok(CircleBranch::External),
-            [Word(K::Internal)] => Ok(CircleBranch::Internal),
-            _ => Err(self.error("expected 'external' or 'internal' between round curves")),
-        };
-        let segment = |name| match self.entities.get(name) {
-            Some(Entity::Line(index)) => Some(*index),
+        let (a, b) = (self.locus(a.text())?, self.locus(b.text())?);
+        let line = |locus| match locus {
+            Locus::Line(index) => Some((index, false)),
+            Locus::Segment(index) => Some((index, !legacy_support)),
             _ => None,
         };
-        let a_line = segment(a_name);
-        let b_line = segment(b_name);
-        if let Some((first, second)) = a_line.zip(b_line)
+        let round = |locus| match locus {
+            Locus::Circle(index) => Some(RoundCurve::Circle(index)),
+            Locus::Arc(index) => Some(RoundCurve::Arc(index)),
+            Locus::SupportingArc(index) => Some(RoundCurve::SupportingArc(index)),
+            _ => None,
+        };
+        if let Some(((first, _), (second, _))) = line(a).zip(line(b))
             && modifiers.is_empty()
-            && !supporting
+            && !legacy_support
         {
-            return Ok(Gap::Lines { first, second });
+            if tangent {
+                return Err(self.error("use 'collinear' for two lines"));
+            }
+            return Ok((Gap::Lines { first, second }, false));
         }
-        if let Some((line, curve)) = a_line.zip(b_curve).or_else(|| b_line.zip(a_curve)) {
+        if let Some(((line, bounded), curve)) =
+            line(a).zip(round(b)).or_else(|| line(b).zip(round(a)))
+        {
             let side = match modifiers {
                 [] => Side::Either,
                 [Word(K::Left)] => Side::Left,
                 [Word(K::Right)] => Side::Right,
                 _ => return Err(self.error("expected optional 'left' or 'right'")),
             };
-            return match curve {
-                RoundCurve::Circle(circle) if !supporting => {
-                    Ok(Gap::LineCircle { line, circle, side })
+            let pair = match curve {
+                RoundCurve::Circle(circle) if !legacy_support || tangent => {
+                    Gap::LineCircle { line, circle, side }
                 }
-                RoundCurve::Arc(arc) => Ok(Gap::LineArc {
+                RoundCurve::Arc(arc) => Gap::LineArc {
                     line,
                     arc,
                     side,
-                    supporting,
-                }),
-                _ => Err(self.error("'supporting' gap requires an arc")),
+                    supporting: legacy_support,
+                },
+                RoundCurve::SupportingArc(arc) => Gap::LineArc {
+                    line,
+                    arc,
+                    side,
+                    supporting: true,
+                },
+                _ => return Err(self.error("'supporting' gap requires an arc")),
             };
+            return Ok((pair, bounded));
         }
-        if let Some((first, second)) = a_curve.zip(b_curve).filter(|(a, b)| a != b) {
-            let branch = branches()?;
-            return match (first, second) {
-                (RoundCurve::Circle(first), RoundCurve::Circle(second)) if !supporting => {
-                    Ok(Gap::Circles {
+        if let Some((first, second)) = round(a).zip(round(b))
+            && first.supporting() != second.supporting()
+        {
+            let branch = match modifiers {
+                [Word(K::External)] => CircleBranch::External,
+                [Word(K::Internal)] => CircleBranch::Internal,
+                _ => {
+                    return Err(
+                        self.error("expected 'external' or 'internal' between round curves")
+                    );
+                }
+            };
+            let pair = match (first, second) {
+                (RoundCurve::Circle(first), RoundCurve::Circle(second)) if !legacy_support => {
+                    Gap::Circles {
                         first,
                         second,
                         branch,
-                    })
+                    }
                 }
                 (RoundCurve::Circle(_), RoundCurve::Circle(_)) => {
-                    Err(self.error("'supporting' gap requires an arc"))
+                    return Err(self.error("'supporting' requires a line or arc"));
                 }
-                _ => Ok(Gap::Curves {
+                _ => Gap::Curves {
                     first,
                     second,
                     branch,
-                    supporting,
-                }),
+                    supporting: legacy_support,
+                },
             };
+            return Ok((pair, !legacy_support));
         }
         Err(self.error("expected a compatible pair of distinct lines, circles or arcs"))
     }
 
     fn tangent(&self, operands: &[Token<'_>]) -> Result<Planar, Diagnostic> {
-        let (operands, bounded) = match operands {
-            [Word(K::Supporting), rest @ ..] => (rest, false),
-            tokens => (tokens, true),
-        };
         let (operands, contact) = match operands {
             [rest @ .., Word(K::At), point] => (rest, Some(self.point_ref(point.text())?)),
             tokens => (tokens, None),
         };
-        let pair = self.gap_pair(operands, false)?;
-        match pair {
-            Gap::Lines { .. } => return Err(self.error("use 'collinear' for two lines")),
-            Gap::Circles { .. } if !bounded => {
-                return Err(self.error("'supporting' requires a line or arc"));
-            }
-            _ => {}
-        }
+        let (pair, bounded) = self.contact_pair(operands, true)?;
         Ok(Planar::Tangent {
             pair,
             contact,
@@ -582,7 +609,7 @@ impl OperandReader<'_> {
                         return Err(self.error("expected a numeric gap"));
                     };
                     return Ok(Relation::Planar(Planar::Gap(
-                        self.gap(&lhs[1..])?,
+                        self.contact_pair(&lhs[1..], false)?.0,
                         self.number(value.text())?,
                     )));
                 }

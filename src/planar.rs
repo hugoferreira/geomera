@@ -141,13 +141,23 @@ pub(super) enum Gap {
 pub(super) enum RoundCurve {
     Circle(usize),
     Arc(usize),
+    SupportingArc(usize),
 }
 
 impl RoundCurve {
     pub(super) fn center(self, sketch: &Sketch) -> PointRef {
         match self {
             Self::Circle(index) => PointRef::Center(index),
-            Self::Arc(index) => PointRef::Point(sketch.arcs[index].center),
+            Self::Arc(index) | Self::SupportingArc(index) => {
+                PointRef::Point(sketch.arcs[index].center)
+            }
+        }
+    }
+
+    pub(super) fn supporting(self) -> Self {
+        match self {
+            Self::Arc(index) => Self::SupportingArc(index),
+            _ => self,
         }
     }
 }
@@ -168,8 +178,12 @@ impl Gap {
                 first,
                 second,
                 branch,
-                ..
-            } => Some((first, second, branch)),
+                supporting,
+            } => Some(if supporting {
+                (first.supporting(), second.supporting(), branch)
+            } else {
+                (first, second, branch)
+            }),
             _ => None,
         }
     }
@@ -180,23 +194,21 @@ impl Gap {
                 Some((line, RoundCurve::Circle(circle), side))
             }
             Self::LineArc {
-                line, arc, side, ..
-            } => Some((line, RoundCurve::Arc(arc), side)),
+                line,
+                arc,
+                side,
+                supporting,
+            } => Some((
+                line,
+                if supporting {
+                    RoundCurve::SupportingArc(arc)
+                } else {
+                    RoundCurve::Arc(arc)
+                },
+                side,
+            )),
             _ => None,
         }
-    }
-
-    fn bounded_arc(self) -> bool {
-        matches!(
-            self,
-            Self::LineArc {
-                supporting: false,
-                ..
-            } | Self::Curves {
-                supporting: false,
-                ..
-            }
-        )
     }
 }
 
@@ -408,9 +420,7 @@ impl Planar {
                 if let Some((first, second, CircleBranch::Internal)) = gap.round_pair() {
                     bounds.push((state.curve(first).1 - state.curve(second).1).min(0.0));
                 }
-                if gap.bounded_arc() {
-                    bounds.extend(contact.arc_bounds(state));
-                }
+                bounds.extend(contact.arc_bounds(state));
                 rows[0] -= value / state.scale;
                 return Residuals::equalities(rows).with_bounds(bounds);
             }
@@ -547,7 +557,7 @@ impl Contact {
 
     fn arc_bounds(self, state: &Evaluation<'_>) -> impl Iterator<Item = f64> {
         let bound = |curve, radial| match curve {
-            RoundCurve::Circle(_) => None,
+            RoundCurve::Circle(_) | RoundCurve::SupportingArc(_) => None,
             RoundCurve::Arc(index) => Some(state.arc(index).outside(radial)),
         };
         match self {
@@ -592,7 +602,7 @@ impl Evaluation<'_> {
     fn curve(&self, curve: RoundCurve) -> (Position, f64) {
         match curve {
             RoundCurve::Circle(index) => (self.point(PointRef::Center(index)), self.radius(index)),
-            RoundCurve::Arc(index) => {
+            RoundCurve::Arc(index) | RoundCurve::SupportingArc(index) => {
                 let arc = self.arc(index);
                 (arc.center, arc.radius())
             }
@@ -761,11 +771,11 @@ impl Evaluation<'_> {
         };
         let first = match first {
             RoundCurve::Arc(index) => Some(self.arc(index)),
-            RoundCurve::Circle(_) => None,
+            RoundCurve::Circle(_) | RoundCurve::SupportingArc(_) => None,
         };
         let second = match second {
             RoundCurve::Arc(index) => Some(self.arc(index)),
-            RoundCurve::Circle(_) => None,
+            RoundCurve::Circle(_) | RoundCurve::SupportingArc(_) => None,
         };
         // In a coincident-center branch the clearance has no preferred radial direction.
         // If both intervals overlap, at least one endpoint direction is shared.
@@ -794,11 +804,8 @@ impl Evaluation<'_> {
             rows.extend([delta.x, delta.y]);
         }
         let residual = Residuals::equalities(rows);
-        if !bounded {
-            return residual;
-        }
         let line_bounds = match witness {
-            Contact::Line { along, length, .. } => {
+            Contact::Line { along, length, .. } if bounded => {
                 Some([along.min(0.0), (along - length).max(0.0)])
             }
             _ => None,

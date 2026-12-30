@@ -71,10 +71,10 @@ name has not been declared. `A = origin` always fixes `A` at `(0, 0)`.
 | `H.center = Cap.center` | Give the circle and arc the same center. |
 | `M = midpoint(AB.start, AB.end)` | Place a point reference halfway between two point references. |
 | `M = midpoint(Cap)` | Place `M` halfway along the arc's sweep. |
-| `on P supporting AB` | Place `P` on the infinite supporting line of `AB`. |
+| `on P AB.support` | Place `P` on the infinite supporting line of `AB`. |
 | `on P AB` | Place `P` between the endpoints of `AB`, including the endpoints. |
 | `on P H` | Place `P` on the circumference. |
-| `on P Cap` or `on P supporting Cap` | Place `P` on the bounded arc or anywhere on its supporting circle. Arc endpoints belong to the bounded arc. |
+| `on P Cap` or `on P Cap.support` | Place `P` on the bounded arc or anywhere on its supporting circle. Arc endpoints belong to the bounded arc. |
 | `on P x_axis` or `on P y_axis` | Place `P` on a sketch axis. Two `on` constraints can locate an intersection. |
 | `horizontal A B` or `vertical A B` | Give two point references equal Y or X coordinates. |
 | `P.x = 5` or `P.y = -3` | Fix one coordinate relative to the origin. |
@@ -112,18 +112,23 @@ With one direction, the first direction is the sketch's positive X axis.
 | `angle AB Cap at P = 90` | Put `P` on both entities and set the directed angle between their tangents there. The arc tangent follows its declared sweep. A circle's tangent is counterclockwise. A line refers to its bounded segment. |
 | `tangent AB H` | Make a circle tangent to a line segment on either side. |
 | `tangent AB H left at P` | Require the circle center on the left of AB and name the contact point. `right` selects the opposite side. Both qualifiers are optional. |
-| `tangent supporting AB H` | Allow contact anywhere on the supporting line. |
+| `tangent AB.support H` | Allow contact anywhere on the supporting line. |
 | `tangent Cap H external` or `tangent Cap H internal` | Select round-curve contact with center distance equal to the radii sum or difference. For internal contact, the first supporting circle encloses the second. Use `at Cap.start` or `at P` for a specific contact point. |
 | `gap AB CD = -3` | Make two supporting lines parallel and set the signed offset of CD from AB. Left of AB is positive. |
 | `gap AB H right = 3` | Set the clearance between the supporting line and the circle. The optional side limits the circle center to that half-plane. Zero is contact and negative clearance crosses the line. |
 | `gap H J external = 3` or `gap H J internal = 3` | Set the boundary clearance in the selected configuration. External clearance is center distance minus both radii. Internal clearance is the first radius minus the second radius and the center distance. |
 
 Tangency accepts arcs with lines, other arcs, or circles. It checks each
-bounded operand at the contact. `tangent supporting AB Cap` allows contact
-on the supporting line and circle. Clearance with an arc uses the same
+bounded operand at the contact. Apply `.support` to each operand that may
+extend, as in `tangent AB.support Cap.support`. The same suffix works with
+a contact angle. Clearance with an arc uses the same
 signed rules as clearance with a circle. Its normal or center-line witness
-must fall on the arc's sweep. `gap supporting AB Cap = 3` uses the supporting
+must fall on the arc's sweep. `gap AB Cap.support = 3` uses the supporting
 circle directly. Clearance with a line uses the line's supporting direction.
+
+The older `supporting` qualifier is accepted where it has only one reading.
+Use `.support` to resolve a statement where `supporting` could also refer to
+a declared entity.
 
 ### Fixed entities and rigid groups
 

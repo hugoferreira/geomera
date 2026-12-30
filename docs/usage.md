@@ -55,6 +55,9 @@ maps each original point index to its profile vertex index. It is omitted
 when every point is its own vertex. New planar constraints use the `planar`
 tag with a nested relation and typed operands. Existing tags retain their
 operand formats.
+When a relation selects one arc's supporting circle, its round-curve
+operand can have kind `supporting_arc`. A line's infinite support uses
+kind `line` where a bounded segment would use `segment`.
 
 A line or arc declared with `---` uses a dashed line style in SVG and DXF. Its
 typed IR and solved records carry `"style": "dashed"` in CAD sketch
