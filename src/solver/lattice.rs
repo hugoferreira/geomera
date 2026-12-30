@@ -35,6 +35,26 @@ impl<'a> RetainedSites<'a> {
             .filter(|&point| point != PointRef::Origin)
     }
 
+    pub(super) fn search(&self, sketch: &Sketch, affected: &[bool]) -> Option<SiteSearch<'_>> {
+        let groups: Vec<_> = self
+            .groups
+            .iter()
+            .filter(|group| {
+                group
+                    .points
+                    .iter()
+                    .any(|point| point.offset(sketch).is_some_and(|offset| affected[offset]))
+            })
+            .collect();
+        if groups.is_empty() {
+            return None;
+        }
+        Some(SiteSearch {
+            grid: sketch.grid.expect("snap must have a declared grid"),
+            groups,
+        })
+    }
+
     fn pinned_sketch(&self, sketch: &Sketch, geometry: &Geometry) -> Sketch {
         let positions: Vec<_> = self
             .groups
@@ -75,7 +95,43 @@ impl<'a> RetainedSites<'a> {
     }
 }
 
-struct Assignment {
+pub(super) struct SiteSearch<'a> {
+    grid: Grid,
+    groups: Vec<&'a SnapGroup>,
+}
+
+impl SiteSearch<'_> {
+    pub(super) fn proposals(&self, graph: &Graph<'_>, values: &[f64]) -> Vec<Assignment> {
+        assignments(self.grid, self.groups.iter().copied(), |point| {
+            point
+                .offset(graph.sketch)
+                .map_or(Position::new(0.0, 0.0), |offset| {
+                    Position::new(
+                        values[offset] * graph.scale,
+                        values[offset + 1] * graph.scale,
+                    )
+                })
+        })
+    }
+
+    pub(super) fn pins<'a>(
+        &'a self,
+        sketch: &'a Sketch,
+        assignment: &'a Assignment,
+    ) -> impl Iterator<Item = (usize, Position)> + 'a {
+        self.groups
+            .iter()
+            .zip(&assignment.positions)
+            .flat_map(move |(group, &position)| {
+                group
+                    .points
+                    .iter()
+                    .filter_map(move |point| point.offset(sketch).map(|offset| (offset, position)))
+            })
+    }
+}
+
+pub(super) struct Assignment {
     positions: Vec<Position>,
     distance: f64,
 }
@@ -166,50 +222,45 @@ pub(super) fn solve(
         .geometry
         .iter()
         .chain(&guide.alternatives)
-        .map(|hint| (hint, assignments(grid, &groups, hint)))
+        .map(|hint| {
+            (
+                hint,
+                assignments(grid, groups.iter(), |point| world_position(hint, point)),
+            )
+        })
         .collect();
     let graph = Graph::new(sketch, &vertices);
     let mut candidates: Vec<Candidate> = Vec::new();
-    let mut tried = 0;
-    'search: for round in 0..ASSIGNMENTS_PER_SEED {
-        for (hint, options) in &proposals {
-            if tried >= TRIAL_LIMIT {
-                break 'search;
-            }
-            let Some(option) = options.get(round) else {
+    for (hint, option) in trials(&proposals) {
+        if cancelled() {
+            return None;
+        }
+        let (trial, pins) = with_pins(&relaxed, &groups, &option.positions);
+        let mut mobility = SketchMobility::default();
+        let mut report =
+            solve_continuous(&trial, cancelled, Some(&mut mobility), Some(hint), &pins)?;
+        if let Some(geometry) = &report.geometry {
+            let mut parameters = Vec::new();
+            let Some(metrics) = graph.checked_geometry(geometry, &mut parameters) else {
                 continue;
             };
-            if cancelled() {
-                return None;
-            }
-            tried += 1;
-            let (trial, pins) = with_pins(&relaxed, &groups, &option.positions);
-            let mut mobility = SketchMobility::default();
-            let mut report =
-                solve_continuous(&trial, cancelled, Some(&mut mobility), Some(hint), &pins)?;
-            if let Some(geometry) = &report.geometry {
-                let mut parameters = Vec::new();
-                let Some(metrics) = graph.checked_geometry(geometry, &mut parameters) else {
-                    continue;
-                };
-                let unique = !candidates.iter().any(|existing| {
-                    existing.sites == option.positions
-                        && existing
-                            .parameters
-                            .iter()
-                            .zip(&parameters)
-                            .all(|(a, b)| (a - b).abs() <= 1e-5)
+            let unique = !candidates.iter().any(|existing| {
+                existing.sites == option.positions
+                    && existing
+                        .parameters
+                        .iter()
+                        .zip(&parameters)
+                        .all(|(a, b)| (a - b).abs() <= 1e-5)
+            });
+            if unique {
+                report.max_residual = Some(metrics.hard_max);
+                candidates.push(Candidate {
+                    report,
+                    mobility,
+                    parameters,
+                    cost: metrics.soft_cost,
+                    sites: option.positions.clone(),
                 });
-                if unique {
-                    report.max_residual = Some(metrics.hard_max);
-                    candidates.push(Candidate {
-                        report,
-                        mobility,
-                        parameters,
-                        cost: metrics.soft_cost,
-                        sites: option.positions.clone(),
-                    });
-                }
             }
         }
     }
@@ -231,6 +282,20 @@ pub(super) fn solve(
     }
     discard_pin_warnings(&mut selected.report.diagnostics, &groups);
     Some(selected.report)
+}
+
+// Visit the closest option from each relaxed solution before spending the
+// remaining budget on more distant sites.
+pub(super) fn trials<T>(
+    proposals: &[(T, Vec<Assignment>)],
+) -> impl Iterator<Item = (&T, &Assignment)> {
+    (0..ASSIGNMENTS_PER_SEED)
+        .flat_map(move |round| {
+            proposals
+                .iter()
+                .filter_map(move |(hint, options)| options.get(round).map(|option| (hint, option)))
+        })
+        .take(TRIAL_LIMIT)
 }
 
 fn discard_pin_warnings(diagnostics: &mut Vec<Diagnostic>, groups: &[SnapGroup]) {
@@ -313,19 +378,26 @@ fn groups(sketch: &Sketch, vertices: &[usize]) -> Vec<SnapGroup> {
     groups
 }
 
-fn assignments(grid: Grid, groups: &[SnapGroup], hint: &Geometry) -> Vec<Assignment> {
+fn assignments<'a>(
+    grid: Grid,
+    groups: impl Iterator<Item = &'a SnapGroup>,
+    target_position: impl Fn(PointRef) -> Position,
+) -> Vec<Assignment> {
     let mut options = vec![Assignment {
         positions: Vec::new(),
         distance: 0.0,
     }];
     for group in groups {
         if let Some(position) = group.fixed {
+            if !grid.contains(position) {
+                return Vec::new();
+            }
             for option in &mut options {
                 option.positions.push(position);
             }
             continue;
         }
-        let target = world_position(hint, group.points[0]);
+        let target = target_position(group.points[0]);
         let Some(site) = grid.nearest(target, [true; 2]) else {
             return Vec::new();
         };

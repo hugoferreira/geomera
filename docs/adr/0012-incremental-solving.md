@@ -5,10 +5,10 @@
 Proposed.
 
 Implemented in preview sessions for source metadata, presentation changes,
-and dependency-scoped continuous solving, including edits independent of
-retained grid sites. Scoped solves reuse profiles and hatch resolution when
-the boundary inputs agree. Scoped search for new grid assignments and
-finer invalidation within changed boundaries remain pending.
+dependency-scoped continuous solving, and scoped search for new grid
+assignments. Scoped solves reuse profiles and hatch resolution when the
+boundary inputs agree. Finer invalidation within changed boundaries remains
+pending.
 
 ## Context
 
@@ -84,15 +84,22 @@ configuration when it can be identified. Use a full solve when entity identity
 is ambiguous, everything is affected, or the scoped search cannot validate a
 configuration with retained geometry.
 
-When an edit leaves the grid and snapped references unchanged, retain each
-branch's exact lattice sites if neither coordinate of any snapped point is in
-the affected scope. Refine the changed continuous parameters and validate each
-assembled branch against the lattice and all hard constraints. Assess degrees
-of freedom and local mobility with the retained sites fixed and suppress
-redundancy warnings for those internal pins as in a fresh lattice solve.
-Use a full solve when the grid or its snapped references change, the edit
-reaches a snapped coordinate through dependencies, or fixing a site's
-position changes the normalization scale used by the scoped solver.
+Treat the two coordinates of a snapped point as a single dependency for
+invalidation. A grid definition change reaches every snapped point. A snap
+membership change reaches the old or new component of the affected point.
+Keep each retained branch's exact sites outside the affected scope. Within
+the scope, generate site assignments from relaxed solutions and refine with
+those sites pinned in the reduced system. Share the candidate ordering and
+per-search budget with the fresh solver. Skip a proposed assignment when a
+hard residual depends only on its pins and already exceeds tolerance.
+
+Validate each assembled branch against the world-space lattice and all hard
+constraints. Assess degrees of freedom and local mobility with the sites
+fixed and suppress redundancy warnings for internal pins. Use a full solve
+when scoped search fails to produce a valid result for each retained
+configuration, all parameters are affected, or a site's position changes the
+normalization scale used by the scoped solver. Site search is bounded, so the
+order and set of sampled branches can differ from a fresh solve.
 
 Analyze topology independently of solver connectivity. Compare the assembled
 branch with its retained geometry. Reuse profiles when boundary identities,
@@ -145,5 +152,7 @@ and retained memory still need measurement across the corpus.
 The [incremental solver tests](../../src/solver/incremental.rs) compare
 retained lattice branches with fresh solves for square, triangular, and
 hexagonal grids. They exercise closely spaced sites, an added point that
-shifts a snapped circle's parameter offsets, cancellation, and full-search
-fallback for grid edits and relations that connect or separate components.
+shifts a snapped circle's parameter offsets, cancellation, and both scoped
+search and fallback for grid edits and relations that connect or separate
+components. The [coupled grid measurements](../editor-performance.md#searching-for-new-grid-sites)
+compare full preview updates with several interacting constraints per assembly.

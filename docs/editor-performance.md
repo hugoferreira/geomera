@@ -87,8 +87,32 @@ Each median covers five runs of 200 revisions and includes parsing.
 | Incremental preview retaining the rail's lattice sites | 3.2 ms |
 
 The incremental path resolves the edited point and validates both assembled
-branches. Edits that invalidate a snapped coordinate or change the lattice
-still use a full solve.
+branches.
+
+## Searching for new grid sites
+
+An ARM64 macOS release probe used two and six independent rail assemblies on a
+square grid with spacing 5. Each assembly had four points and seven constraint
+statements. Two anchors defined a vertical construction datum. A signed
+offset from the datum located the end of a horizontal rail. A perpendicular
+rise ended at Y = 5. The rail and rise endpoints were both snapped. The probe
+alternated the driving offset of the first rail between −10 and −15 while
+holding the other offsets at −10. The assemblies started at X coordinates
+spaced 30 units apart.
+
+Both preview paths included parsing, source maps, and point mobility.
+Each timed edit checked solved status, zero degrees of freedom, and the
+expected exact positions of all snapped endpoints. Measurements are medians
+of five runs, after an initial solve, with the two paths alternating order.
+
+| Assemblies | Constraint statements | Site groups searched, fresh → scoped | Fresh per edit | Scoped per edit | Edits per run |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2 | 14 | 4 → 2 | 2.32 ms | 0.61 ms | 50 |
+| 6 | 42 | 12 → 2 | 12.89 ms | 0.86 ms | 20 |
+
+The edited assembly accounts for eight active scalars in both workloads.
+The probe measures preview work through the library and excludes UI scheduling
+and drawing.
 
 ## Retaining profiles after a construction edit
 

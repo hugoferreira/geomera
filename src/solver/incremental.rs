@@ -95,7 +95,13 @@ fn same_edge(a: &Edge<'_>, b: &Edge<'_>, layout: &Layout) -> bool {
 
 // Use both graphs for invalidation: removing the edge that joined two
 // components makes both sides of the former dependency eligible to move.
-fn affected_parameters(old: &Graph<'_>, new: &Graph<'_>, layout: &Layout) -> Vec<bool> {
+fn affected_parameters(
+    old: &Graph<'_>,
+    new: &Graph<'_>,
+    layout: &Layout,
+    previous_snapped: &HashSet<PointRef>,
+    snapped: &HashSet<PointRef>,
+) -> Vec<bool> {
     let sketch = new.sketch;
     let count = layout.new_to_old.len();
     let mut sets = ParentSets((0..layout.joint_count).collect());
@@ -111,12 +117,39 @@ fn affected_parameters(old: &Graph<'_>, new: &Graph<'_>, layout: &Layout) -> Vec
         sets.link(&edge.parameters);
     }
 
+    // A site chooses both coordinates together, even if the continuous
+    // constraints on them would otherwise be independent.
+    for offset in previous_snapped
+        .iter()
+        .filter_map(|point| point.offset(old.sketch))
+    {
+        sets.link(&point_pair(offset).map(old_parameter));
+    }
+    for offset in snapped.iter().filter_map(|point| point.offset(sketch)) {
+        sets.link(&point_pair(offset));
+    }
+
     let mut roots = vec![false; layout.joint_count];
     let mut mark = |parameters: &[usize]| {
         for &parameter in parameters {
             roots[sets.root(parameter)] = true;
         }
     };
+    let grid_changed = old.sketch.grid != sketch.grid;
+    for point in previous_snapped {
+        if (grid_changed || !snapped.contains(point))
+            && let Some(offset) = point.offset(old.sketch)
+        {
+            mark(&point_pair(offset).map(old_parameter));
+        }
+    }
+    for point in snapped {
+        if (grid_changed || !previous_snapped.contains(point))
+            && let Some(offset) = point.offset(sketch)
+        {
+            mark(&point_pair(offset));
+        }
+    }
     for (parameter, old) in layout.new_to_old.iter().enumerate() {
         if old.is_none() {
             mark(&[parameter]);
@@ -219,25 +252,18 @@ pub(super) fn refine(
     let graph = Graph::new(sketch, &vertices);
     let old_graph = Graph::new(previous, &old_vertices);
     let layout = Layout::new(previous, sketch);
-    let affected = affected_parameters(&old_graph, &graph, &layout);
     let previous_sites = lattice::RetainedSites::new(previous, &old_vertices);
     let sites = lattice::RetainedSites::new(sketch, &vertices);
     let previous_snapped: HashSet<_> = previous_sites.points().collect();
     let snapped: HashSet<_> = sites.points().collect();
-    if previous_snapped != snapped || (!snapped.is_empty() && previous.grid != sketch.grid) {
-        return None;
-    }
+    let affected = affected_parameters(&old_graph, &graph, &layout, &previous_snapped, &snapped);
+    let search = sites.search(sketch, &affected);
     let mut site_columns = if snapped.is_empty() {
         Vec::new()
     } else {
         vec![false; affected.len()]
     };
     for offset in snapped.iter().filter_map(|point| point.offset(sketch)) {
-        // The lattice solver must choose new sites if an affected relation
-        // reaches either coordinate of a snapped point.
-        if affected[offset] || affected[offset + 1] {
-            return None;
-        }
         site_columns[offset..offset + 2].fill(true);
     }
     let parameters: Vec<_> = affected
@@ -322,6 +348,26 @@ pub(super) fn refine(
         }
         prior.push(world.clone());
         let before = candidates.len();
+        let mut accept = |values, pins: &[(usize, Position)]| {
+            let mut world = world.clone();
+            for &(offset, position) in pins {
+                world[offset] = Some(position.x);
+                world[offset + 1] = Some(position.y);
+            }
+            push_candidate(
+                &graph,
+                &mut candidates,
+                Candidate {
+                    origin,
+                    parameters: values,
+                    retained,
+                    world,
+                    cost: 0.0,
+                },
+                &site_columns,
+            );
+        };
+        let mut relaxed = Vec::<Vec<f64>>::new();
         for sample in std::iter::once(None).chain(seeds.iter().map(Some)).take(
             if affected.iter().any(|&dirty| dirty) {
                 9
@@ -338,26 +384,25 @@ pub(super) fn refine(
                 }
             }
             let values = workspace.refine_candidate(&scoped, trial, preferences, cancelled)?;
-            let metrics = graph.metrics(&values, 0.0);
-            if metrics.hard_max <= FEASIBILITY
+            if search.is_none() {
+                accept(values, &[]);
+            } else if scoped.metrics(&values, 0.0).hard_max <= FEASIBILITY
                 && graph.valid_geometry(&values)
-                && !candidates.iter().any(|candidate: &Candidate<'_>| {
-                    candidate.origin == origin
-                        && candidate
-                            .parameters
-                            .iter()
-                            .zip(&values)
-                            .all(|(a, b)| (a - b).abs() <= BRANCH_TOLERANCE)
-                })
+                && !relaxed.iter().any(|seen| close_parameters(seen, &values))
             {
-                candidates.push(Candidate {
-                    origin,
-                    parameters: values,
-                    retained,
-                    world: world.clone(),
-                    cost: metrics.soft_cost,
-                });
+                relaxed.push(values);
             }
+        }
+        if let Some(search) = &search {
+            search_sites(
+                search,
+                &scoped,
+                &mut workspace,
+                relaxed,
+                preferences,
+                cancelled,
+                accept,
+            )?;
         }
         if candidates.len() == before {
             // Never discard a previously sampled independent configuration
@@ -373,6 +418,104 @@ pub(super) fn refine(
         previous.hatch_annotations == sketch.hatch_annotations,
         cancelled,
     )
+}
+
+fn close_parameters(a: &[f64], b: &[f64]) -> bool {
+    a.iter()
+        .zip(b)
+        .all(|(a, b)| (a - b).abs() <= BRANCH_TOLERANCE)
+}
+
+fn push_candidate<'a>(
+    graph: &Graph<'_>,
+    candidates: &mut Vec<Candidate<'a>>,
+    mut candidate: Candidate<'a>,
+    site_columns: &[bool],
+) {
+    let metrics = graph.metrics(&candidate.parameters, 0.0);
+    if metrics.hard_max > FEASIBILITY || !graph.valid_geometry(&candidate.parameters) {
+        return;
+    }
+    if candidates.iter().any(|existing| {
+        existing.origin == candidate.origin
+            && close_parameters(&existing.parameters, &candidate.parameters)
+            && site_columns
+                .iter()
+                .enumerate()
+                .all(|(i, &site)| !site || existing.world[i] == candidate.world[i])
+    }) {
+        return;
+    }
+    candidate.cost = metrics.soft_cost;
+    candidates.push(candidate);
+}
+
+fn search_sites(
+    search: &lattice::SiteSearch<'_>,
+    graph: &Graph<'_>,
+    workspace: &mut SolverWorkspace,
+    relaxed: Vec<Vec<f64>>,
+    preferences: bool,
+    cancelled: &impl Fn() -> bool,
+    mut accept: impl FnMut(Vec<f64>, &[(usize, Position)]),
+) -> Option<()> {
+    let proposals: Vec<_> = relaxed
+        .into_iter()
+        .map(|values| {
+            let options = search.proposals(graph, &values);
+            (values, options)
+        })
+        .collect();
+    let mut trials = lattice::trials(&proposals).peekable();
+    let Some((_, first)) = trials.peek() else {
+        return Some(());
+    };
+    let active = workspace.active.as_ref().expect("scoped lattice search");
+    // The normal matrix uses local columns, while sites are written into
+    // the full parameter vector. Every assignment pins the same columns.
+    workspace.pinned.extend(
+        search
+            .pins(graph.sketch, first)
+            .flat_map(|(offset, _)| point_pair(offset).map(|index| active.index[index])),
+    );
+    let mut fixed = vec![false; active.parameters.len()];
+    for &column in &workspace.pinned {
+        fixed[column] = true;
+    }
+    let fixed_edges: Vec<_> = graph
+        .edges
+        .iter()
+        .filter(|edge| {
+            !edge.constraint.soft && edge.parameters.iter().all(|&i| fixed[active.index[i]])
+        })
+        .collect();
+    let mut pins = Vec::new();
+    for (hint, option) in trials {
+        if cancelled() {
+            return None;
+        }
+        pins.clear();
+        pins.extend(search.pins(graph.sketch, option));
+        let mut trial = hint.clone();
+        for &(offset, position) in &pins {
+            trial[offset] = position.x / graph.scale;
+            trial[offset + 1] = position.y / graph.scale;
+        }
+        // Continuous refinement cannot fix a residual involving only pins.
+        if fixed_edges.iter().any(|edge| {
+            graph
+                .residual(&edge.constraint.relation, &trial)
+                .values
+                .iter()
+                .any(|value| value.abs() > FEASIBILITY)
+        }) {
+            continue;
+        }
+        let values = workspace.refine_candidate(graph, trial, preferences, cancelled)?;
+        accept(values, &pins);
+    }
+    workspace.pinned.clear();
+    Some(())
 }
 
 fn assemble_report(
@@ -797,16 +940,17 @@ mod tests {
     }
 
     #[rstest]
-    #[case("grid 5 triangular", "grid 4 triangular", false)]
-    #[case("grid 5 triangular", "grid 5 hexagonal", false)]
-    #[case("length Rail = 15", "length Rail = 20", false)]
-    #[case("snap B", "snap B, C", false)]
-    #[case("snap B", "snap B\n        distance B C = 20", false)]
-    #[case("snap B\n        distance B C = 20", "snap B", true)]
-    fn grid_and_dependency_edits_fall_back_to_a_fresh_lattice_search(
+    #[case("grid 5 triangular", "grid 4 triangular", false, false)]
+    #[case("grid 5 triangular", "grid 5 hexagonal", false, true)]
+    #[case("length Rail = 15", "length Rail = 20", false, true)]
+    #[case("snap B", "snap B, C", false, true)]
+    #[case("snap B", "snap B\n        distance B C = 20", false, false)]
+    #[case("snap B\n        distance B C = 20", "snap B", true, false)]
+    fn grid_and_dependency_edits_match_fresh_outcomes(
         #[case] original: &str,
         #[case] updated: &str,
         #[case] joined: bool,
+        #[case] scoped: bool,
     ) {
         let before = if joined {
             format!("{SNAPPED_RAIL}        distance B C = 20\n")
@@ -817,13 +961,107 @@ mod tests {
         let changed = parse(&before.replace(original, updated)).unwrap();
         let report = solve(&previous);
         assert!(report.status.is_feasible());
-        assert!(refine(&previous, &changed, &report, &|| false).is_none());
+        assert_eq!(
+            refine(&previous, &changed, &report, &|| false).is_some(),
+            scoped
+        );
         let mut preview = PreviewSolver::default();
         preview.solve(previous);
         let after = preview.solve(changed.clone());
         let fresh = solve(&changed);
         assert_eq!(after.status, fresh.status);
         assert_eq!(after.degrees_of_freedom, fresh.degrees_of_freedom);
+        let endpoints = |report: &SolveReport| {
+            let mut sites: Vec<_> = report
+                .geometry
+                .iter()
+                .chain(&report.alternatives)
+                .map(|geometry| geometry.points[1].position.x)
+                .collect();
+            sites.sort_by(f64::total_cmp);
+            sites
+        };
+        assert_eq!(endpoints(&after), endpoints(&fresh));
+    }
+
+    #[rstest]
+    #[case("", "", 15.0, false)]
+    #[case("", "        distance C F = 25\n", 15.0, true)]
+    #[case("        distance C F = 25\n", "", 15.0, true)]
+    fn moving_coupled_grid_sites_retains_an_independent_site(
+        #[case] old_relation: &str,
+        #[case] new_relation: &str,
+        #[case] end: f64,
+        #[case] connected: bool,
+    ) {
+        let source = "sketch rails
+    grid 5
+    point A, B, C, D, E, F, G
+    line Rail = A -- B
+    line Rise = B -- C
+    line Track = A -- D
+    line Other = E -- F
+    circle Hole
+    constrain
+        A = origin
+        D = (25, 0)
+        length Rail = 10
+        on B Track
+        perpendicular Rail Rise
+        C.y = 5
+        E = (30, 20)
+        horizontal Other
+        F.x = 35
+        G = (0, 30)
+        Hole.center = B
+        Hole.radius = 2
+        snap B, C, F, Hole.center
+";
+        let old_span = if old_relation.is_empty() { 10 } else { 15 };
+        let old_source = source.replace("Rail = 10", &format!("Rail = {old_span}"));
+        let old = parse(&format!("{old_source}{old_relation}")).unwrap();
+        let changed = parse(&format!(
+            "{}{new_relation}",
+            source.replace("Rail = 10", &format!("Rail = {end}"))
+        ))
+        .unwrap();
+        let old_vertices = planar::coincident_vertices(&old);
+        let new_vertices = planar::coincident_vertices(&changed);
+        let old_sites = lattice::RetainedSites::new(&old, &old_vertices);
+        let new_sites = lattice::RetainedSites::new(&changed, &new_vertices);
+        let affected = affected_parameters(
+            &Graph::new(&old, &old_vertices),
+            &Graph::new(&changed, &new_vertices),
+            &Layout::new(&old, &changed),
+            &old_sites.points().collect(),
+            &new_sites.points().collect(),
+        );
+        assert!(affected[2..6].iter().all(|&dirty| dirty));
+        assert_eq!(&affected[10..12], &[connected; 2]);
+        assert_eq!(&affected[12..17], &[false, false, true, true, false]);
+        let before = solve(&old);
+        let (scoped, mobility) = refine(&old, &changed, &before, &|| false).unwrap();
+        let mut fresh_mobility = SketchMobility::default();
+        let fresh = solve_until(&changed, &|| false, Some(&mut fresh_mobility)).unwrap();
+        assert_eq!(scoped.status, SolveStatus::Solved);
+        assert_eq!(scoped.status, fresh.status);
+        assert_eq!(scoped.degrees_of_freedom, fresh.degrees_of_freedom);
+        assert_eq!(mobility.points, fresh_mobility.points);
+        assert_eq!(mobility.circles, fresh_mobility.circles);
+        let branches = |report: &SolveReport, x| {
+            let mut sites = Vec::new();
+            for geometry in report.geometry.iter().chain(&report.alternatives) {
+                assert_eq!(geometry.points[1].position, Position::new(x, 0.0));
+                assert_eq!(geometry.points[2].position, Position::new(x, 5.0));
+                assert_eq!(geometry.circles[0].center, Position::new(x, 0.0));
+                sites.push(geometry.points[5].position.x);
+            }
+            sites.sort_by(f64::total_cmp);
+            sites
+        };
+        assert_eq!(branches(&scoped, end), [35.0]);
+        assert_eq!(branches(&scoped, end), branches(&before, old_span as f64));
+        assert_eq!(branches(&scoped, end), branches(&fresh, end));
     }
 
     #[test]
@@ -965,6 +1203,8 @@ mod tests {
             &Graph::new(&old, &old_vertices),
             &Graph::new(&new, &new_vertices),
             &layout,
+            &HashSet::new(),
+            &HashSet::new(),
         );
         assert_eq!(
             affected
@@ -1043,7 +1283,9 @@ mod tests {
                 affected_parameters(
                     &Graph::new(&old, &old_vertices),
                     &Graph::new(&new, &new_vertices),
-                    &Layout::new(&old, &new)
+                    &Layout::new(&old, &new),
+                    &HashSet::new(),
+                    &HashSet::new(),
                 ),
                 [true, true, true, true, false, false]
             );
