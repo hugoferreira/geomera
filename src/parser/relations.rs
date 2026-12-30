@@ -1,6 +1,7 @@
 //! Resolve constraint operands and lower source forms into the typed IR.
 use super::parameters::{self, QuantityKind};
 use super::{Entity, syntax};
+use crate::curve_geometry::CurveDefinition;
 use crate::dimensions::{
     AngularMeasure, DimensionAnnotation, DimensionExpression, DimensionFormat, DimensionMeasure,
     DimensionPlacement, DimensionSide,
@@ -221,11 +222,19 @@ impl OperandReader<'_> {
         }
     }
 
-    fn ellipse(&self, name: &str) -> Result<usize, Diagnostic> {
+    fn parametric_curve(&self, name: &str) -> Result<usize, Diagnostic> {
         match self.entities.get(name) {
             Some(Entity::Curve(index)) => Ok(*index),
-            _ => Err(self.error(format!("expected an ellipse named '{name}'"))),
+            _ => Err(self.error(format!("expected a declared curve named '{name}'"))),
         }
+    }
+
+    fn ellipse(&self, name: &str) -> Result<usize, Diagnostic> {
+        let index = self.parametric_curve(name)?;
+        if planar::curves::ellipse_tips(self.sketch, index).is_none() {
+            return Err(self.error(format!("expected an ellipse named '{name}'")));
+        }
+        Ok(index)
     }
 
     fn sweep_measure(&self, name: &str) -> Result<AngularMeasure, Diagnostic> {
@@ -239,11 +248,29 @@ impl OperandReader<'_> {
     }
 
     fn point_ref(&self, name: &str) -> Result<PointRef, Diagnostic> {
+        if let Some((name, property @ (Property::Focus | Property::Vertex))) = Property::split(name)
+        {
+            let index = self.parametric_curve(name)?;
+            let point = match (self.sketch.curves[index].definition, property) {
+                (CurveDefinition::Parabola { focus, .. }, Property::Focus) => focus,
+                (
+                    CurveDefinition::Parabola { vertex, .. }
+                    | CurveDefinition::Hyperbola { vertex, .. },
+                    Property::Vertex,
+                ) => vertex,
+                _ => return Err(self.error("this curve has no named point for that property")),
+            };
+            return Ok(PointRef::Point(point));
+        }
         if let Some((name, Property::Center)) = Property::split(name) {
             if let Some(Entity::Curve(index)) = self.entities.get(name) {
-                return Ok(PointRef::Point(
-                    planar::curves::ellipse_tips(self.sketch, *index)[0],
-                ));
+                let center = match self.sketch.curves[*index].definition {
+                    CurveDefinition::Hyperbola { center, .. } => center,
+                    _ => planar::curves::ellipse_tips(self.sketch, *index)
+                        .map(|points| points[0])
+                        .ok_or_else(|| self.error("this curve has no center point"))?,
+                };
+                return Ok(PointRef::Point(center));
             }
             return self
                 .curve(name)
@@ -449,6 +476,26 @@ impl OperandReader<'_> {
                         planar::EllipseAxis::Minor
                     },
                 )
+            }
+            [property]
+                if let Some((
+                    name,
+                    size @ (Property::Focal | Property::Transverse | Property::Conjugate),
+                )) = Property::split(property.text()) =>
+            {
+                use planar::ConicSize;
+                let index = self.parametric_curve(name)?;
+                let size = match (self.sketch.curves[index].definition, size) {
+                    (CurveDefinition::Parabola { .. }, Property::Focal) => ConicSize::Focal,
+                    (CurveDefinition::Hyperbola { .. }, Property::Transverse) => {
+                        ConicSize::Transverse
+                    }
+                    (CurveDefinition::Hyperbola { .. }, Property::Conjugate) => {
+                        ConicSize::Conjugate
+                    }
+                    _ => return Err(self.error("that size is not defined for this conic")),
+                };
+                Measure::ConicSize(index, size)
             }
             [property] => {
                 let Some((name, kind)) = Property::circle_size(property.text()) else {
@@ -672,7 +719,8 @@ impl OperandReader<'_> {
             Measure::Length(_)
             | Measure::Distance(_, _)
             | Measure::Projection(..)
-            | Measure::EllipseAxis(..) => {}
+            | Measure::EllipseAxis(..)
+            | Measure::ConicSize(..) => {}
             Measure::Radius(_)
             | Measure::Diameter(_)
             | Measure::ArcRadius(_)
@@ -758,7 +806,8 @@ impl OperandReader<'_> {
                 Measure::ArcLength(_)
                 | Measure::ArcRadius(_)
                 | Measure::ArcDiameter(_)
-                | Measure::EllipseAxis(..) => self.positive_dimension(number)?,
+                | Measure::EllipseAxis(..)
+                | Measure::ConicSize(..) => self.positive_dimension(number)?,
                 _ => number,
             };
             if matches!(measure, Measure::Distance(..)) && value < 0.0 {
@@ -1299,7 +1348,22 @@ impl OperandReader<'_> {
                 if let Some((name, focus @ (Property::Focus1 | Property::Focus2))) =
                     Property::split(target.text()) =>
             {
-                Planar::EllipseFocus(p(point)?, self.ellipse(name)?, focus == Property::Focus1)
+                let index = self.parametric_curve(name)?;
+                if matches!(
+                    self.sketch.curves[index].definition,
+                    CurveDefinition::Parabola { .. }
+                ) {
+                    return Err(self.error("use .focus to refer to the parabola's named focus"));
+                }
+                let first = focus == Property::Focus1;
+                if matches!(
+                    self.sketch.curves[index].definition,
+                    CurveDefinition::Hyperbola { .. }
+                ) {
+                    Planar::HyperbolaFocus(p(point)?, index, first)
+                } else {
+                    Planar::EllipseFocus(p(point)?, index, first)
+                }
             }
             [Word(K::Tangent), a, b, Word(K::At), point]
                 if [a, b].into_iter().any(|operand| {

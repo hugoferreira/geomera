@@ -527,9 +527,9 @@ fn write_parameters(geometry: &Geometry, scale: f64, result: &mut Vec<f64>) {
         geometry
             .curves
             .iter()
-            .filter(|curve| curve.endpoints.is_some())
-            .map(|curve| match curve.shape {
-                CurveShape::Ellipse { sweep, .. } => sweep,
+            .filter_map(|curve| match curve.shape {
+                CurveShape::Ellipse { sweep, .. } if curve.endpoints.is_some() => Some(sweep),
+                _ => None,
             }),
     );
 }
@@ -1048,9 +1048,10 @@ fn contradiction(sketch: &Sketch, vertices: &[usize]) -> Option<Diagnostic> {
         }
     }
     for (index, curve) in sketch.curves.iter().enumerate() {
-        let [center, major, minor] =
-            planar::curves::ellipse_tips(sketch, index).map(|point| vertices[point]);
-        if center == major || center == minor || major == minor {
+        if let Some([center, major, minor]) = planar::curves::ellipse_tips(sketch, index)
+            .map(|points| points.map(|point| vertices[point]))
+            && (center == major || center == minor || major == minor)
+        {
             return Some(diagnostic(
                 "inconsistent",
                 Some(curve.source_line),
@@ -1223,8 +1224,9 @@ fn contradiction(sketch: &Sketch, vertices: &[usize]) -> Option<Diagnostic> {
         else {
             continue;
         };
-        let [Some((center, _)), Some((major, _)), Some((minor, _))] =
-            planar::curves::ellipse_tips(sketch, index).map(|point| fixed[vertices[point]])
+        let Some([Some((center, _)), Some((major, _)), Some((minor, _))]) =
+            planar::curves::ellipse_tips(sketch, index)
+                .map(|points| points.map(|point| fixed[vertices[point]]))
         else {
             continue;
         };

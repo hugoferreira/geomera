@@ -51,6 +51,9 @@ spellings!(Keyword {
     Circle => "circle",
     Arc => "arc",
     Ellipse => "ellipse",
+    Parabola => "parabola",
+    Hyperbola => "hyperbola",
+    Focus => "focus",
     Axes => "axes",
     From => "from",
     To => "to",
@@ -168,6 +171,14 @@ impl Keyword {
             Self::Ellipse | Self::Axes => (
                 "ellipse Bore = O axes A B",
                 "Name the center O and the major and minor semiaxis tips A and B.",
+            ),
+            Self::Parabola | Self::Focus => (
+                "parabola Rim = V focus F from P to Q",
+                "Trim a parabola defined by a vertex V and focus F.",
+            ),
+            Self::Hyperbola => (
+                "hyperbola Rim = O axes A B from P to Q",
+                "Trim the hyperbola branch toward vertex A from center O.",
             ),
             Self::From | Self::To => (
                 "ellipse Rim = Bore from P to Q",
@@ -391,6 +402,11 @@ spellings!(Property {
     Minor => "minor",
     Focus1 => "focus1",
     Focus2 => "focus2",
+    Focus => "focus",
+    Vertex => "vertex",
+    Focal => "focal",
+    Transverse => "transverse",
+    Conjugate => "conjugate",
     Support => "support",
     X => "x",
     Y => "y",
@@ -401,7 +417,13 @@ impl Property {
         Self::split(text).filter(|(_, property)| {
             matches!(
                 property,
-                Self::Radius | Self::Diameter | Self::Major | Self::Minor
+                Self::Radius
+                    | Self::Diameter
+                    | Self::Major
+                    | Self::Minor
+                    | Self::Focal
+                    | Self::Transverse
+                    | Self::Conjugate
             )
         })
     }
@@ -686,7 +708,20 @@ pub fn source_keyword_help(line: &str, byte: usize) -> Option<SourceKeywordHelp>
             ),
             Property::Focus1 | Property::Focus2 => (
                 "P = Bore.focus1",
-                "Place a point at an ellipse focus along its named major axis.",
+                "Place a point at a focus of an ellipse or hyperbola.",
+            ),
+            Property::Focus => ("P = Rim.focus", "Reference a parabola’s named focus."),
+            Property::Vertex => (
+                "P = Rim.vertex",
+                "Reference the declared vertex of a parabola or hyperbola.",
+            ),
+            Property::Focal => (
+                "Rim.focal = 2",
+                "Drive or measure the vertex-to-focus distance.",
+            ),
+            Property::Transverse | Property::Conjugate => (
+                "Rim.transverse = 3",
+                "Drive or measure the transverse or conjugate semiaxis length of a hyperbola.",
             ),
             Property::Support => (
                 "on P Cap.support",
@@ -771,7 +806,14 @@ pub fn source_highlights_with_points<'a>(
         && matches!(
             operation,
             Some(Token::Word(
-                K::Sketch | K::Param | K::Reference | K::Line | K::Arc | K::Ellipse
+                K::Sketch
+                    | K::Param
+                    | K::Reference
+                    | K::Line
+                    | K::Arc
+                    | K::Ellipse
+                    | K::Parabola
+                    | K::Hyperbola
             ))
         );
     parts
@@ -921,6 +963,39 @@ fn keyword_indices(tokens: &[Token<'_>]) -> SmallVec<[usize; 8]> {
         ] => {
             modifier(4);
             modifier(6);
+        }
+        [
+            Word(K::Parabola),
+            _,
+            Punct(Symbol::Equal),
+            _,
+            Word(K::Focus),
+            _,
+            Word(K::From),
+            _,
+            Word(K::To),
+            _,
+        ] => {
+            modifier(4);
+            modifier(6);
+            modifier(8);
+        }
+        [
+            Word(K::Hyperbola),
+            _,
+            Punct(Symbol::Equal),
+            _,
+            Word(K::Axes),
+            _,
+            _,
+            Word(K::From),
+            _,
+            Word(K::To),
+            _,
+        ] => {
+            modifier(4);
+            modifier(7);
+            modifier(9);
         }
         [Word(K::Before), _, _, Word(K::On), _] => modifier(3),
         [Word(K::On), _, Word(K::Supporting), _]

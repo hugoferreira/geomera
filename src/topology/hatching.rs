@@ -234,7 +234,7 @@ impl<'a> Pattern<'a> {
                         }
                     }
                     Curve::Round(round) => crossings.extend(round.crossings(y)),
-                    Curve::Parametric(curve) => crossings.extend(curve.ellipse().crossings(y)),
+                    Curve::Parametric(curve) => crossings.extend(curve.crossings(y)),
                 }
             }
             crossings.sort_unstable_by(f64::total_cmp);
@@ -324,7 +324,7 @@ fn rotate_parametric<'a>(geometry: &'a Geometry, edge: &PathEdge, rotation: f64)
 fn y_extents(curve: Curve<'_>) -> [f64; 4] {
     match curve {
         Curve::Segment(a, b) => [a.y, b.y, a.y, b.y],
-        Curve::Parametric(curve) => curve.ellipse().y_extents(),
+        Curve::Parametric(curve) => curve.y_extents(),
         Curve::Round(round) => {
             let at = |angle| {
                 let travel = crate::arc_geometry::angle_travel(round.start, round.sweep, angle);

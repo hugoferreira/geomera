@@ -26,20 +26,35 @@ pub(crate) enum CurveDefinition {
         #[serde(skip)]
         sweep_slot: usize,
     },
+    Parabola {
+        vertex: usize,
+        focus: usize,
+        start: usize,
+        end: usize,
+    },
+    Hyperbola {
+        center: usize,
+        vertex: usize,
+        conjugate: usize,
+        start: usize,
+        end: usize,
+    },
 }
 
 impl CurveDefinition {
     pub(crate) fn endpoints(self) -> Option<[usize; 2]> {
         match self {
             Self::Ellipse { .. } => None,
-            Self::EllipseTrim { start, end, .. } => Some([start, end]),
+            Self::EllipseTrim { start, end, .. }
+            | Self::Parabola { start, end, .. }
+            | Self::Hyperbola { start, end, .. } => Some([start, end]),
         }
     }
 
     pub(crate) fn sweep_slot(self) -> Option<usize> {
         match self {
-            Self::Ellipse { .. } => None,
             Self::EllipseTrim { sweep_slot, .. } => Some(sweep_slot),
+            _ => None,
         }
     }
 }
@@ -56,6 +71,20 @@ pub enum CurveShape {
         minor: Position,
         start: f64,
         sweep: f64,
+    },
+    Parabola {
+        vertex: Position,
+        tangent: Position,
+        quadratic: Position,
+        start: f64,
+        end: f64,
+    },
+    Hyperbola {
+        center: Position,
+        transverse: Position,
+        conjugate: Position,
+        start: f64,
+        end: f64,
     },
 }
 
@@ -129,51 +158,270 @@ impl Ellipse {
     }
 }
 
-impl SolvedCurve {
-    fn ellipse(&self) -> (Ellipse, f64, f64) {
-        match self.shape {
-            CurveShape::Ellipse {
-                center,
-                major,
-                minor,
-                start,
-                sweep,
-            } => (
-                Ellipse {
-                    center,
-                    major,
-                    minor,
-                },
-                start,
-                sweep,
-            ),
+fn projection(vector: Position, axis: Position) -> f64 {
+    let length = axis.norm();
+    if length > 0.0 {
+        vector.dot(axis.unit()) / length
+    } else {
+        0.0
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Parabola {
+    pub(crate) vertex: Position,
+    pub(crate) tangent: Position,
+    pub(crate) quadratic: Position,
+}
+
+impl Parabola {
+    pub(crate) fn from_focus(vertex: Position, focus: Position) -> Self {
+        let quadratic = focus.minus(vertex);
+        let tangent = Position::new(2.0 * quadratic.y, -2.0 * quadratic.x);
+        Self {
+            vertex,
+            tangent,
+            quadratic,
         }
     }
 
+    pub(crate) fn parameter(self, point: Position) -> f64 {
+        projection(point.minus(self.vertex), self.tangent)
+    }
+
+    pub(crate) fn residual(self, point: Position) -> f64 {
+        let t = self.parameter(point);
+        projection(point.minus(self.vertex), self.quadratic) - t * t
+    }
+
+    pub(crate) fn at(self, t: f64) -> Position {
+        self.vertex
+            .plus(self.tangent.scaled(t))
+            .plus(self.quadratic.scaled(t * t))
+    }
+
+    pub(crate) fn derivative(self, t: f64) -> Position {
+        self.tangent.plus(self.quadratic.scaled(2.0 * t))
+    }
+
+    pub(crate) fn shape(self, start: f64, end: f64) -> CurveShape {
+        CurveShape::Parabola {
+            vertex: self.vertex,
+            tangent: self.tangent,
+            quadratic: self.quadratic,
+            start,
+            end,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Hyperbola {
+    pub(crate) center: Position,
+    pub(crate) transverse: Position,
+    pub(crate) conjugate: Position,
+}
+
+impl Hyperbola {
+    pub(crate) fn from_tips(center: Position, vertex: Position, tip: Position) -> Self {
+        let ellipse = Ellipse::from_tips(center, vertex, tip);
+        Self {
+            center,
+            transverse: ellipse.major,
+            conjugate: ellipse.minor,
+        }
+    }
+
+    pub(crate) fn parameter(self, point: Position) -> f64 {
+        projection(point.minus(self.center), self.conjugate).asinh()
+    }
+
+    pub(crate) fn residual(self, point: Position) -> f64 {
+        let delta = point.minus(self.center);
+        // Use the positive square root to retain the branch chosen by the vertex.
+        projection(delta, self.transverse) - projection(delta, self.conjugate).hypot(1.0)
+    }
+
+    pub(crate) fn at(self, t: f64) -> Position {
+        self.center
+            .plus(self.transverse.scaled(t.cosh()))
+            .plus(self.conjugate.scaled(t.sinh()))
+    }
+
+    pub(crate) fn derivative(self, t: f64) -> Position {
+        self.transverse
+            .scaled(t.sinh())
+            .plus(self.conjugate.scaled(t.cosh()))
+    }
+
+    pub(crate) fn shape(self, start: f64, end: f64) -> CurveShape {
+        CurveShape::Hyperbola {
+            center: self.center,
+            transverse: self.transverse,
+            conjugate: self.conjugate,
+            start,
+            end,
+        }
+    }
+}
+
+impl CurveShape {
+    pub(crate) fn interval(self) -> [f64; 2] {
+        match self {
+            Self::Ellipse { start, sweep, .. } => [start, start + sweep],
+            Self::Parabola { start, end, .. } | Self::Hyperbola { start, end, .. } => [start, end],
+        }
+    }
+
+    fn at(self, t: f64) -> Position {
+        match self {
+            Self::Ellipse {
+                center,
+                major,
+                minor,
+                ..
+            } => Ellipse {
+                center,
+                major,
+                minor,
+            }
+            .at(t),
+            Self::Parabola {
+                vertex,
+                tangent,
+                quadratic,
+                ..
+            } => Parabola {
+                vertex,
+                tangent,
+                quadratic,
+            }
+            .at(t),
+            Self::Hyperbola {
+                center,
+                transverse,
+                conjugate,
+                ..
+            } => Hyperbola {
+                center,
+                transverse,
+                conjugate,
+            }
+            .at(t),
+        }
+    }
+
+    fn derivative(self, t: f64) -> Position {
+        match self {
+            Self::Ellipse {
+                center,
+                major,
+                minor,
+                ..
+            } => Ellipse {
+                center,
+                major,
+                minor,
+            }
+            .derivative(t),
+            Self::Parabola {
+                vertex,
+                tangent,
+                quadratic,
+                ..
+            } => Parabola {
+                vertex,
+                tangent,
+                quadratic,
+            }
+            .derivative(t),
+            Self::Hyperbola {
+                center,
+                transverse,
+                conjugate,
+                ..
+            } => Hyperbola {
+                center,
+                transverse,
+                conjugate,
+            }
+            .derivative(t),
+        }
+    }
+}
+
+impl SolvedCurve {
     /// Position at a fraction of the curve's parameter interval.
     pub fn point_at(&self, fraction: f64) -> Position {
-        let (ellipse, start, sweep) = self.ellipse();
-        ellipse.at(start + sweep * fraction)
+        let [start, end] = self.shape.interval();
+        self.shape.at(start + (end - start) * fraction)
+    }
+
+    /// Unit tangent oriented from the declared start toward the declared end.
+    pub fn tangent_at(&self, fraction: f64) -> Position {
+        let [start, end] = self.shape.interval();
+        self.shape
+            .derivative(start + (end - start) * fraction)
+            .unit()
+            .scaled((end - start).signum())
     }
 
     /// Exact axis-aligned bounds of the drawn interval.
     pub fn bounds(&self) -> Bounds {
-        let (ellipse, start, sweep) = self.ellipse();
-        let a = ellipse.at(start);
-        let b = ellipse.at(start + sweep);
+        let [start, end] = self.shape.interval();
+        let a = self.shape.at(start);
+        let b = self.shape.at(end);
         let mut bounds = Bounds {
             min: Position::new(a.x.min(b.x), a.y.min(b.y)),
             max: Position::new(a.x.max(b.x), a.y.max(b.y)),
         };
-        let x_angle = ellipse.minor.x.atan2(ellipse.major.x);
-        let y_angle = ellipse.minor.y.atan2(ellipse.major.y);
-        for angle in [x_angle, x_angle + PI, y_angle, y_angle + PI] {
-            if angle_travel(start, sweep, angle) <= sweep.abs() {
-                let point = ellipse.at(angle);
-                bounds.min.x = bounds.min.x.min(point.x);
-                bounds.min.y = bounds.min.y.min(point.y);
-                bounds.max.x = bounds.max.x.max(point.x);
-                bounds.max.y = bounds.max.y.max(point.y);
+        let mut include = |t| {
+            let point = self.shape.at(t);
+            bounds.min.x = bounds.min.x.min(point.x);
+            bounds.min.y = bounds.min.y.min(point.y);
+            bounds.max.x = bounds.max.x.max(point.x);
+            bounds.max.y = bounds.max.y.max(point.y);
+        };
+        match self.shape {
+            CurveShape::Ellipse {
+                major,
+                minor,
+                sweep,
+                ..
+            } => {
+                let x = minor.x.atan2(major.x);
+                let y = minor.y.atan2(major.y);
+                for t in [x, x + PI, y, y + PI] {
+                    if angle_travel(start, sweep, t) <= sweep.abs() {
+                        include(t);
+                    }
+                }
+            }
+            CurveShape::Parabola {
+                tangent, quadratic, ..
+            } => {
+                for t in [
+                    -tangent.x / (2.0 * quadratic.x),
+                    -tangent.y / (2.0 * quadratic.y),
+                ] {
+                    if t >= start.min(end) && t <= start.max(end) {
+                        include(t);
+                    }
+                }
+            }
+            CurveShape::Hyperbola {
+                transverse,
+                conjugate,
+                ..
+            } => {
+                for t in [
+                    (-conjugate.x / transverse.x).atanh(),
+                    (-conjugate.y / transverse.y).atanh(),
+                ] {
+                    if t >= start.min(end) && t <= start.max(end) {
+                        include(t);
+                    }
+                }
             }
         }
         bounds
@@ -182,49 +430,110 @@ impl SolvedCurve {
     /// Polygonal drawing over the parameter interval. Segments are planned
     /// from a chord-error estimate in sketch units and capped for display.
     pub fn polyline(&self, tolerance: f64) -> Vec<Position> {
-        let (ellipse, _, sweep) = self.ellipse();
-        let radius = ellipse.major.norm().max(ellipse.minor.norm());
-        let count = (sweep.abs() * (radius / (8.0 * tolerance.max(f64::MIN_POSITIVE))).sqrt())
-            .ceil() as usize;
+        let [start, end] = self.shape.interval();
+        let curvature_bound = match self.shape {
+            CurveShape::Ellipse { major, minor, .. } => major.norm().max(minor.norm()),
+            CurveShape::Parabola { quadratic, .. } => 2.0 * quadratic.norm(),
+            CurveShape::Hyperbola {
+                transverse,
+                conjugate,
+                ..
+            } => {
+                let t = start.abs().max(end.abs());
+                transverse.norm() * t.cosh() + conjugate.norm() * t.sinh()
+            }
+        };
+        let count = ((end - start).abs()
+            * (curvature_bound / (8.0 * tolerance.max(f64::MIN_POSITIVE))).sqrt())
+        .ceil() as usize;
         let count = count.clamp(4, 16_384);
         (0..=count)
             .map(|i| self.point_at(i as f64 / count as f64))
             .collect()
     }
 
+    /// Exact weighted quadratic Bézier representation of a parabolic or hyperbolic trim.
+    pub fn rational_quadratic(&self) -> Option<[(Position, f64); 3]> {
+        let [start, end] = self.shape.interval();
+        let a = self.shape.at(start);
+        let b = self.shape.at(end);
+        let half = (end - start) / 2.0;
+        let (middle, weight) = match self.shape {
+            CurveShape::Ellipse { .. } => return None,
+            CurveShape::Parabola { .. } => (a.plus(self.shape.derivative(start).scaled(half)), 1.0),
+            CurveShape::Hyperbola { center, .. } => {
+                let weight = half.cosh();
+                let middle = self.shape.at(start + half).minus(center);
+                (center.plus(middle.scaled(weight.recip())), weight)
+            }
+        };
+        Some([(a, 1.0), (middle, weight), (b, 1.0)])
+    }
+
     /// Signed integral of position cross tangent along this curve.
     pub fn twice_area(&self, origin: Position) -> f64 {
-        let (ellipse, start, sweep) = self.ellipse();
-        let a = ellipse.at(start).minus(origin);
-        let b = ellipse.at(start + sweep).minus(origin);
-        let sector = if sweep.abs() < 0.01 {
-            let square = sweep * sweep;
-            sweep * square / 6.0 * (1.0 - square / 20.0 + square * square / 840.0)
-        } else {
-            sweep - sweep.sin()
+        let [start, end] = self.shape.interval();
+        let a = self.shape.at(start).minus(origin);
+        let b = self.shape.at(end).minus(origin);
+        let span = end - start;
+        let segment = match self.shape {
+            CurveShape::Ellipse {
+                major,
+                minor,
+                sweep,
+                ..
+            } => {
+                let difference = if sweep.abs() < 0.01 {
+                    let square = sweep * sweep;
+                    sweep * square / 6.0 * (1.0 - square / 20.0 + square * square / 840.0)
+                } else {
+                    sweep - sweep.sin()
+                };
+                major.cross(minor) * difference
+            }
+            CurveShape::Parabola {
+                tangent, quadratic, ..
+            } => tangent.cross(quadratic) * span.powi(3) / 3.0,
+            CurveShape::Hyperbola {
+                transverse,
+                conjugate,
+                ..
+            } => {
+                let difference = if span.abs() < 0.01 {
+                    let square = span * span;
+                    -span * square / 6.0 * (1.0 + square / 20.0 + square * square / 840.0)
+                } else {
+                    span - span.sinh()
+                };
+                transverse.cross(conjugate) * difference
+            }
         };
-        a.cross(b) + ellipse.major.cross(ellipse.minor) * sector
+        a.cross(b) + segment
     }
 
     /// Arc length in sketch units, using adaptive quadrature.
     pub fn length(&self) -> f64 {
-        let (ellipse, start, sweep) = self.ellipse();
-        let (a, b) = if sweep < 0.0 {
-            (start + sweep, start)
-        } else {
-            (start, start + sweep)
-        };
-        let speed = |t: f64| ellipse.derivative(t).norm();
-        // Split at principal directions, where the speed reaches its extrema.
+        let [start, end] = self.shape.interval();
+        let (a, b) = (start.min(end), start.max(end));
+        let speed = |t: f64| self.shape.derivative(t).norm();
         let mut knots = vec![a];
-        for k in -8..=8 {
-            let t = k as f64 * PI / 2.0;
-            if t > a && t < b {
-                knots.push(t);
+        if matches!(self.shape, CurveShape::Ellipse { .. }) {
+            // Split at principal directions, where the speed reaches its extrema.
+            for k in -8..=8 {
+                let t = k as f64 * PI / 2.0;
+                if t > a && t < b {
+                    knots.push(t);
+                }
             }
         }
         knots.push(b);
-        let tolerance = ellipse.major.norm().max(ellipse.minor.norm()) * 1e-11;
+        let tolerance = self
+            .point_at(1.0)
+            .minus(self.point_at(0.0))
+            .norm()
+            .max(speed(a))
+            .max(speed(b))
+            * 1e-11;
         knots
             .windows(2)
             .map(|range| integrate(&speed, range[0], range[1], tolerance))

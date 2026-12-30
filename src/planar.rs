@@ -84,6 +84,14 @@ pub(super) enum EllipseAxis {
     Minor,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ConicSize {
+    Focal,
+    Transverse,
+    Conjugate,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(tag = "kind", content = "operands", rename_all = "snake_case")]
 pub(super) enum Measure {
@@ -97,6 +105,7 @@ pub(super) enum Measure {
     ArcRadius(usize),
     ArcDiameter(usize),
     EllipseAxis(usize, EllipseAxis),
+    ConicSize(usize, ConicSize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -363,6 +372,7 @@ pub(super) enum Planar {
     IntrinsicCurve(usize),
     CurveSweep(usize, f64),
     EllipseFocus(PointRef, usize, bool),
+    HyperbolaFocus(PointRef, usize, bool),
     CurveTangent(Locus, Locus, PointRef),
     Sweep(usize, f64),
     SweepBound(usize, BoundDirection, f64),
@@ -573,16 +583,9 @@ impl Planar {
                         .with_bounds([direction.angle_violation(cosine, sine, *target)])
                 });
             }
-            Self::EllipseFocus(reference, index, first) => {
-                let ellipse = state.ellipse(*index);
-                let a = ellipse.major.norm();
-                let b = ellipse.minor.norm();
-                let distance = ((a - b) * (a + b)).max(0.0).sqrt();
-                let sign = if *first { 1.0 } else { -1.0 };
-                let focus = ellipse
-                    .center
-                    .plus(ellipse.major.unit().scaled(sign * distance));
-                pair(point(*reference).minus(focus))
+            Self::EllipseFocus(reference, index, first)
+            | Self::HyperbolaFocus(reference, index, first) => {
+                pair(point(*reference).minus(state.conic_focus(*index, *first)))
             }
             Self::CurveTangent(a, b, p) => {
                 return state.contact_angle(*a, *b, point(*p), |_, sine| {
@@ -834,6 +837,7 @@ pub(super) trait Measurements {
     fn radius(&self, circle: usize) -> f64;
     fn arc_size(&self, index: usize) -> (f64, f64);
     fn ellipse_axis(&self, index: usize, axis: EllipseAxis) -> f64;
+    fn conic_size(&self, index: usize, size: ConicSize) -> f64;
 
     fn frame(&self, locus: Locus) -> (Position, Position) {
         let origin = Position::new(0.0, 0.0);
@@ -878,6 +882,7 @@ pub(super) trait Measurements {
             Measure::ArcRadius(index) => self.arc_size(index).0,
             Measure::ArcDiameter(index) => 2.0 * self.arc_size(index).0,
             Measure::EllipseAxis(index, axis) => self.ellipse_axis(index, axis),
+            Measure::ConicSize(index, size) => self.conic_size(index, size),
         }
     }
 
@@ -920,6 +925,10 @@ impl Measurements for Evaluation<'_> {
             EllipseAxis::Minor => ellipse.minor.norm(),
         }
     }
+
+    fn conic_size(&self, index: usize, size: ConicSize) -> f64 {
+        Evaluation::conic_size(self, index, size)
+    }
 }
 
 impl Measurements for Geometry {
@@ -952,6 +961,16 @@ impl Measurements for Geometry {
         match (self.curves[index].shape, axis) {
             (CurveShape::Ellipse { major, .. }, EllipseAxis::Major) => major.norm(),
             (CurveShape::Ellipse { minor, .. }, EllipseAxis::Minor) => minor.norm(),
+            _ => unreachable!("ellipse axis receiver checked by parser"),
+        }
+    }
+
+    fn conic_size(&self, index: usize, size: ConicSize) -> f64 {
+        match (self.curves[index].shape, size) {
+            (CurveShape::Parabola { quadratic, .. }, ConicSize::Focal) => quadratic.norm(),
+            (CurveShape::Hyperbola { transverse, .. }, ConicSize::Transverse) => transverse.norm(),
+            (CurveShape::Hyperbola { conjugate, .. }, ConicSize::Conjugate) => conjugate.norm(),
+            _ => unreachable!("conic size receiver checked by parser"),
         }
     }
 }

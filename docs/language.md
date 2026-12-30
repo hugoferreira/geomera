@@ -145,6 +145,31 @@ as construction geometry when only its trim should appear in the profile.
 [Full ellipse example](../examples/oblique-bore.geom) ·
 [Trimmed ellipse example](../examples/elliptic-trim.geom)
 
+### Parabolas and hyperbolas
+
+A parabola names its vertex, focus, and two trim endpoints.
+The axis points from the vertex to the focus. Use `.vertex` and `.focus`
+as aliases for those points, and `.focal` for the distance between them.
+
+```geomera
+parabola Reflector = V focus F from P to Q
+hyperbola Rim = O axes A B from P to Q
+```
+
+For the hyperbola, `O` is its center and `A` is the vertex of the selected
+branch. `B` is the perpendicular conjugate semiaxis tip. It can lie on
+either side of the transverse axis. `Rim.transverse` and `Rim.conjugate`
+are the two semiaxis lengths. `F = Rim.focus1` places a point at the derived
+focus toward the selected vertex, and `.focus2` selects the other focus.
+
+The endpoints set the finite interval and its traversal direction.
+`.support` extends the interval along the same branch. For a hyperbola,
+it never selects the branch opposite the declared vertex. Both curves
+support bounded incidence, contact angles and tangency at a named point.
+
+[Parabolic reflector example](../examples/parabolic-reflector.geom) ·
+[Hyperbolic section example](../examples/hyperbolic-section.geom)
+
 ## Hard constraints
 
 | Entry within `constrain` | Effect |
@@ -160,7 +185,7 @@ as construction geometry when only its trim should appear in the profile.
 
 ### Placement and connectivity
 
-A point reference is a point name, `origin`, a line or arc's `.start` or
+A point reference is a point name, `origin`, a line or bounded curve's `.start` or
 `.end`, or a circle or arc's `.center`. Arc point references and line
 endpoint references resolve to their declared points. The built-in `origin`
 always denotes `(0, 0)`.

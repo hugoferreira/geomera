@@ -419,7 +419,7 @@ fn parse_sketch(
                     endpoint_spans,
                 });
             }
-            [Word(K::Ellipse), ..] => {
+            [Word(K::Ellipse | K::Parabola | K::Hyperbola), ..] => {
                 curves::collect(
                     &mut pending_curves,
                     &mut entities,
@@ -495,7 +495,7 @@ fn parse_sketch(
             _ => {
                 return Err(syntax(
                     line,
-                    "expected units, param, point, line, circle, arc, ellipse, constrain or render",
+                    "expected units, param, point, line, circle, arc, ellipse, parabola, hyperbola, constrain or render",
                 ));
             }
         }

@@ -523,7 +523,8 @@ fn measured_entities(measure: DimensionMeasure) -> Vec<SourceEntity> {
             Measure::ArcRadius(index) | Measure::ArcDiameter(index) | Measure::ArcLength(index),
         )
         | Angular(AngularMeasure::Sweep(index)) => [Some(SourceEntity::Arc(index)), None, None],
-        Linear(Measure::EllipseAxis(index, _)) | Angular(AngularMeasure::CurveSweep(index)) => {
+        Linear(Measure::EllipseAxis(index, _) | Measure::ConicSize(index, _))
+        | Angular(AngularMeasure::CurveSweep(index)) => {
             [Some(SourceEntity::Curve(index)), None, None]
         }
         Linear(Measure::Distance(a, b)) => [point_entity(a), point_entity(b), None],

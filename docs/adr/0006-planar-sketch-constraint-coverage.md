@@ -19,7 +19,10 @@ with signed sweeps, bounded incidence and contact, dimensions, and connected
 profiles. Arc point references resolve to named points. Full and trimmed
 ellipses now support named axes and foci, signed trim sweeps, bounded
 incidence and contact, profile topology, hatching, editor picking, and
-SVG and DXF output. Parabolas, hyperbolas, and splines remain open.
+SVG and DXF output. Bounded parabolas and hyperbolas reuse the conic
+contact and profile pipeline. DXF exports their exact quadratic spline
+representation. SVG uses an exact quadratic for parabolas and reports the
+chord-error bound on hyperbola approximations. Spline entities remain open.
 
 Named parameters now supply [driving dimensions](../language.md#named-parameters).
 They resolve forward references and check units before lowering targets to the

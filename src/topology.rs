@@ -1,9 +1,12 @@
+mod conics;
 pub(crate) mod hatching;
+
+use conics::{Conic, EllipseSpan, OpenConic, OpenKind};
 
 use super::*;
 use crate::arc_geometry::{angle_travel, point_on_circle};
 use smallvec::SmallVec;
-use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::f64::consts::{FRAC_PI_2, TAU};
 
 pub(crate) fn is_profile_diagnostic(diagnostic: &Diagnostic) -> bool {
     matches!(
@@ -464,25 +467,87 @@ impl Parametric<'_> {
         self
     }
 
-    fn ellipse(self) -> EllipseSpan {
-        let CurveShape::Ellipse {
-            center,
-            major,
-            minor,
-            mut start,
-            mut sweep,
-        } = self.entity.shape;
-        if self.reversed {
-            start += sweep;
-            sweep = -sweep;
+    fn conic(self) -> Conic {
+        let rotate = |point: Position| point.rotated(self.rotation);
+        let range = |a, b| if self.reversed { [b, a] } else { [a, b] };
+        match self.entity.shape {
+            CurveShape::Ellipse {
+                center,
+                major,
+                minor,
+                mut start,
+                mut sweep,
+            } => {
+                if self.reversed {
+                    start += sweep;
+                    sweep = -sweep;
+                }
+                Conic::Ellipse(EllipseSpan {
+                    center: rotate(center),
+                    major: rotate(major),
+                    minor: rotate(minor),
+                    start,
+                    sweep,
+                    endpoints: self.endpoints,
+                })
+            }
+            CurveShape::Parabola {
+                vertex,
+                tangent,
+                quadratic,
+                start,
+                end,
+            } => Conic::Open(OpenConic {
+                origin: rotate(vertex),
+                x: rotate(tangent),
+                y: rotate(quadratic),
+                kind: OpenKind::Parabola,
+                range: range(start, end),
+                endpoints: self.endpoints,
+            }),
+            CurveShape::Hyperbola {
+                center,
+                transverse,
+                conjugate,
+                start,
+                end,
+            } => Conic::Open(OpenConic {
+                origin: rotate(center),
+                x: rotate(transverse),
+                y: rotate(conjugate),
+                kind: OpenKind::Hyperbola,
+                range: range(start, end),
+                endpoints: self.endpoints,
+            }),
         }
-        EllipseSpan {
-            center: center.rotated(self.rotation),
-            major: major.rotated(self.rotation),
-            minor: minor.rotated(self.rotation),
-            start,
-            sweep,
-            endpoints: self.endpoints,
+    }
+
+    fn touches_open(
+        self,
+        open: OpenConic,
+        target: Conic,
+        tolerance: f64,
+        unexpected: impl Fn(Position) -> bool,
+    ) -> bool {
+        let controls = self
+            .entity
+            .rational_quadratic()
+            .expect("bounded parabola or hyperbola")
+            .map(|(point, weight)| (point.rotated(self.rotation), weight));
+        open.touches(target, controls, tolerance, unexpected)
+    }
+
+    fn crossings(self, y: f64) -> SmallVec<[f64; 2]> {
+        match self.conic() {
+            Conic::Ellipse(ellipse) => ellipse.crossings(y),
+            Conic::Open(conic) => conic.crossings(y),
+        }
+    }
+
+    fn y_extents(self) -> [f64; 4] {
+        match self.conic() {
+            Conic::Ellipse(ellipse) => ellipse.y_extents(),
+            Conic::Open(conic) => conic.y_extents(),
         }
     }
 }
@@ -582,244 +647,6 @@ impl Round {
     }
 }
 
-#[derive(Clone, Copy)]
-struct EllipseSpan {
-    center: Position,
-    major: Position,
-    minor: Position,
-    start: f64,
-    sweep: f64,
-    endpoints: [Position; 2],
-}
-
-impl EllipseSpan {
-    fn at(self, angle: f64) -> Position {
-        let (sine, cosine) = angle.sin_cos();
-        self.center
-            .plus(self.major.scaled(cosine))
-            .plus(self.minor.scaled(sine))
-    }
-
-    fn local(self, vector: Position) -> Position {
-        Position::new(
-            self.major.dot(vector) / self.major.dot(self.major),
-            self.minor.dot(vector) / self.minor.dot(self.minor),
-        )
-    }
-
-    fn covers(self, position: Position, tolerance: f64) -> bool {
-        let local = self.local(position.minus(self.center));
-        angle_travel(self.start, self.sweep, local.y.atan2(local.x)) <= self.sweep.abs()
-            || self
-                .endpoints
-                .iter()
-                .any(|&end| end.minus(position).norm() <= tolerance)
-    }
-
-    fn vertical_cuts(self) -> (f64, [f64; 4]) {
-        let phase = self.minor.y.atan2(self.major.y);
-        let sweep = self.sweep.abs();
-        let mut cuts = [
-            0.0,
-            sweep,
-            angle_travel(self.start, self.sweep, phase).min(sweep),
-            angle_travel(self.start, self.sweep, phase + PI).min(sweep),
-        ];
-        cuts.sort_unstable_by(f64::total_cmp);
-        (phase, cuts)
-    }
-
-    fn y_extents(self) -> [f64; 4] {
-        let (_, cuts) = self.vertical_cuts();
-        let direction = self.sweep.signum();
-        [
-            self.endpoints[0].y,
-            self.endpoints[1].y,
-            self.at(self.start + cuts[1] * direction).y,
-            self.at(self.start + cuts[2] * direction).y,
-        ]
-    }
-
-    fn crossings(self, y: f64) -> SmallVec<[f64; 2]> {
-        let (phase, cuts) = self.vertical_cuts();
-        let direction = self.sweep.signum();
-        let sweep = self.sweep.abs();
-        let amplitude = self.major.y.hypot(self.minor.y);
-        let angle = ((y - self.center.y) / amplitude).clamp(-1.0, 1.0).acos();
-        let endpoint_y = |travel| {
-            if travel == 0.0 {
-                self.endpoints[0].y
-            } else if travel == sweep {
-                self.endpoints[1].y
-            } else {
-                self.at(self.start + travel * direction).y
-            }
-        };
-        cuts.windows(2)
-            .filter_map(|pair| {
-                let [lo, hi] = [pair[0], pair[1]];
-                if lo >= hi || (endpoint_y(lo) > y) == (endpoint_y(hi) > y) {
-                    return None;
-                }
-                let side = (self.start + (lo + hi) * 0.5 * direction - phase).sin();
-                Some(self.at(phase + angle.copysign(side)).x)
-            })
-            .collect()
-    }
-
-    fn touches_segment(
-        self,
-        a: Position,
-        b: Position,
-        tolerance: f64,
-        unexpected: impl Fn(Position) -> bool,
-    ) -> bool {
-        let edge = b.minus(a);
-        let local_edge = self.local(edge);
-        let length = local_edge.norm();
-        let unit = local_edge.scaled(1.0 / length);
-        let center = self.local(self.center.minus(a));
-        let projection = unit.dot(center);
-        let distance = unit.cross(center).abs();
-        let local_tolerance =
-            tolerance * (unit.y / self.major.norm()).hypot(unit.x / self.minor.norm());
-        offsets(1.0, distance, local_tolerance).is_some_and(|solutions| {
-            solutions.into_iter().any(|offset| {
-                let t = (projection + offset) / length;
-                let margin = tolerance / edge.norm();
-                if !(-margin..=1.0 + margin).contains(&t) {
-                    return false;
-                }
-                let point = a.plus(edge.scaled(t));
-                self.covers(point, tolerance) && unexpected(point)
-            })
-        })
-    }
-
-    fn is_near(self, point: Position, tolerance: f64) -> bool {
-        if self
-            .endpoints
-            .iter()
-            .any(|&end| point.minus(end).norm() <= tolerance)
-        {
-            return true;
-        }
-        let local = self.local(point.minus(self.center));
-        if (local.norm() - 1.0).abs() * self.major.norm().min(self.minor.norm()) > tolerance {
-            return false;
-        }
-
-        // Radial projection in unit-circle coordinates is a cheap initial
-        // estimate. Refine in world coordinates for eccentric ellipses.
-        let mut angle = local.y.atan2(local.x);
-        for _ in 0..4 {
-            let (sine, cosine) = angle.sin_cos();
-            let radial = self.major.scaled(cosine).plus(self.minor.scaled(sine));
-            let projected = self.center.plus(radial);
-            let offset = projected.minus(point);
-            if offset.norm() <= tolerance && self.covers(projected, tolerance) {
-                return true;
-            }
-            let tangent = self.minor.scaled(cosine).minus(self.major.scaled(sine));
-            let derivative = tangent.dot(tangent) - offset.dot(radial);
-            if derivative <= 0.0 {
-                break;
-            }
-            angle -= offset.dot(tangent) / derivative;
-        }
-        false
-    }
-
-    fn touches_ellipse(
-        self,
-        target: Self,
-        tolerance: f64,
-        unexpected: impl Fn(Position) -> bool,
-    ) -> bool {
-        let delta = self.center.minus(target.center);
-        let extent = |ellipse: Self| {
-            Position::new(
-                ellipse.major.x.hypot(ellipse.minor.x),
-                ellipse.major.y.hypot(ellipse.minor.y),
-            )
-        };
-        let extent = extent(self).plus(extent(target));
-        if delta.x.abs() > extent.x + tolerance || delta.y.abs() > extent.y + tolerance {
-            return false;
-        }
-        let center = target.local(delta);
-        let major = target.local(self.major);
-        let minor = target.local(self.minor);
-        // On each half-turn substitute q = tan(angle / 2). After clearing
-        // the denominator, the target's implicit ellipse equation is quartic.
-        for rotation in [0.0, PI] {
-            let sign = rotation.cos();
-            let a = center.plus(major.scaled(sign));
-            let b = minor.scaled(2.0 * sign);
-            let c = center.minus(major.scaled(sign));
-            let coefficients = [
-                a.dot(a) - 1.0,
-                2.0 * a.dot(b),
-                b.dot(b) + 2.0 * a.dot(c) - 2.0,
-                2.0 * b.dot(c),
-                c.dot(c) - 1.0,
-            ];
-            if coefficients
-                .iter()
-                .all(|value| value.abs() <= 64.0 * f64::EPSILON)
-            {
-                // Coincident supports can still describe disjoint trims or
-                // share only their declared endpoints.
-                return self
-                    .endpoints
-                    .into_iter()
-                    .chain([self.at(self.start + self.sweep / 2.0)])
-                    .any(|point| unexpected(point) && target.covers(point, tolerance))
-                    || target
-                        .endpoints
-                        .into_iter()
-                        .chain([target.at(target.start + target.sweep / 2.0)])
-                        .any(|point| unexpected(point) && self.covers(point, tolerance));
-            }
-            if polynomial_roots(&coefficients).into_iter().any(|q| {
-                let point = self.at(rotation + 2.0 * q.atan());
-                unexpected(point)
-                    && self.covers(point, tolerance)
-                    && target.covers(point, tolerance)
-            }) {
-                return true;
-            }
-
-            // Solver noise can split a tangent pair or leave a small gap.
-            // The stationary points of the uncleared implicit equation
-            // P(q)/(1+q²)² identify where to check world-space distance.
-            let [d0, d1, d2, d3, d4] = coefficients;
-            let stationary = [
-                d1,
-                2.0 * d2 - 4.0 * d0,
-                3.0 * (d3 - d1),
-                4.0 * d4 - 2.0 * d2,
-                -d3,
-            ];
-            if polynomial_roots(&stationary).into_iter().any(|q| {
-                let point = self.at(rotation + 2.0 * q.atan());
-                unexpected(point)
-                    && self.covers(point, tolerance)
-                    && target.is_near(point, tolerance)
-            }) {
-                return true;
-            }
-        }
-        self.endpoints
-            .into_iter()
-            .any(|point| unexpected(point) && target.is_near(point, tolerance))
-            || target
-                .endpoints
-                .into_iter()
-                .any(|point| unexpected(point) && self.is_near(point, tolerance))
-    }
-}
-
 // Isolate all real roots in [-1, 1]. The roots of the derivative partition
 // the interval into monotone pieces, including stationary (tangent) roots.
 fn polynomial_roots(coefficients: &[f64]) -> SmallVec<[f64; 4]> {
@@ -908,7 +735,14 @@ impl Curve<'_> {
         match self {
             Self::Segment(a, b) => b.minus(a).norm(),
             Self::Round(round) => round.radius,
-            Self::Parametric(curve) => curve.ellipse().major.norm(),
+            Self::Parametric(curve) => match curve.entity.shape {
+                CurveShape::Ellipse { major, .. } => major.norm(),
+                _ => {
+                    let bounds = curve.entity.bounds();
+                    let extent = bounds.max.minus(bounds.min);
+                    extent.x.max(extent.y)
+                }
+            },
         }
     }
 
@@ -953,7 +787,6 @@ fn inside(boundary: &[Curve<'_>], point: Position) -> bool {
             ),
             Curve::Round(round) => round.crossings(point.y).filter(|&x| point.x < x).count(),
             Curve::Parametric(curve) => curve
-                .ellipse()
                 .crossings(point.y)
                 .into_iter()
                 .filter(|&x| point.x < x)
@@ -1004,19 +837,24 @@ fn touches(a: Curve<'_>, b: Curve<'_>, joints: &[Position]) -> bool {
             })
         }
         (Curve::Parametric(curve), Curve::Segment(a, b))
-        | (Curve::Segment(a, b), Curve::Parametric(curve)) => {
-            curve.ellipse().touches_segment(a, b, tolerance, unexpected)
-        }
+        | (Curve::Segment(a, b), Curve::Parametric(curve)) => match curve.conic() {
+            Conic::Ellipse(ellipse) => ellipse.touches_segment(a, b, tolerance, unexpected),
+            Conic::Open(conic) => conic.touches_segment(a, b, tolerance, unexpected),
+        },
         (Curve::Parametric(curve), Curve::Round(round))
-        | (Curve::Round(round), Curve::Parametric(curve)) => {
-            curve
-                .ellipse()
-                .touches_ellipse(round.ellipse(), tolerance, unexpected)
-        }
-        (Curve::Parametric(a), Curve::Parametric(b)) => {
-            a.ellipse()
-                .touches_ellipse(b.ellipse(), tolerance, unexpected)
-        }
+        | (Curve::Round(round), Curve::Parametric(curve)) => match curve.conic() {
+            Conic::Ellipse(ellipse) => {
+                ellipse.touches_ellipse(round.ellipse(), tolerance, unexpected)
+            }
+            Conic::Open(open) => {
+                curve.touches_open(open, Conic::Ellipse(round.ellipse()), tolerance, unexpected)
+            }
+        },
+        (Curve::Parametric(a), Curve::Parametric(b)) => match (a.conic(), b.conic()) {
+            (Conic::Ellipse(a), Conic::Ellipse(b)) => a.touches_ellipse(b, tolerance, unexpected),
+            (Conic::Open(open), target) => a.touches_open(open, target, tolerance, unexpected),
+            (target, Conic::Open(open)) => b.touches_open(open, target, tolerance, unexpected),
+        },
         (Curve::Round(a), Curve::Round(b)) => {
             let delta = b.center.minus(a.center);
             let distance = delta.norm();
@@ -1070,6 +908,7 @@ fn distance_to_segment(point: Position, a: Position, b: Position) -> f64 {
 #[cfg(test)]
 mod ellipse_tests {
     use super::*;
+    use std::f64::consts::PI;
 
     fn ellipse(center: Position, major: Position, minor: Position) -> EllipseSpan {
         EllipseSpan {

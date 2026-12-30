@@ -300,7 +300,62 @@ fn write_svg_curve(svg: &mut String, curve: &SolvedCurve) {
                 .unwrap();
             }
         }
+        CurveShape::Parabola { .. } => {
+            if let Some([(start, _), (control, _), (end, _)]) = curve.rational_quadratic() {
+                writeln!(
+                    svg,
+                    "<path id=\"{}\" d=\"M {} {} Q {} {} {} {}\"/>",
+                    xml(&curve.name),
+                    start.x,
+                    -start.y,
+                    control.x,
+                    -control.y,
+                    end.x,
+                    -end.y,
+                )
+                .unwrap();
+            } else {
+                write_svg_polyline(svg, curve, None);
+            }
+        }
+        CurveShape::Hyperbola {
+            transverse,
+            conjugate,
+            start,
+            end,
+            ..
+        } => {
+            let edge = start.abs().max(end.abs());
+            let max_acceleration =
+                (transverse.norm() * edge.cosh()).hypot(conjugate.norm() * edge.sinh());
+            write_svg_polyline(svg, curve, Some((end - start, max_acceleration)));
+        }
     }
+}
+
+fn curve_export_tolerance(curve: &SolvedCurve) -> f64 {
+    let bounds = curve.bounds();
+    bounds.max.minus(bounds.min).norm() * 1e-6
+}
+
+fn write_svg_polyline(svg: &mut String, curve: &SolvedCurve, acceleration: Option<(f64, f64)>) {
+    let points = curve.polyline(curve_export_tolerance(curve));
+    let [start, tail @ ..] = points.as_slice() else {
+        return;
+    };
+    write!(svg, "<path id=\"{}\"", xml(&curve.name)).unwrap();
+    if let Some((range, bound)) = acceleration
+        && !tail.is_empty()
+    {
+        let step = range / tail.len() as f64;
+        let error = bound * step * step / 8.0;
+        write!(svg, " data-maximum-chord-error=\"{error}\"").unwrap();
+    }
+    write!(svg, " d=\"M {} {}", start.x, -start.y).unwrap();
+    for point in tail {
+        write!(svg, " L {} {}", point.x, -point.y).unwrap();
+    }
+    svg.push_str("\"/>\n");
 }
 
 fn xml(text: &str) -> String {
@@ -325,9 +380,6 @@ pub fn render_dxf(geometry: &Geometry) -> String {
 }
 
 pub fn render_dxf_with_diagnostics(geometry: &Geometry) -> DrawingExport {
-    fn coordinates(dxf: &mut String, p: Position, x: u8) {
-        writeln!(dxf, "{x}\n{}\n{}\n{}\n{}\n0", p.x, x + 10, p.y, x + 20).unwrap();
-    }
     let units = match geometry.units {
         Units::In => 1,
         Units::Mm => 4,
@@ -382,17 +434,9 @@ pub fn render_dxf_with_diagnostics(geometry: &Geometry) -> DrawingExport {
         writeln!(dxf, "0\nLAYER\n100\nAcDbSymbolTableRecord\n100\nAcDbLayerTableRecord\n2\n{layer}\n70\n0\n62\n{color}\n6\nCONTINUOUS").unwrap();
     }
     dxf.push_str("0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n");
-    let entity = |kind: &str, class: &str, layer: &str, style: LineStyle| {
-        let linetype = if style == LineStyle::Dashed {
-            "6\nDASHED\n"
-        } else {
-            ""
-        };
-        format!("0\n{kind}\n100\nAcDbEntity\n8\n{layer}\n{linetype}100\n{class}\n")
-    };
     let write_arc = |dxf: &mut String, arc: DimensionArc, layer, style| {
-        dxf.push_str(&entity("ARC", "AcDbCircle", layer, style));
-        coordinates(dxf, arc.center, 10);
+        dxf.push_str(&dxf_entity("ARC", "AcDbCircle", layer, style));
+        dxf_coordinates(dxf, arc.center, 10);
         let end = arc.start + arc.sweep;
         // DXF traverses counterclockwise around +Z.
         let (start, end) = if arc.sweep < 0.0 {
@@ -418,64 +462,74 @@ pub fn render_dxf_with_diagnostics(geometry: &Geometry) -> DrawingExport {
         }
     };
     let write_label = |dxf: &mut String, layer, anchor, label: &str| {
-        dxf.push_str(&entity("TEXT", "AcDbText", layer, LineStyle::Default));
-        coordinates(dxf, anchor, 10);
+        dxf.push_str(&dxf_entity("TEXT", "AcDbText", layer, LineStyle::Default));
+        dxf_coordinates(dxf, anchor, 10);
         writeln!(
             dxf,
             "40\n{height}\n1\n{}\n72\n1",
             label.replace('Ø', "%%c").replace('°', "%%d")
         )
         .unwrap();
-        coordinates(dxf, anchor, 11);
+        dxf_coordinates(dxf, anchor, 11);
         dxf.push_str("100\nAcDbText\n73\n2\n");
     };
     for [a, b] in hatches {
-        dxf.push_str(&entity("LINE", "AcDbLine", "HATCHING", LineStyle::Default));
-        coordinates(&mut dxf, a, 10);
-        coordinates(&mut dxf, b, 11);
+        dxf.push_str(&dxf_entity(
+            "LINE",
+            "AcDbLine",
+            "HATCHING",
+            LineStyle::Default,
+        ));
+        dxf_coordinates(&mut dxf, a, 10);
+        dxf_coordinates(&mut dxf, b, 11);
     }
     for [a, b] in drafting {
-        dxf.push_str(&entity("LINE", "AcDbLine", "DRAFTING", LineStyle::Default));
-        coordinates(&mut dxf, a, 10);
-        coordinates(&mut dxf, b, 11);
+        dxf.push_str(&dxf_entity(
+            "LINE",
+            "AcDbLine",
+            "DRAFTING",
+            LineStyle::Default,
+        ));
+        dxf_coordinates(&mut dxf, a, 10);
+        dxf_coordinates(&mut dxf, b, 11);
     }
     for cut in cuts {
         for [a, b] in cut.strokes {
-            dxf.push_str(&entity(
+            dxf.push_str(&dxf_entity(
                 "LINE",
                 "AcDbLine",
                 "CUTTING_PLANES",
                 LineStyle::Default,
             ));
-            coordinates(&mut dxf, a, 10);
-            coordinates(&mut dxf, b, 11);
+            dxf_coordinates(&mut dxf, a, 10);
+            dxf_coordinates(&mut dxf, b, 11);
         }
         for label in cut.label_positions {
             write_label(&mut dxf, "CUTTING_PLANES", label, cut.label);
         }
     }
     for line in visible_lines {
-        dxf.push_str(&entity(
+        dxf.push_str(&dxf_entity(
             "LINE",
             "AcDbLine",
             layer(line.construction),
             line.style,
         ));
-        coordinates(&mut dxf, geometry.points[line.start].position, 10);
-        coordinates(&mut dxf, geometry.points[line.end].position, 11);
+        dxf_coordinates(&mut dxf, geometry.points[line.start].position, 10);
+        dxf_coordinates(&mut dxf, geometry.points[line.end].position, 11);
     }
     for circle in geometry
         .circles
         .iter()
         .filter(|circle| geometry.render.construction || !circle.construction)
     {
-        dxf.push_str(&entity(
+        dxf.push_str(&dxf_entity(
             "CIRCLE",
             "AcDbCircle",
             layer(circle.construction),
             LineStyle::Default,
         ));
-        coordinates(&mut dxf, circle.center, 10);
+        dxf_coordinates(&mut dxf, circle.center, 10);
         writeln!(dxf, "40\n{}", circle.radius).unwrap();
     }
     for arc in visible_arcs(geometry) {
@@ -512,12 +566,7 @@ pub fn render_dxf_with_diagnostics(geometry: &Geometry) -> DrawingExport {
                 }
                 if ratio < 1e-6 {
                     let tolerance = major.norm() * 1e-6;
-                    let points = curve.polyline(tolerance);
-                    for pair in points.windows(2) {
-                        dxf.push_str(&entity("LINE", "AcDbLine", layer, LineStyle::Default));
-                        coordinates(&mut dxf, pair[0], 10);
-                        coordinates(&mut dxf, pair[1], 11);
-                    }
+                    write_dxf_polyline(&mut dxf, layer, &curve.polyline(tolerance));
                     curve_diagnostics.push(diagnostic(
                         "dxf_curve_approximation",
                         None,
@@ -541,14 +590,39 @@ pub fn render_dxf_with_diagnostics(geometry: &Geometry) -> DrawingExport {
                         direction as i8,
                     )
                 };
-                dxf.push_str(&entity("ELLIPSE", "AcDbEllipse", layer, LineStyle::Default));
-                coordinates(&mut dxf, center, 10);
-                coordinates(&mut dxf, major, 11);
+                dxf.push_str(&dxf_entity(
+                    "ELLIPSE",
+                    "AcDbEllipse",
+                    layer,
+                    LineStyle::Default,
+                ));
+                dxf_coordinates(&mut dxf, center, 10);
+                dxf_coordinates(&mut dxf, major, 11);
                 writeln!(
                     dxf,
                     "210\n0\n220\n0\n230\n{normal}\n40\n{ratio}\n41\n{start}\n42\n{end}",
                 )
                 .unwrap();
+            }
+            CurveShape::Parabola { .. } | CurveShape::Hyperbola { .. } => {
+                if let Some(control) = curve.rational_quadratic() {
+                    const KNOTS: [f64; 6] = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+                    write_dxf_spline(&mut dxf, layer, 2, &KNOTS, &control);
+                } else {
+                    write_dxf_polyline(
+                        &mut dxf,
+                        layer,
+                        &curve.polyline(curve_export_tolerance(curve)),
+                    );
+                    curve_diagnostics.push(diagnostic(
+                        "dxf_curve_approximation",
+                        None,
+                        format!(
+                            "curve '{}' could not be encoded as a quadratic spline",
+                            curve.name
+                        ),
+                    ));
+                }
             }
         }
     }
@@ -558,13 +632,13 @@ pub fn render_dxf_with_diagnostics(geometry: &Geometry) -> DrawingExport {
         .zip(isolated_point_mask(geometry))
         .filter(|(_, isolated)| *isolated)
     {
-        dxf.push_str(&entity(
+        dxf.push_str(&dxf_entity(
             "POINT",
             "AcDbPoint",
             layer(point.construction),
             LineStyle::Default,
         ));
-        coordinates(&mut dxf, point.position, 10);
+        dxf_coordinates(&mut dxf, point.position, 10);
     }
     let DimensionLayout {
         drawings,
@@ -576,14 +650,14 @@ pub fn render_dxf_with_diagnostics(geometry: &Geometry) -> DrawingExport {
     diagnostics.extend(curve_diagnostics);
     for dimension in drawings {
         for [a, b] in dimension.strokes {
-            dxf.push_str(&entity(
+            dxf.push_str(&dxf_entity(
                 "LINE",
                 "AcDbLine",
                 "DIMENSIONS",
                 LineStyle::Default,
             ));
-            coordinates(&mut dxf, a, 10);
-            coordinates(&mut dxf, b, 11);
+            dxf_coordinates(&mut dxf, a, 10);
+            dxf_coordinates(&mut dxf, b, 11);
         }
         if let Some(arc) = dimension.arc {
             write_arc(&mut dxf, arc, "DIMENSIONS", LineStyle::Default);
@@ -594,6 +668,70 @@ pub fn render_dxf_with_diagnostics(geometry: &Geometry) -> DrawingExport {
     DrawingExport {
         data: dxf,
         diagnostics,
+    }
+}
+
+fn dxf_coordinates(dxf: &mut String, point: Position, code: u8) {
+    writeln!(
+        dxf,
+        "{code}\n{}\n{}\n{}\n{}\n0",
+        point.x,
+        code + 10,
+        point.y,
+        code + 20
+    )
+    .unwrap();
+}
+
+fn dxf_entity(kind: &str, class: &str, layer: &str, style: LineStyle) -> String {
+    let linetype = if style == LineStyle::Dashed {
+        "6\nDASHED\n"
+    } else {
+        ""
+    };
+    format!("0\n{kind}\n100\nAcDbEntity\n8\n{layer}\n{linetype}100\n{class}\n")
+}
+
+fn write_dxf_polyline(dxf: &mut String, layer: &str, points: &[Position]) {
+    for pair in points.windows(2) {
+        dxf.push_str(&dxf_entity("LINE", "AcDbLine", layer, LineStyle::Default));
+        dxf_coordinates(dxf, pair[0], 10);
+        dxf_coordinates(dxf, pair[1], 11);
+    }
+}
+
+fn write_dxf_spline(
+    dxf: &mut String,
+    layer: &str,
+    degree: usize,
+    knots: &[f64],
+    control: &[(Position, f64)],
+) {
+    let rational = control.iter().any(|&(_, weight)| weight != 1.0);
+    let flags = 8 | if rational { 4 } else { 0 };
+    dxf.push_str(&dxf_entity(
+        "SPLINE",
+        "AcDbSpline",
+        layer,
+        LineStyle::Default,
+    ));
+    writeln!(
+        dxf,
+        "210\n0\n220\n0\n230\n1\n70\n{flags}\n71\n{degree}\n72\n{}\n73\n{}\n74\n0",
+        knots.len(),
+        control.len(),
+    )
+    .unwrap();
+    for knot in knots {
+        writeln!(dxf, "40\n{knot}").unwrap();
+    }
+    if rational {
+        for (_, weight) in control {
+            writeln!(dxf, "41\n{weight}").unwrap();
+        }
+    }
+    for &(point, _) in control {
+        dxf_coordinates(dxf, point, 10);
     }
 }
 
@@ -682,5 +820,95 @@ mod tests {
         assert_eq!(value(1, "230"), "-1");
         assert_eq!(value(1, "41").parse::<f64>().unwrap(), 0.0);
         assert_eq!(value(1, "42").parse::<f64>().unwrap(), FRAC_PI_2);
+    }
+
+    #[test]
+    fn svg_and_dxf_keep_parabolic_and_hyperbolic_trims_distinct() {
+        let mut geometry = ellipse_geometry();
+        let endpoint = 1.0_f64.asinh();
+        geometry.curves = vec![
+            SolvedCurve {
+                name: "Parabolic".into(),
+                construction: false,
+                endpoints: Some([0, 1]),
+                shape: CurveShape::Parabola {
+                    vertex: Position::new(0.0, 0.0),
+                    tangent: Position::new(1.0, 0.0),
+                    quadratic: Position::new(0.0, 0.25),
+                    start: -2.0,
+                    end: 2.0,
+                },
+            },
+            SolvedCurve {
+                name: "Hyperbolic".into(),
+                construction: false,
+                endpoints: Some([0, 1]),
+                shape: CurveShape::Hyperbola {
+                    center: Position::new(0.0, 0.0),
+                    transverse: Position::new(3.0, 0.0),
+                    conjugate: Position::new(0.0, 2.0),
+                    start: -endpoint,
+                    end: endpoint,
+                },
+            },
+        ];
+        let svg = render_svg(&geometry);
+        assert!(svg.contains("<path id=\"Parabolic\" d=\"M -2 -1 Q 0 1 2 -1\"/>"));
+        let hyperbola = svg
+            .lines()
+            .find(|line| line.starts_with("<path id=\"Hyperbolic\""))
+            .unwrap();
+        let bound = hyperbola
+            .split_once("data-maximum-chord-error=\"")
+            .unwrap()
+            .1
+            .split_once('"')
+            .unwrap()
+            .0
+            .parse::<f64>()
+            .unwrap();
+        assert!(bound > 0.0 && bound <= curve_export_tolerance(&geometry.curves[1]));
+        assert!(hyperbola.contains(" L "));
+
+        let dxf = render_dxf_with_diagnostics(&geometry);
+        assert!(dxf.diagnostics.is_empty());
+        let read_fields = |entity: &str| {
+            entity
+                .lines()
+                .collect::<Vec<_>>()
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&[code, value]| (code.to_owned(), value.parse::<f64>().ok()))
+                .collect::<Vec<_>>()
+        };
+        let splines: Vec<_> = dxf
+            .data
+            .split("0\nSPLINE\n")
+            .skip(1)
+            .map(read_fields)
+            .collect();
+        assert_eq!(splines.len(), 2);
+        for (index, fields) in splines.iter().enumerate() {
+            let values = |code: &str| {
+                fields
+                    .iter()
+                    .filter_map(|(field, value)| if field == code { *value } else { None })
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(values("71"), [2.0]);
+            assert_eq!(values("40"), [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
+            assert_eq!(values("73"), [3.0]);
+            if index == 0 {
+                assert_eq!(values("70"), [8.0]);
+                assert!(values("41").is_empty());
+            } else {
+                assert_eq!(values("70"), [12.0]);
+                let [first, middle, last] = values("41").try_into().unwrap();
+                assert_eq!([first, last], [1.0; 2]);
+                assert!((middle - 2.0_f64.sqrt()).abs() < 1e-12);
+                assert!((values("10")[1] - 3.0 / 2.0_f64.sqrt()).abs() < 1e-12);
+            }
+        }
     }
 }

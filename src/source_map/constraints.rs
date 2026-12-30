@@ -238,7 +238,7 @@ fn planar_operands(planar: &Planar, push: &mut impl FnMut(Option<Entity>)) -> Co
             push(Some(Entity::Curve(curve)));
             Kind::Sweep
         }
-        P::EllipseFocus(point, curve, _) => {
+        P::EllipseFocus(point, curve, _) | P::HyperbolaFocus(point, curve, _) => {
             push(point_entity(point));
             push(Some(Entity::Curve(curve)));
             Kind::Incidence
@@ -335,9 +335,10 @@ fn planar_operands(planar: &Planar, push: &mut impl FnMut(Option<Entity>)) -> Co
             }
             match measure {
                 Measure::Length(_) | Measure::ArcLength(_) => Kind::Length,
-                Measure::Radius(_) | Measure::ArcRadius(_) | Measure::EllipseAxis(..) => {
-                    Kind::Radius
-                }
+                Measure::Radius(_)
+                | Measure::ArcRadius(_)
+                | Measure::EllipseAxis(..)
+                | Measure::ConicSize(..) => Kind::Radius,
                 Measure::Diameter(_) | Measure::ArcDiameter(_) => Kind::Diameter,
                 _ => Kind::Distance,
             }

@@ -169,3 +169,122 @@ fn internally_tangent_holes_are_diagnosed_with_solver_tolerance() {
     let result = separate.geometry.unwrap();
     assert!(matches!(result.profiles.as_slice(), [profile] if profile.holes.len() == 1));
 }
+
+const PARABOLIC_SECTION: &str = "sketch reflector_section
+    point V, F, P, Q
+    parabola Rim = V focus F from P to Q
+    line Chord = Q -- P
+    constrain
+        V = origin
+        F = (0, 1)
+        P = (-2, 1)
+        Q = (2, 1)
+    render
+        hatch Rim angle 0 spacing 0.5";
+
+#[test]
+fn a_parabolic_section_closes_a_profile_and_clips_hatching() {
+    let result = geometry(PARABOLIC_SECTION);
+    let [profile] = result.profiles.as_slice() else {
+        panic!("expected the parabolic segment and its chord to close");
+    };
+    assert!(matches!(&profile.boundary, Boundary::Path { edges } if edges.len() == 2));
+    near(profile.area(&result), 8.0 / 3.0);
+    near(
+        profile.perimeter(&result),
+        4.0 + 2.0 * (2.0_f64.sqrt() + 1.0_f64.asinh()),
+    );
+
+    let strokes = hatch_strokes(&result, 0.0);
+    let [first, _] = strokes.as_slice() else {
+        panic!("expected two interior hatch rows, found {strokes:?}");
+    };
+    near(first[0].y, 0.25);
+    near(first[0].x, -1.0);
+    near(first[1].x, 1.0);
+}
+
+#[test]
+fn a_hyperbolic_section_closes_a_profile_and_clips_hatching() {
+    let result = geometry(
+        "sketch hyperbolic_section
+    point O, A, B, P, Q
+    hyperbola Rim = O axes A B from P to Q
+    line Chord = Q -- P
+    constrain
+        O = origin
+        A = (3, 0)
+        B = (0, 2)
+        P = (4.242640687119285, -2)
+        Q = (4.242640687119285, 2)
+    render
+        hatch Rim angle 0 spacing 1",
+    );
+    let [profile] = result.profiles.as_slice() else {
+        panic!("expected the hyperbola branch and its chord to close");
+    };
+    assert!(matches!(&profile.boundary, Boundary::Path { edges } if edges.len() == 2));
+    near(
+        profile.area(&result),
+        6.0 * (2.0_f64.sqrt() - 1.0_f64.asinh()),
+    );
+    near(profile.perimeter(&result), 8.83448150466473);
+
+    let strokes = hatch_strokes(&result, 0.0);
+    let [_, _, third, _] = strokes.as_slice() else {
+        panic!("expected four interior hatch rows, found {strokes:?}");
+    };
+    near(third[0].y, 0.5);
+    near(third[0].x, 0.75 * 17.0_f64.sqrt());
+    near(third[1].x, 3.0 * 2.0_f64.sqrt());
+}
+
+#[test]
+fn a_circle_tangent_to_the_parabola_diagnoses_crossing_profiles() {
+    let source = PARABOLIC_SECTION
+        .replace("    constrain", "    circle Neighbor\n    constrain")
+        .replace(
+            "    render",
+            "        Neighbor = (0, -1) radius 1\n    render",
+        );
+    let report = solve(&parse(&source).unwrap());
+    assert_eq!(report.status, SolveStatus::Solved);
+    assert!(report.geometry.unwrap().profiles.is_empty());
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "intersecting_profiles")
+    );
+}
+
+#[rstest::rstest]
+#[case(0.8, true)]
+#[case(0.0, true)]
+#[case(-0.01, false)]
+fn parabolic_boundaries_cross_touch_or_stay_separate(#[case] height: f64, #[case] intersect: bool) {
+    let source = PARABOLIC_SECTION
+        .replace("    point V, F, P, Q", "    point V, F, P, Q, W, G, R, S")
+        .replace(
+            "    constrain",
+            "    parabola Opposite = W focus G from R to S\n    line Cap = S -- R\n    constrain",
+        )
+        .replace(
+            "    render",
+            &format!(
+                "        W = (0, {height})\n        G = (0, {y})\n        R = (-2, {y})\n        S = (2, {y})\n    render",
+                y = height - 1.0
+            ),
+        );
+    let report = solve(&parse(&source).unwrap());
+    assert_eq!(report.status, SolveStatus::Solved);
+    assert_eq!(
+        report
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "intersecting_profiles"),
+        intersect
+    );
+    let result = report.geometry.unwrap();
+    assert_eq!(result.profiles.len(), if intersect { 0 } else { 2 });
+}

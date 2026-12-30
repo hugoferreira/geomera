@@ -3,9 +3,10 @@
 use crate::arc_geometry::{
     angle_travel, directed_tangent, outside_sweep, point_on_circle, shortest_turn,
 };
-use crate::curve_geometry::Ellipse;
+use crate::curve_geometry::{Ellipse, Hyperbola, Parabola};
 use crate::planar::{
-    Angle, AngleTarget, EllipseAxis, Locus, Measure, MeasureTarget, Measurements, PointRef,
+    Angle, AngleTarget, ConicSize, EllipseAxis, Locus, Measure, MeasureTarget, Measurements,
+    PointRef,
 };
 use crate::{
     Bounds, CurveShape, Diagnostic, Geometry, Planar, Position, Relation, SourceEntity, diagnostic,
@@ -704,7 +705,32 @@ fn graphic(geometry: &Geometry, annotation: DimensionAnnotation) -> Option<Graph
                 };
                 distance([center, center.plus(vector)], placement)
             }
+            _ => return None,
         },
+        Measure::ConicSize(index, size) => {
+            let (origin, vector) = match (geometry.curves[index].shape, size) {
+                (
+                    CurveShape::Parabola {
+                        vertex, quadratic, ..
+                    },
+                    ConicSize::Focal,
+                ) => (vertex, quadratic),
+                (
+                    CurveShape::Hyperbola {
+                        center, transverse, ..
+                    },
+                    ConicSize::Transverse,
+                ) => (center, transverse),
+                (
+                    CurveShape::Hyperbola {
+                        center, conjugate, ..
+                    },
+                    ConicSize::Conjugate,
+                ) => (center, conjugate),
+                _ => return None,
+            };
+            distance([origin, origin.plus(vector)], placement)
+        }
         other => round(geometry, other),
     })
 }
@@ -825,6 +851,7 @@ pub(crate) fn angular_value(geometry: &Geometry, measure: AngularMeasure) -> Opt
     if let AngularMeasure::CurveSweep(index) = measure {
         return match geometry.curves.get(index)?.shape {
             CurveShape::Ellipse { sweep, .. } => Some(-sweep.to_degrees()),
+            _ => None,
         };
     }
     match angular(geometry, measure)? {
@@ -989,7 +1016,8 @@ fn contact_ray(geometry: &Geometry, locus: Locus, point: Position) -> Option<(Po
         }
         Locus::Curve(index) | Locus::SupportingCurve(index) => {
             let curve = geometry.curves.get(index)?;
-            match curve.shape {
+            let [start, end] = curve.shape.interval();
+            let (phase, span, outside) = match curve.shape {
                 CurveShape::Ellipse {
                     center,
                     major,
@@ -1003,21 +1031,58 @@ fn contact_ray(geometry: &Geometry, locus: Locus, point: Position) -> Option<(Po
                         minor,
                     };
                     let phase = ellipse.parameter(point);
-                    let span = major.norm();
-                    if point.minus(ellipse.at(phase)).norm() > tolerance(span) {
-                        return None;
-                    }
                     let travel = angle_travel(start, sweep, phase);
                     let outside = (travel - sweep.abs()).min(TAU - travel);
-                    if matches!(locus, Locus::Curve(_)) && outside > 1e-7 {
-                        return None;
-                    }
-                    let tangent = ellipse.derivative(phase).unit().scaled(sweep.signum());
-                    Some((tangent, span, 0.0))
+                    (phase, major.norm(), outside > 1e-7)
                 }
+                CurveShape::Parabola {
+                    vertex,
+                    tangent,
+                    quadratic,
+                    ..
+                } => {
+                    let parabola = Parabola {
+                        vertex,
+                        tangent,
+                        quadratic,
+                    };
+                    let phase = parabola.parameter(point);
+                    (phase, quadratic.norm(), outside_interval(phase, start, end))
+                }
+                CurveShape::Hyperbola {
+                    center,
+                    transverse,
+                    conjugate,
+                    ..
+                } => {
+                    let hyperbola = Hyperbola {
+                        center,
+                        transverse,
+                        conjugate,
+                    };
+                    let phase = hyperbola.parameter(point);
+                    (
+                        phase,
+                        transverse.norm(),
+                        outside_interval(phase, start, end),
+                    )
+                }
+            };
+            let fraction = (phase - start) / (end - start);
+            if (matches!(locus, Locus::Curve(_)) && outside)
+                || point.minus(curve.point_at(fraction)).norm() > tolerance(span)
+            {
+                return None;
             }
+            let tangent = curve.tangent_at(fraction);
+            (tangent.norm() > 0.0).then_some((tangent, span, 0.0))
         }
     }
+}
+
+fn outside_interval(parameter: f64, start: f64, end: f64) -> bool {
+    let epsilon = 1e-7 * (end - start).abs() + 32.0 * f64::EPSILON * start.abs().max(end.abs());
+    !(start.min(end) - epsilon..=start.max(end) + epsilon).contains(&parameter)
 }
 
 fn angular_layout(
@@ -1917,5 +1982,62 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn conic_contact_checked_against_trim_orientation_and_branch() {
+        let sketch = crate::parse("sketch conic_dimensions\n    point A, B").unwrap();
+        let mut geometry = crate::solve(&sketch).geometry.unwrap();
+        geometry.curves = vec![
+            crate::SolvedCurve {
+                name: "Parabola".into(),
+                construction: false,
+                endpoints: Some([0, 1]),
+                shape: CurveShape::Parabola {
+                    vertex: Position::new(0.0, 0.0),
+                    tangent: Position::new(1.0, 0.0),
+                    quadratic: Position::new(0.0, 0.25),
+                    start: 2.0,
+                    end: -2.0,
+                },
+            },
+            crate::SolvedCurve {
+                name: "Hyperbola".into(),
+                construction: false,
+                endpoints: Some([0, 1]),
+                shape: CurveShape::Hyperbola {
+                    center: Position::new(0.0, 0.0),
+                    transverse: Position::new(3.0, 0.0),
+                    conjugate: Position::new(0.0, 2.0),
+                    start: -1.0,
+                    end: 1.0,
+                },
+            },
+        ];
+        let beyond = Position::new(3.0, 2.25);
+        assert!(contact_ray(&geometry, Locus::Curve(0), beyond).is_none());
+        let tangent = contact_ray(&geometry, Locus::SupportingCurve(0), beyond)
+            .unwrap()
+            .0;
+        assert!(tangent.x < 0.0 && tangent.y < 0.0);
+        let reverse_branch = Position::new(-3.0, 0.0);
+        assert!(contact_ray(&geometry, Locus::SupportingCurve(1), reverse_branch).is_none());
+
+        for (index, size, expected) in [
+            (0, ConicSize::Focal, 0.25),
+            (1, ConicSize::Transverse, 3.0),
+            (1, ConicSize::Conjugate, 2.0),
+        ] {
+            let annotation = DimensionAnnotation {
+                named_reference: false,
+                source_line: 1,
+                measure: DimensionMeasure::Linear(Measure::ConicSize(index, size)),
+                placement: DimensionPlacement::AUTO,
+                format: DimensionFormat::Default,
+                driver: None,
+                expression: None,
+            };
+            assert_eq!(graphic(&geometry, annotation).unwrap().value(), expected);
+        }
     }
 }

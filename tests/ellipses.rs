@@ -25,7 +25,9 @@ fn names_and_drives_semiaxes_with_derived_focus_points() {
     let report = solve(&sketch);
     assert_eq!(report.status, SolveStatus::Solved, "{report:?}");
     let geometry = report.geometry.unwrap();
-    let CurveShape::Ellipse { major, minor, .. } = geometry.curves[0].shape;
+    let CurveShape::Ellipse { major, minor, .. } = geometry.curves[0].shape else {
+        panic!("expected ellipse")
+    };
     near(major.x, 4.0);
     near(minor.y, 2.0);
     near(geometry.points[3].position.x, 12.0_f64.sqrt());
@@ -43,7 +45,9 @@ fn an_open_sweep_preserves_both_trims_and_their_profiles() {
         .chain(&report.alternatives)
         .map(|geometry| {
             assert_eq!(geometry.profiles.len(), 1);
-            let CurveShape::Ellipse { sweep, .. } = geometry.curves[1].shape;
+            let CurveShape::Ellipse { sweep, .. } = geometry.curves[1].shape else {
+                panic!("expected trim")
+            };
             let expected_area = 4.0 * sweep.abs();
             near(geometry.profiles[0].area(geometry), expected_area);
             sweep

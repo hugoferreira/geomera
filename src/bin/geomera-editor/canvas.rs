@@ -1903,4 +1903,57 @@ mod tests {
             [SourceEntity::Curve(0)],
         );
     }
+
+    #[test]
+    fn picks_visible_parabolic_and_hyperbolic_trims() {
+        use geomera::CurveShape;
+
+        let sketch = geomera::parse(
+            "sketch conics\n    construction point A, B, C, D\n    constrain\n        A = (-2, 1)\n        B = (2, 1)\n        C = (10, -2)\n        D = (10, 2)",
+        )
+        .unwrap();
+        let mut geometry = geomera::solve(&sketch).geometry.unwrap();
+        let parabola = SolvedCurve {
+            name: "Parabola".into(),
+            construction: false,
+            endpoints: Some([0, 1]),
+            shape: CurveShape::Parabola {
+                vertex: Position { x: 0.0, y: 0.0 },
+                tangent: Position { x: 1.0, y: 0.0 },
+                quadratic: Position { x: 0.0, y: 0.25 },
+                start: -2.0,
+                end: 2.0,
+            },
+        };
+        let end = 1.0_f64.asinh();
+        let hyperbola = SolvedCurve {
+            name: "Hyperbola".into(),
+            construction: false,
+            endpoints: Some([2, 3]),
+            shape: CurveShape::Hyperbola {
+                center: Position {
+                    x: 10.0 - 3.0 * 2.0_f64.sqrt(),
+                    y: 0.0,
+                },
+                transverse: Position { x: 3.0, y: 0.0 },
+                conjugate: Position { x: 0.0, y: 2.0 },
+                start: -end,
+                end,
+            },
+        };
+        geometry.curves = vec![parabola, hyperbola];
+        let transform = Transform::fit(
+            Rect::from_min_size(Pos2::ZERO, Vec2::splat(400.0)),
+            &geometry,
+            1.0,
+            Vec2::ZERO,
+        );
+        for (i, curve) in geometry.curves.iter().enumerate() {
+            let midpoint = transform.to_screen(curve.point_at(0.5));
+            assert_eq!(
+                entity_candidates(&geometry, &transform, midpoint),
+                [SourceEntity::Curve(i)],
+            );
+        }
+    }
 }

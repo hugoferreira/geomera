@@ -3,20 +3,28 @@ use super::*;
 use crate::curve_geometry::{Curve, CurveDefinition};
 
 #[derive(Clone, Copy)]
-enum EllipseSource<'a> {
+enum CurveSource<'a> {
     Axes([&'a str; 3]),
     Trim {
         guide: &'a str,
         start: &'a str,
         end: &'a str,
     },
+    Parabola {
+        frame: [&'a str; 2],
+        ends: [&'a str; 2],
+    },
+    Hyperbola {
+        frame: [&'a str; 3],
+        ends: [&'a str; 2],
+    },
 }
 
 pub(super) struct PendingCurve<'a> {
     declaration: Declaration,
     line: usize,
-    source: EllipseSource<'a>,
-    spans: Option<[SourceSpan; 3]>,
+    source: CurveSource<'a>,
+    spans: Option<Vec<SourceSpan>>,
 }
 
 pub(super) fn collect<'a>(
@@ -39,8 +47,8 @@ pub(super) fn collect<'a>(
             minor,
         ] => (
             name.text(),
-            EllipseSource::Axes([center.text(), major.text(), minor.text()]),
-            [3, 5, 6],
+            CurveSource::Axes([center.text(), major.text(), minor.text()]),
+            &[3, 5, 6][..],
         ),
         [
             Word(K::Ellipse),
@@ -53,13 +61,64 @@ pub(super) fn collect<'a>(
             end,
         ] => (
             name.text(),
-            EllipseSource::Trim {
+            CurveSource::Trim {
                 guide: guide.text(),
                 start: start.text(),
                 end: end.text(),
             },
-            [3, 5, 7],
+            &[3, 5, 7][..],
         ),
+        [
+            Word(K::Parabola),
+            name,
+            Punct(S::Equal),
+            vertex,
+            Word(K::Focus),
+            focus,
+            Word(K::From),
+            start,
+            Word(K::To),
+            end,
+        ] => (
+            name.text(),
+            CurveSource::Parabola {
+                frame: [vertex.text(), focus.text()],
+                ends: [start.text(), end.text()],
+            },
+            &[3, 5, 7, 9][..],
+        ),
+        [
+            Word(K::Hyperbola),
+            name,
+            Punct(S::Equal),
+            center,
+            Word(K::Axes),
+            vertex,
+            conjugate,
+            Word(K::From),
+            start,
+            Word(K::To),
+            end,
+        ] => (
+            name.text(),
+            CurveSource::Hyperbola {
+                frame: [center.text(), vertex.text(), conjugate.text()],
+                ends: [start.text(), end.text()],
+            },
+            &[3, 5, 6, 8, 10][..],
+        ),
+        [Word(K::Parabola), ..] => {
+            return Err(syntax(
+                line,
+                "expected 'parabola NAME = VERTEX focus FOCUS from START to END'",
+            ));
+        }
+        [Word(K::Hyperbola), ..] => {
+            return Err(syntax(
+                line,
+                "expected 'hyperbola NAME = CENTER axes VERTEX CONJUGATE from START to END'",
+            ));
+        }
         _ => {
             return Err(syntax(
                 line,
@@ -78,7 +137,7 @@ pub(super) fn collect<'a>(
             }
         };
         map.declare(entity, span(1));
-        operands.map(span)
+        operands.iter().copied().map(span).collect()
     });
     pending.push(PendingCurve {
         declaration: Declaration {
@@ -101,7 +160,7 @@ pub(super) fn resolve(
     for curve in &pending {
         let line = curve.line;
         let (definition, references) = match curve.source {
-            EllipseSource::Axes(tips) => {
+            CurveSource::Axes(tips) => {
                 let [center, major, minor] = [
                     point(entities, tips[0], line)?,
                     point(entities, tips[1], line)?,
@@ -119,17 +178,17 @@ pub(super) fn resolve(
                         major,
                         minor,
                     },
-                    [center, major, minor].map(Entity::Point),
+                    [center, major, minor].map(Entity::Point).to_vec(),
                 )
             }
-            EllipseSource::Trim { guide, start, end } => {
+            CurveSource::Trim { guide, start, end } => {
                 let Some(Entity::Curve(guide)) = entities.get(guide).copied() else {
                     return Err(syntax(
                         line,
                         "expected a declared full ellipse as the trim guide",
                     ));
                 };
-                if !matches!(pending[guide].source, EllipseSource::Axes(_)) {
+                if !matches!(pending[guide].source, CurveSource::Axes(_)) {
                     return Err(syntax(line, "a trim guide must be a full ellipse"));
                 }
                 let (start, end) = (point(entities, start, line)?, point(entities, end, line)?);
@@ -155,11 +214,65 @@ pub(super) fn resolve(
                         end,
                         sweep_slot,
                     },
-                    [
+                    vec![
                         Entity::Curve(guide),
                         Entity::Point(start),
                         Entity::Point(end),
                     ],
+                )
+            }
+            CurveSource::Parabola {
+                frame: [vertex, focus],
+                ends: [start, end],
+            } => {
+                let (vertex, focus) = (
+                    point(entities, vertex, line)?,
+                    point(entities, focus, line)?,
+                );
+                let (start, end) = trim_points(entities, start, end, line)?;
+                if vertex == focus {
+                    return Err(syntax(
+                        line,
+                        "a parabola needs distinct vertex and focus points",
+                    ));
+                }
+                (
+                    CurveDefinition::Parabola {
+                        vertex,
+                        focus,
+                        start,
+                        end,
+                    },
+                    [vertex, focus, start, end].map(Entity::Point).to_vec(),
+                )
+            }
+            CurveSource::Hyperbola {
+                frame: [center, vertex, conjugate],
+                ends: [start, end],
+            } => {
+                let (center, vertex, conjugate) = (
+                    point(entities, center, line)?,
+                    point(entities, vertex, line)?,
+                    point(entities, conjugate, line)?,
+                );
+                let (start, end) = trim_points(entities, start, end, line)?;
+                if center == vertex || center == conjugate || vertex == conjugate {
+                    return Err(syntax(
+                        line,
+                        "a hyperbola needs distinct center, vertex and conjugate tip points",
+                    ));
+                }
+                (
+                    CurveDefinition::Hyperbola {
+                        center,
+                        vertex,
+                        conjugate,
+                        start,
+                        end,
+                    },
+                    [center, vertex, conjugate, start, end]
+                        .map(Entity::Point)
+                        .to_vec(),
                 )
             }
         };
@@ -175,4 +288,17 @@ pub(super) fn resolve(
         });
     }
     Ok(())
+}
+
+fn trim_points(
+    entities: &HashMap<String, Entity>,
+    start: &str,
+    end: &str,
+    line: usize,
+) -> Result<(usize, usize), Diagnostic> {
+    let (start, end) = (point(entities, start, line)?, point(entities, end, line)?);
+    if start == end {
+        return Err(syntax(line, "a curve trim needs distinct endpoint names"));
+    }
+    Ok((start, end))
 }

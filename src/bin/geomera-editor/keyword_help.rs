@@ -104,12 +104,27 @@ pub(super) fn completions(request: &Request) -> Vec<CompletionItem> {
     }
 
     let keywords = source_keywords().filter(|word| match *word {
-        "param" => {
-            "param".starts_with(prefix)
-                && !before_word.is_empty()
-                && before_word.bytes().all(|byte| byte == b' ')
+        "param" | "reference" | "ellipse" | "parabola" | "hyperbola" => {
+            let indent = before_word.len() - before_word.trim_start().len();
+            word.starts_with(prefix)
+                && indent > 0
+                && (before_word.trim().is_empty()
+                    || matches!(*word, "ellipse" | "parabola" | "hyperbola")
+                        && before_word.trim() == "construction")
                 && request.at.line > 0
-                && at_sketch_body(request, before_word.len())
+                && at_sketch_body(request, indent)
+        }
+        "focus" => {
+            let mut words = before_word.split_ascii_whitespace();
+            let head = match words.next() {
+                Some("construction") => words.next(),
+                head => head,
+            };
+            head == Some("parabola")
+                && words.next().is_some()
+                && words.next() == Some("=")
+                && words.next().is_some()
+                && words.next().is_none()
         }
         "extended" | "intersection" => false,
         _ => true,
@@ -280,6 +295,18 @@ mod tests {
         let source = format!("sketch demo\n{}  point A\n  para", "# comment\n".repeat(20));
         let items = complete(&source, Trigger::Typing);
         assert!(items.iter().any(|item| item.label == "param"));
+    }
+
+    #[test]
+    fn conic_declarations_are_suggested_only_in_the_sketch_body() {
+        let at_body = complete("sketch demo\n    construction para", Trigger::Typing);
+        assert!(at_body.iter().any(|item| item.label == "parabola"));
+        let in_block = complete(
+            "sketch demo\n    parabola Rim = V focus F from P to Q\n    constrain\n        para",
+            Trigger::Typing,
+        );
+        assert!(in_block.iter().any(|item| item.label == "parallel"));
+        assert!(!in_block.iter().any(|item| item.label == "parabola"));
     }
 
     #[test]
