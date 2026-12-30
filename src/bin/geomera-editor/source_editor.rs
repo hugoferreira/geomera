@@ -5,7 +5,7 @@ use egui_pop_editors::{CodeEditor, EditorOutput, EditorState};
 fn source_buffer(id: impl Into<String>, text: &str) -> EditorState {
     EditorState::new(id, text)
         .indent_with("    ")
-        .highlighter(Box::new(SketchHighlighter))
+        .highlighter(Box::new(SketchHighlighter::default()))
 }
 
 pub(super) fn document(text: &str, ctx: &egui::Context) -> EditorState {

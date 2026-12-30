@@ -309,7 +309,12 @@ impl Editor {
             return None;
         }
         if let Some(drag) = &self.drag {
-            return (!drag.pending).then_some(drag.preview.as_ref()).flatten();
+            if drag.pending {
+                return None;
+            }
+            if let Some(preview) = &drag.preview {
+                return Some(preview);
+            }
         }
         self.preview.as_ref().map(|(_, preview)| preview)
     }
@@ -344,7 +349,6 @@ impl Editor {
     fn solve_status(&self, ui: &mut Ui, tokens: &Tokens) {
         let preview = self.status_preview();
         if preview.is_none() && self.busy() {
-            ui.spinner();
             ui.label("Solving…");
             return;
         }
@@ -431,6 +435,21 @@ fn pane_frame(tokens: &Tokens, pane: Pane) -> Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn waiting_for_a_solve_does_not_animate_the_status_bar() {
+        let ctx = egui::Context::default();
+        let mut editor = Editor::new(geomera::BRACKET.into(), None, &ctx);
+        let mut delay = Duration::ZERO;
+        for _ in 0..5 {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                editor.workspace_status(ui, &Tokens::of(&ctx));
+            });
+            output.textures_delta.clear();
+            delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        }
+        assert_eq!(delay, Duration::MAX);
+    }
 
     #[test]
     fn toolbar_clipboard_menu_names_each_payload() {

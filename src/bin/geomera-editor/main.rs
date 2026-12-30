@@ -36,6 +36,14 @@ struct PreviewJob {
     request: PreviewRequest,
 }
 
+struct RepaintAfterPreview(egui::Context);
+
+impl Drop for RepaintAfterPreview {
+    fn drop(&mut self) {
+        self.0.request_repaint();
+    }
+}
+
 struct DragPreview {
     edit: point_drag::PointDrag,
     preview: Option<Preview>,
@@ -154,6 +162,9 @@ impl Editor {
                 request,
             });
             std::thread::spawn(move || {
+                let _repaint = RepaintAfterPreview(ctx);
+                // Drop the sender before waking the UI, including on panic.
+                let send = send;
                 let cancelled = || obsolete.load(Ordering::Relaxed);
                 let preview = match geomera::parse_with_source_map(&source) {
                     Ok((sketch, map)) => solver
@@ -162,7 +173,6 @@ impl Editor {
                     Err(diagnostic) => Some(Err(diagnostic)),
                 };
                 let _ = send.send((preview, solver));
-                ctx.request_repaint();
             });
         }
     }

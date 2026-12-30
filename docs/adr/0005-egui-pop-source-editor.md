@@ -28,6 +28,10 @@ The committed source owns undo and file saves.
 [Source pane integration](../../src/bin/geomera-editor/source_editor.rs) ·
 [Direct edits](0007-linked-source-and-canvas-editing.md#direct-edits)
 
+Highlighting is local to each line. The editor reuses token runs for identical
+line text, including when edits shift the line number, within a bounded
+cache. The solver status waits for the worker's completion repaint.
+
 ## Consequences
 
 The standalone widget fits the existing eframe application. Pin the
