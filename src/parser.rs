@@ -1,4 +1,5 @@
 use super::*;
+use planar::{Axis, Locus, PointRef, Symmetry};
 use std::collections::HashMap;
 
 const MAX_SOURCE_BYTES: usize = 64 * 1024;
@@ -206,7 +207,12 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
             ["prefer", rest @ ..] => (true, rest),
             tokens => (false, tokens),
         };
-        let relation = parse_relation(&entities, tokens, line)?;
+        let relation = OperandReader {
+            entities: &entities,
+            sketch: &sketch,
+            line,
+        }
+        .relation(tokens)?;
         sketch.constraints.push(Constraint {
             line,
             soft,
@@ -290,69 +296,205 @@ fn tokenize(mut text: &str) -> Vec<&str> {
     }
 }
 
-fn parse_relation(
-    entities: &HashMap<String, Entity>,
-    tokens: &[&str],
+struct OperandReader<'a> {
+    entities: &'a HashMap<String, Entity>,
+    sketch: &'a Sketch,
     line: usize,
-) -> Result<Relation, Diagnostic> {
-    let point = |name| point(entities, name, line);
-    let segment = |name: &str| match entities.get(name) {
-        Some(Entity::Line(index)) => Ok(*index),
-        _ => Err(syntax(
-            line,
-            format!("expected a declared line named '{name}'"),
-        )),
-    };
-    let circle = |name: &str, property: &str| {
-        let name = name
-            .strip_suffix(property)
-            .ok_or_else(|| syntax(line, format!("expected a circle followed by '{property}'")))?;
-        match entities.get(name) {
-            Some(Entity::Circle(index)) => Ok(*index),
-            _ => Err(syntax(
-                line,
-                format!("expected a declared circle named '{name}'"),
-            )),
+}
+
+impl OperandReader<'_> {
+    fn error(&self, message: impl Into<String>) -> Diagnostic {
+        syntax(self.line, message)
+    }
+
+    fn segment(&self, name: &str) -> Result<usize, Diagnostic> {
+        match self.entities.get(name) {
+            Some(Entity::Line(index)) => Ok(*index),
+            _ => Err(self.error(format!("expected a declared line named '{name}'"))),
         }
-    };
-    let number = |text: &str| {
+    }
+
+    fn circle(&self, name: &str) -> Result<usize, Diagnostic> {
+        match self.entities.get(name) {
+            Some(Entity::Circle(index)) => Ok(*index),
+            _ => Err(self.error(format!("expected a declared circle named '{name}'"))),
+        }
+    }
+
+    fn point_ref(&self, name: &str) -> Result<PointRef, Diagnostic> {
+        if let Some(name) = name.strip_suffix(".center") {
+            return Ok(PointRef::Center(self.circle(name)?));
+        }
+        if let Some((line, endpoint @ ("start" | "end"))) = name.rsplit_once('.') {
+            let line = &self.sketch.lines[self.segment(line)?];
+            return Ok(PointRef::Point(if endpoint == "start" {
+                line.start
+            } else {
+                line.end
+            }));
+        }
+        if let Some(Entity::Point(index)) = self.entities.get(name) {
+            return Ok(PointRef::Point(*index));
+        }
+        if name == "origin" {
+            return Ok(PointRef::Origin);
+        }
+        Err(self.error(format!("expected a point reference, got '{name}'")))
+    }
+
+    fn supporting_line(&self, name: &str) -> Result<Locus, Diagnostic> {
+        Ok(match name {
+            "x_axis" => Locus::XAxis,
+            "y_axis" => Locus::YAxis,
+            _ => Locus::Line(self.segment(name)?),
+        })
+    }
+
+    fn number(&self, text: &str) -> Result<f64, Diagnostic> {
         text.parse::<f64>()
             .ok()
             .filter(|number| number.abs() <= 1e9)
             .ok_or_else(|| {
-                syntax(
-                    line,
-                    format!("expected a finite number within ±1e9, got '{text}'"),
-                )
+                self.error(format!(
+                    "expected a finite number within ±1e9, got '{text}'"
+                ))
             })
-    };
-    let dimension = |text| {
-        let number = number(text)?;
+    }
+
+    fn dimension(&self, text: &str) -> Result<f64, Diagnostic> {
+        let number = self.number(text)?;
         if number < 1e-6 {
-            return Err(syntax(line, "dimensions must be at least 0.000001"));
+            return Err(self.error("dimensions must be at least 0.000001"));
         }
         Ok(number)
-    };
-    Ok(match tokens {
-        [p, "=", "origin"] => Relation::Fix(point(p)?, Position::new(0.0, 0.0)),
-        [p, "=", "(", x, ",", y, ")"] => {
-            Relation::Fix(point(p)?, Position::new(number(x)?, number(y)?))
+    }
+
+    fn symmetric(
+        &self,
+        a: &str,
+        b: &str,
+        symmetry: Symmetry,
+        reversed: bool,
+    ) -> Result<Planar, Diagnostic> {
+        match (self.entities.get(a), self.entities.get(b)) {
+            (Some(Entity::Line(a)), Some(Entity::Line(b))) => {
+                let (a, b) = (&self.sketch.lines[*a], &self.sketch.lines[*b]);
+                let [start, end] = if reversed {
+                    [b.end, b.start]
+                } else {
+                    [b.start, b.end]
+                };
+                Ok(Planar::Symmetric(
+                    vec![
+                        (PointRef::Point(a.start), PointRef::Point(start)),
+                        (PointRef::Point(a.end), PointRef::Point(end)),
+                    ],
+                    symmetry,
+                ))
+            }
+            _ if reversed => Err(self.error("'reversed' requires two lines")),
+            _ => Ok(Planar::Symmetric(
+                vec![(self.point_ref(a)?, self.point_ref(b)?)],
+                symmetry,
+            )),
         }
-        ["horizontal", name] => Relation::Horizontal(segment(name)?),
-        ["vertical", name] => Relation::Vertical(segment(name)?),
-        ["parallel", a, b] => Relation::Parallel(segment(a)?, segment(b)?),
-        ["perpendicular", a, b] => Relation::Perpendicular(segment(a)?, segment(b)?),
-        ["length", name, "=", value] => Relation::Length(segment(name)?, dimension(value)?),
-        ["length", name, ">=", value] => Relation::MinLength(segment(name)?, dimension(value)?),
-        [name, "=", "midpoint", "(", a, ",", b, ")"] => {
-            Relation::Midpoint(circle(name, ".center")?, point(a)?, point(b)?)
-        }
-        [name, "=", value] if name.ends_with(".center") => {
-            Relation::Center(circle(name, ".center")?, point(value)?)
-        }
-        [name, "=", value] if name.ends_with(".diameter") => {
-            Relation::Diameter(circle(name, ".diameter")?, dimension(value)?)
-        }
-        _ => return Err(syntax(line, "unrecognized constraint")),
-    })
+    }
+
+    fn relation(&self, tokens: &[&str]) -> Result<Relation, Diagnostic> {
+        let p = |name| self.point_ref(name);
+        let line = |name| self.segment(name);
+        let fixed = |target: PointRef, position| match target {
+            PointRef::Point(index) => Relation::Fix(index, position),
+            _ => Relation::Planar(Planar::FixPoint(target, position)),
+        };
+        let relation = match tokens {
+            [point, "=", "origin"] => return Ok(fixed(p(point)?, Position::new(0.0, 0.0))),
+            [point, "=", "(", x, ",", y, ")"] => {
+                return Ok(fixed(
+                    p(point)?,
+                    Position::new(self.number(x)?, self.number(y)?),
+                ));
+            }
+            ["horizontal", name] => return Ok(Relation::Horizontal(line(name)?)),
+            ["vertical", name] => return Ok(Relation::Vertical(line(name)?)),
+            ["parallel", a, b] => return Ok(Relation::Parallel(line(a)?, line(b)?)),
+            ["perpendicular", a, b] => return Ok(Relation::Perpendicular(line(a)?, line(b)?)),
+            ["length", name, "=", value] => {
+                return Ok(Relation::Length(line(name)?, self.dimension(value)?));
+            }
+            ["length", name, ">=", value] => {
+                return Ok(Relation::MinLength(line(name)?, self.dimension(value)?));
+            }
+            [name, "=", value] if name.ends_with(".diameter") => {
+                let circle = self.circle(name.strip_suffix(".diameter").unwrap())?;
+                return Ok(Relation::Diameter(circle, self.dimension(value)?));
+            }
+            [target, "=", "midpoint", "(", a, ",", b, ")"] => match (p(target)?, p(a)?, p(b)?) {
+                (PointRef::Center(circle), PointRef::Point(a), PointRef::Point(b)) => {
+                    return Ok(Relation::Midpoint(circle, a, b));
+                }
+                (target, a, b) => Planar::Midpoint(target, a, b),
+            },
+            [attribute, "=", value] if attribute.ends_with(".x") || attribute.ends_with(".y") => {
+                let (point, axis) = attribute.rsplit_once('.').unwrap();
+                Planar::CoordinateDifference(
+                    if axis == "x" { Axis::X } else { Axis::Y },
+                    PointRef::Origin,
+                    p(point)?,
+                    self.number(value)?,
+                )
+            }
+            [a, "=", b] => match (p(a)?, p(b)?) {
+                (PointRef::Center(circle), PointRef::Point(point)) => {
+                    return Ok(Relation::Center(circle, point));
+                }
+                (a, b) => Planar::Coincident(a, b),
+            },
+            ["on", point, name] => {
+                let locus = match self.entities.get(*name) {
+                    Some(Entity::Line(index)) => Locus::Segment(*index),
+                    Some(Entity::Circle(index)) => Locus::Circle(*index),
+                    _ => self.supporting_line(name)?,
+                };
+                Planar::On(p(point)?, locus)
+            }
+            ["on", point, "supporting", name] => Planar::On(p(point)?, Locus::Line(line(name)?)),
+            [axis @ ("horizontal" | "vertical"), a, b, rest @ ..] => {
+                let value = match rest {
+                    [] => 0.0,
+                    ["=", value] => self.number(value)?,
+                    _ => return Err(self.error("expected two points and an optional distance")),
+                };
+                Planar::CoordinateDifference(
+                    if *axis == "horizontal" {
+                        Axis::Y
+                    } else {
+                        Axis::X
+                    },
+                    p(a)?,
+                    p(b)?,
+                    value,
+                )
+            }
+            ["collinear", a, b] => Planar::CollinearLines(line(a)?, line(b)?),
+            ["collinear", a, b, c] => Planar::CollinearPoints(p(a)?, p(b)?, p(c)?),
+            ["symmetric", a, b, "about", mirror, rest @ ..]
+                if matches!(rest, [] | ["reversed"]) =>
+            {
+                self.symmetric(
+                    a,
+                    b,
+                    Symmetry::Mirror(self.supporting_line(mirror)?),
+                    !rest.is_empty(),
+                )?
+            }
+            ["symmetric", a, b, "around", center, rest @ ..]
+                if matches!(rest, [] | ["reversed"]) =>
+            {
+                self.symmetric(a, b, Symmetry::Central(p(center)?), !rest.is_empty())?
+            }
+            _ => return Err(self.error("unrecognized constraint")),
+        };
+        Ok(Relation::Planar(relation))
+    }
 }

@@ -1,6 +1,9 @@
 //! Parse, solve, inspect and render a Geomera sketch.
 mod export;
 mod parser;
+mod planar;
+
+use planar::Planar;
 mod solver;
 mod topology;
 
@@ -22,6 +25,23 @@ pub struct Position {
 impl Position {
     fn new(x: f64, y: f64) -> Self {
         Self { x, y }
+    }
+
+    fn plus(self, other: Self) -> Self {
+        Self::new(self.x + other.x, self.y + other.y)
+    }
+
+    fn scaled(self, factor: f64) -> Self {
+        Self::new(self.x * factor, self.y * factor)
+    }
+
+    fn unit(self) -> Self {
+        let length = self.norm();
+        if length == 0.0 {
+            self
+        } else {
+            Self::new(self.x / length, self.y / length)
+        }
     }
 
     fn minus(self, other: Self) -> Self {
@@ -85,6 +105,10 @@ pub struct Sketch {
 }
 
 impl Sketch {
+    fn circle_offset(&self, circle: usize) -> usize {
+        2 * self.points.len() + 3 * circle
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -145,6 +169,7 @@ enum Relation {
     Center(usize, usize),
     Diameter(usize, f64),
     MinLength(usize, f64),
+    Planar(Planar),
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -242,6 +267,9 @@ pub struct Geometry {
     pub lines: Vec<SolvedLine>,
     pub circles: Vec<SolvedCircle>,
     pub profiles: Vec<Profile>,
+    /// Maps point indices to profile vertices. An empty map means identity.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub point_vertices: Vec<usize>,
     pub render: RenderOptions,
 }
 

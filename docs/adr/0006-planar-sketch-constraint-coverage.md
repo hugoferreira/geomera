@@ -5,6 +5,11 @@
 Proposed. The inventory is descriptive. New relations and their sequencing
 are proposals.
 
+Implementation progress includes [placement and connectivity](../language.md#placement-and-connectivity)
+for points, lines, and circles. Explicit hard coincidence joins endpoint
+classes for topology. Original endpoint and entity indices remain in the
+typed IR and solved lines.
+
 ## Context
 
 Geomera supports points, finite line segments, and circles. At `e677ad1`,
@@ -31,6 +36,13 @@ over points, lines, and circles first. Add circular arcs and their relations
 as a second milestone. Scope conics, splines, and specialized relations
 against real sketches before committing to their implementation. The
 [roadmap](../roadmap.md) owns delivery sequencing.
+
+Keep the source compact and legible to a human, in the spirit of Mermaid.
+Extend existing relationship forms and property access before adding new
+syntax. Infer operand types from their declarations. Use words for
+choices that affect the geometry, such as a supporting line or tangency
+branch. A library, renderer, or solver implementation detail alone does
+not justify a language construct.
 
 Resolve aliases in the parser, preserve entity and source identities, and
 give the constraint graph the typed operands for each relation. Document

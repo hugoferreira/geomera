@@ -43,6 +43,12 @@ point, line, and circle arrays in declaration order, and its constraint operands
 refer to entries by index. Branch zero selects the preferred geometry.
 Positive indices select from the alternatives in report order.
 
+When explicit hard coincidence joins named points, `geometry.point_vertices`
+maps each original point index to its profile vertex index. It is omitted
+when every point is its own vertex. New planar constraints use the `planar`
+tag with a nested relation and typed operands. Existing tags retain their
+operand formats.
+
 A segment declared with `---` uses a dashed line style in SVG and DXF. Its
 typed IR and solved line records carry `"style": "dashed"` in CAD sketch
 JSON. An omitted `style` field uses the default stroke.

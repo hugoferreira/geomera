@@ -1,6 +1,7 @@
 use super::*;
 
-pub(crate) fn profiles(geometry: &Geometry) -> (Vec<Profile>, Vec<Diagnostic>) {
+pub(crate) fn profiles(geometry: &Geometry, vertices: &[usize]) -> (Vec<Profile>, Vec<Diagnostic>) {
+    let ends = |line: &SolvedLine| [vertices[line.start], vertices[line.end]];
     let mut adjacency = vec![Vec::new(); geometry.points.len()];
     for (index, line) in geometry
         .lines
@@ -8,8 +9,9 @@ pub(crate) fn profiles(geometry: &Geometry) -> (Vec<Profile>, Vec<Diagnostic>) {
         .enumerate()
         .filter(|(_, line)| !line.construction)
     {
-        adjacency[line.start].push(index);
-        adjacency[line.end].push(index);
+        for vertex in ends(line) {
+            adjacency[vertex].push(index);
+        }
     }
     let mut seen = vec![false; geometry.lines.len()];
     let mut boundaries = Vec::new();
@@ -29,7 +31,7 @@ pub(crate) fn profiles(geometry: &Geometry) -> (Vec<Profile>, Vec<Diagnostic>) {
         let mut closed = true;
         while let Some(&edge) = component.get(cursor) {
             let edge = &geometry.lines[edge];
-            for vertex in [edge.start, edge.end] {
+            for vertex in ends(edge) {
                 closed &= adjacency[vertex].len() == 2;
                 for &neighbor in &adjacency[vertex] {
                     if !seen[neighbor] {
@@ -51,11 +53,12 @@ pub(crate) fn profiles(geometry: &Geometry) -> (Vec<Profile>, Vec<Diagnostic>) {
             ));
             continue;
         }
-        let mut points = vec![line.start];
+        let [start, end] = ends(line);
+        let mut points = vec![start];
         let mut lines = vec![index];
         let mut previous = index;
-        let mut vertex = line.end;
-        while vertex != line.start {
+        let mut vertex = end;
+        while vertex != start {
             points.push(vertex);
             let next = adjacency[vertex]
                 .iter()
@@ -63,12 +66,8 @@ pub(crate) fn profiles(geometry: &Geometry) -> (Vec<Profile>, Vec<Diagnostic>) {
                 .find(|&edge| edge != previous)
                 .expect("degree two");
             lines.push(next);
-            let edge = &geometry.lines[next];
-            vertex = if vertex == edge.start {
-                edge.end
-            } else {
-                edge.start
-            };
+            let [a, b] = ends(&geometry.lines[next]);
+            vertex = if vertex == a { b } else { a };
             previous = next;
         }
         let boundary = Boundary::Lines { points, lines };

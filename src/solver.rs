@@ -13,12 +13,6 @@ struct Edge<'a> {
     parameters: Vec<usize>,
 }
 
-impl Sketch {
-    fn circle_offset(&self, circle: usize) -> usize {
-        2 * self.points.len() + 3 * circle
-    }
-}
-
 impl<'a> Graph<'a> {
     fn new(sketch: &'a Sketch) -> Self {
         let mut dimensions: Vec<_> = sketch
@@ -63,6 +57,7 @@ impl<'a> Graph<'a> {
                     }
                     Relation::Center(circle, p) => [center(circle), point(p)].concat(),
                     Relation::Diameter(circle, _) => vec![sketch.circle_offset(circle) + 2],
+                    Relation::Planar(ref relation) => relation.parameters(sketch),
                 };
                 parameters.sort_unstable();
                 parameters.dedup();
@@ -88,18 +83,21 @@ impl<'a> Graph<'a> {
         let circle = |index| position(x, self.sketch.circle_offset(index));
         let pair = |position: Position| vec![position.x, position.y];
         match *relation {
+            Relation::Planar(ref relation) => relation.residual(&planar::Evaluation {
+                sketch: self.sketch,
+                scale: self.scale,
+                read: &|index| x[index],
+            }),
             Relation::Fix(index, target) => pair(
                 point(index).minus(Position::new(target.x / self.scale, target.y / self.scale)),
             ),
             Relation::Horizontal(index) => vec![line(index).y],
             Relation::Vertical(index) => vec![line(index).x],
             Relation::Parallel(a, b) => {
-                let (a, b) = (line(a), line(b));
-                vec![a.cross(b) / a.norm().max(1e-12) / b.norm().max(1e-12)]
+                vec![line(a).unit().cross(line(b).unit())]
             }
             Relation::Perpendicular(a, b) => {
-                let (a, b) = (line(a), line(b));
-                vec![a.dot(b) / a.norm().max(1e-12) / b.norm().max(1e-12)]
+                vec![line(a).unit().dot(line(b).unit())]
             }
             Relation::Length(index, size) => vec![line(index).norm() - size / self.scale],
             Relation::Midpoint(index, a, b) => {
@@ -237,8 +235,19 @@ impl<'a> Graph<'a> {
                 .collect(),
             render: sketch.render,
             profiles: Vec::new(),
+            point_vertices: Vec::new(),
         };
-        let (profiles, diagnostics) = topology::profiles(&geometry);
+        let mut vertices = planar::coincident_vertices(sketch);
+        vertices.truncate(sketch.points.len());
+        let (profiles, diagnostics) = topology::profiles(&geometry, &vertices);
+        if vertices
+            .iter()
+            .copied()
+            .enumerate()
+            .any(|(point, vertex)| point != vertex)
+        {
+            geometry.point_vertices = vertices;
+        }
         geometry.profiles = profiles;
         (geometry, diagnostics)
     }
@@ -276,6 +285,12 @@ fn seed(graph: &Graph<'_>, attempt: usize) -> Vec<f64> {
             Relation::Fix(p, target) => {
                 x[2 * p] = target.x / graph.scale;
                 x[2 * p + 1] = target.y / graph.scale;
+            }
+            Relation::Planar(Planar::FixPoint(point, target)) => {
+                if let Some(offset) = point.offset(sketch) {
+                    x[offset] = target.x / graph.scale;
+                    x[offset + 1] = target.y / graph.scale;
+                }
             }
             Relation::Diameter(c, size) => {
                 x[sketch.circle_offset(c) + 2] = size / graph.scale / 2.0
@@ -372,7 +387,10 @@ fn rank(graph: &Graph<'_>, x: &[f64]) -> (usize, Vec<Diagnostic>) {
         if matches!(edge.constraint.relation, Relation::MinLength(..)) {
             continue;
         }
-        let (_, rows) = graph.differentiate(edge, x);
+        let (_, mut rows) = graph.differentiate(edge, x);
+        if let Relation::Planar(ref relation) = edge.constraint.relation {
+            rows.truncate(relation.equality_rows(rows.len()));
+        }
         let previous = basis.len();
         for mut row in rows {
             let initial = squared_norm(&row).sqrt();
@@ -402,16 +420,46 @@ fn rank(graph: &Graph<'_>, x: &[f64]) -> (usize, Vec<Diagnostic>) {
 }
 
 fn contradiction(sketch: &Sketch) -> Option<Diagnostic> {
+    let vertices = planar::coincident_vertices(sketch);
+    for line in &sketch.lines {
+        if vertices[line.start] == vertices[line.end] {
+            return Some(diagnostic(
+                "inconsistent",
+                None,
+                format!("coincidence collapses line '{}'", line.declaration.name),
+            ));
+        }
+    }
+    let origin = planar::PointRef::Origin.slot(sketch);
+    let mut fixed = vec![None; vertices.len()];
+    fixed[vertices[origin]] = Some((Position::new(0.0, 0.0), None));
     let mut earlier: Vec<&Constraint> = Vec::new();
     for current in sketch
         .constraints
         .iter()
         .filter(|constraint| !constraint.soft)
     {
+        let anchor = match current.relation {
+            Relation::Fix(point, position) => Some((planar::PointRef::Point(point), position)),
+            Relation::Planar(Planar::FixPoint(point, position)) => Some((point, position)),
+            _ => None,
+        };
+        if let Some((point, position)) = anchor {
+            let index = vertices[point.slot(sketch)];
+            if let Some((earlier_position, earlier_line)) = fixed[index]
+                && position != earlier_position
+            {
+                let message = earlier_line.map_or_else(
+                    || "constraint conflicts with the sketch origin".into(),
+                    |line| format!("constraint conflicts with line {line}"),
+                );
+                return Some(diagnostic("inconsistent", Some(current.line), message));
+            }
+            fixed[index] = Some((position, Some(current.line)));
+        }
         for previous in &earlier {
             use Relation::*;
             let conflicts = match (&previous.relation, &current.relation) {
-                (Fix(a, p), Fix(b, q)) => a == b && p != q,
                 (Length(a, p), Length(b, q)) | (Diameter(a, p), Diameter(b, q)) => a == b && p != q,
                 (Length(a, p), MinLength(b, q)) | (MinLength(b, q), Length(a, p)) => {
                     a == b && p < q

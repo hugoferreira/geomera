@@ -14,6 +14,14 @@ coordinate and dimension units. The default is `mm`. Values use decimal or
 scientific notation without unit suffixes. The input magnitude is limited to
 `1e9`, and dimensions must be at least `1e-6` in sketch units.
 
+## Design principles
+
+Write sketches for people to read and edit. Prefer short declarations and
+relations that say what geometry should do. Use consistent syntax across
+related operations and infer operand types from the declarations. Add a
+qualifier only to express a meaningful choice, such as a supporting line or
+a tangency branch. Keep solver and rendering details out of the sketch.
+
 ## Entities
 
 | Declaration | Meaning |
@@ -40,6 +48,30 @@ construction visibility with an explicit dashed line style.
 | `H.center = A` | Center a circle on a point. |
 | `H.center = midpoint(A, C)` | Center a circle halfway between two points. |
 | `H.diameter = 10` | Set a circle diameter. |
+
+### Placement and connectivity
+
+A point reference is a point name, `origin`, a line's `.start` or `.end`,
+or a circle's `.center`. An endpoint reference resolves to its declared
+point. The built-in `origin` reference is available when a point of that
+name has not been declared. `A = origin` always fixes `A` at `(0, 0)`.
+
+| Entry | Effect |
+| --- | --- |
+| `A = BC.start` | Give the point references the same position. A hard coincidence joins line endpoints in profile detection. |
+| `H.center = J.center` | Give two circles the same center. |
+| `M = midpoint(AB.start, AB.end)` | Place a point reference halfway between two point references. |
+| `on P supporting AB` | Place `P` on the infinite supporting line of `AB`. |
+| `on P AB` | Place `P` between the endpoints of `AB`, including the endpoints. |
+| `on P H` | Place `P` on the circumference. |
+| `on P x_axis` or `on P y_axis` | Place `P` on a sketch axis. Two `on` constraints can locate an intersection. |
+| `horizontal A B` or `vertical A B` | Give two point references equal Y or X coordinates. |
+| `P.x = 5` or `P.y = -3` | Fix one coordinate relative to the origin. |
+| `vertical A B = -5` or `horizontal A B = 3` | Set the X or Y component of `B - A`, respectively, in sketch units. |
+| `collinear AB CD` or `collinear A B C` | Put the two segments or the three points on one supporting line. |
+| `symmetric A B about AB` | Reflect `A` across the supporting line of `AB` to get `B`. The mirror can also be `x_axis` or `y_axis`. |
+| `symmetric A B around M` | Place `M` halfway between `A` and `B` with central symmetry. |
+| `symmetric AB CD about x_axis reversed` | Mirror one segment onto the other. The default matches start to start and end to end. `reversed` exchanges the second segment's endpoints. Segment symmetry also accepts `around M`. |
 
 ## Soft constraints
 

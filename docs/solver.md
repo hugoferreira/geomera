@@ -44,7 +44,10 @@ row at the selected geometry in source order.
 
 ## Topology
 
-The library uses shared endpoint identities to find closed chains of lines.
+The library uses shared endpoint identities and explicit hard coincidence to
+find closed chains of lines. Distinct entities retain their source identities.
+Coincident endpoint classes use the earliest declared point as the boundary
+vertex. Two endpoints that merely solve to the same coordinates remain distinct.
 A component with open ends or branches can still be drawn, with a diagnostic
 and no boundary from that component. Circles are closed boundaries. Touching or
 intersecting boundaries, self-intersecting chains, and zero-area loops produce
