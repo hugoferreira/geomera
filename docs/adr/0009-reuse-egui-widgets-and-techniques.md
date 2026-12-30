@@ -4,7 +4,9 @@
 
 Accepted.
 
-The source survey is complete. The selected adaptations are pending.
+The source survey is complete. The first workspace test adaptation is
+implemented for completion suggestions. It verifies painted bounds
+separately from the area that accepts a click.
 
 ## Context
 
@@ -66,3 +68,10 @@ The donor tests were inspected. Each adaptation needs a Geomera regression
 test for the behavior it carries over. Cover accessible names at desktop and
 narrow widths, one undo step per completed direct edit, cancellation against
 the active source revision, and pointer or pinch anchor invariance.
+
+The [completion tests](../../src/bin/geomera-editor/completion_menu.rs) use
+the installed One Dark theme. They check the label and its kind inside a
+full-width row, click beyond the label to accept it in the source editor,
+and exercise a narrow scrolling popup with long labels and changing height.
+The tests follow the frame and hit-area technique documented for Defuser in
+the [reuse survey](../editor-reuse-survey.md#selected-implementations).
