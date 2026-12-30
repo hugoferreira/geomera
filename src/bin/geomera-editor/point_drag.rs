@@ -75,14 +75,7 @@ impl PointDrag {
         }
         // Descending ranges remain valid when the coordinate on the same row changes width.
         coordinates.sort_by_key(|coordinate| std::cmp::Reverse(coordinate.start));
-        let draft = EditorState::new(source.id(), &source.text())
-            .indent_with("    ")
-            .highlighter(Box::new(super::highlight::SketchHighlighter))
-            .read_only(true);
-        for line in source.folded() {
-            draft.fold(line);
-        }
-        draft.set_selection(source.selection());
+        let draft = super::source_editor::draft(source);
         Some(Self {
             id,
             source_revision: source.version(),

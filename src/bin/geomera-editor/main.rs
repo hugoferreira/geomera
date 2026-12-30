@@ -6,12 +6,13 @@ mod icons;
 mod keyword_help;
 mod links;
 mod point_drag;
+mod source_editor;
 mod workspace;
 
 use eframe::egui;
 use egui_pop_core::theme::{self, ThemeSpec};
 use egui_pop_editors::markers::{Diagnostic as SourceDiagnostic, Severity};
-use egui_pop_editors::{CodeEditor, EditorState, Signal};
+use egui_pop_editors::{EditorState, Signal};
 use geomera::{Diagnostic, Geometry, PreviewSolver, SolveReport, SourceEntity, SourceMap};
 use std::path::PathBuf;
 use std::sync::{
@@ -69,10 +70,7 @@ impl Editor {
     fn new(source: String, path: Option<PathBuf>, ctx: &egui::Context) -> Self {
         ctx.set_theme(egui::Theme::Dark);
         theme::install(ctx, &ThemeSpec::new("one-dark-pro"));
-        let editor = EditorState::new("sketch-source", &source)
-            .indent_with("    ")
-            .highlighter(Box::new(highlight::SketchHighlighter))
-            .assist(Box::new(keyword_help::KeywordHelp::new(ctx)));
+        let editor = source_editor::document(&source, ctx);
         Self {
             saved_revision: editor.version(),
             disk_source: source,
@@ -420,11 +418,7 @@ impl Editor {
             .drag
             .as_ref()
             .map_or(&self.source, |drag| &drag.edit.draft);
-        let output = CodeEditor::new()
-            .label("Sketch source")
-            .status(false)
-            .assist(self.drag.is_none())
-            .show(ui, source);
+        let output = source_editor::show(ui, source, self.drag.is_none());
         for signal in output.signals {
             match signal {
                 Signal::Changed { .. } if self.drag.is_none() => {

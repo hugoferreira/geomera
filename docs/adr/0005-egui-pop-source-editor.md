@@ -21,6 +21,13 @@ same token roles as syntax highlighting. The widget owns text editing,
 selection, navigation, and undo.
 [egui-pop editor documentation](https://github.com/quazardous/egui-pop/blob/main/docs/editors.md)
 
+The document and the provisional point-drag buffer share the same indentation,
+highlighting, and pane configuration. The provisional buffer is read-only in
+the widget and preserves the document's selection and folds when created.
+The committed source owns undo and file saves.
+[Source pane integration](../../src/bin/geomera-editor/source_editor.rs) ·
+[Direct edits](0007-linked-source-and-canvas-editing.md#direct-edits)
+
 ## Consequences
 
 The standalone widget fits the existing eframe application. Pin the
