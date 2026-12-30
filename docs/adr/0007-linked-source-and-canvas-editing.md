@@ -4,9 +4,10 @@
 
 Proposed.
 
-Entity selection is implemented for declarations and the point references in
-line and arc declarations. Constraint and dimension links, overlays, and
-direct edits are pending.
+Clicking points, lines, arcs, and circles reveals their declaration names.
+Selecting declaration names and point references in line and arc declarations
+highlights the matching geometry. Constraint and dimension links, overlays,
+and direct edits are pending.
 
 ## Context
 
@@ -35,11 +36,12 @@ same source revision. It converts byte ranges to editor cursor positions,
 including after multibyte text. The map belongs to the preview and needs
 no change to exported CAD sketch JSON.
 
-- Clicking a point highlights it on the canvas and reveals and highlights
-  its name in the declaration, including when several points share a
-  declaration. Clicking a driving-dimension label or a constraint icon
-  reveals the corresponding value or statement. Keep pointer selection
-  distinct from panning and make coincident point identities selectable.
+- Clicking a point or a visible line, arc, or circle stroke highlights the
+  entity and reveals its declaration name. Point handles take priority over
+  strokes. Repeated clicks cycle through overlapping entities. Clicking a
+  driving-dimension label or a constraint icon reveals the corresponding
+  value or statement. Keep pointer selection distinct from panning and
+  make coincident point identities selectable.
 - Moving the cursor in the source highlights the entity or point reference
   under it. A dimension value highlights its annotation and the measured
   geometry. A constraint keyword or statement selection highlights the
@@ -108,8 +110,10 @@ position targets already recorded in the sketch.
 ## Verification
 
 Parser and editor tests check exact declaration and endpoint spans, distinct
-coincident point identities, and revision checks for canvas selection.
-Constraint overlays and direct editing checks remain pending.
+coincident point identities, and revision checks for canvas selection. Canvas
+tests exercise clicks on lines, arcs, and circles, point priority, overlap
+cycling, and visibility at several zoom levels. Constraint overlays and
+direct editing checks remain pending.
 
 - Select the middle point of `point A, B, C` on the canvas and verify that
   only `B` is highlighted in source. Move the cursor over a point reference,

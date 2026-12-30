@@ -99,8 +99,9 @@ or use the zoom controls and **Fit** in the preview header. A branch selector
 appears when alternatives are available. Use **Copy** in the document bar to
 copy the sketch source or the selected preview as SVG or DXF.
 
-Click a point in **Preview** to select its declaration in **Source**. Repeated
-clicks cycle through coincident points. Select an entity name or an endpoint
+Click a point or the stroke of a line, arc, or circle in **Preview** to select
+its name in **Source**. Point handles take priority over strokes. Click again
+to cycle through overlapping entities. Select an entity name or an endpoint
 reference in a declaration to highlight its geometry.
 
 ## MCP server

@@ -65,14 +65,14 @@ impl View {
                     && let Some(pointer) = response.interact_pointer_pos()
                 {
                     picked =
-                        pick_point(&point_candidates(geometry, &transform, pointer), selection);
+                        pick_entity(&entity_candidates(geometry, &transform, pointer), selection);
                 }
                 if let Some(pointer) = pointer {
-                    let candidates = point_candidates(geometry, &transform, pointer);
-                    let message = match candidates.len() {
-                        0 => None,
-                        1 => Some("Click to reveal this point in source"),
-                        _ => Some("Click again to cycle through coincident points"),
+                    let candidates = entity_candidates(geometry, &transform, pointer);
+                    let message = match candidates.as_slice() {
+                        [] => None,
+                        [.., _, _] => Some("Click again to cycle through overlapping entities"),
+                        [_] => Some("Click to reveal this entity in source"),
                     };
                     if let Some(message) = message {
                         response.clone().on_hover_text(message);
@@ -225,7 +225,7 @@ fn draw_geometry(painter: &Painter, geometry: &Geometry, transform: &Transform, 
     for line in geometry
         .lines
         .iter()
-        .filter(|line| geometry.render.construction || !line.construction)
+        .filter(|line| visible(geometry, line.construction))
     {
         let endpoints = [line.start, line.end]
             .map(|index| transform.to_screen(geometry.points[index].position));
@@ -248,7 +248,7 @@ fn draw_geometry(painter: &Painter, geometry: &Geometry, transform: &Transform, 
     for circle in geometry
         .circles
         .iter()
-        .filter(|circle| geometry.render.construction || !circle.construction)
+        .filter(|circle| visible(geometry, circle.construction))
     {
         let center = transform.to_screen(circle.center);
         painter.circle_stroke(
@@ -264,7 +264,7 @@ fn draw_geometry(painter: &Painter, geometry: &Geometry, transform: &Transform, 
     for arc in geometry
         .arcs
         .iter()
-        .filter(|arc| geometry.render.construction || !arc.construction)
+        .filter(|arc| visible(geometry, arc.construction))
     {
         let points = arc_screen_points(geometry, arc, transform);
         if arc.construction || arc.style == LineStyle::Dashed {
@@ -319,18 +319,88 @@ fn arc_screen_points(geometry: &Geometry, arc: &SolvedArc, transform: &Transform
         .collect()
 }
 
-fn point_candidates(geometry: &Geometry, transform: &Transform, pointer: Pos2) -> Vec<usize> {
+fn entity_candidates(
+    geometry: &Geometry,
+    transform: &Transform,
+    pointer: Pos2,
+) -> Vec<SourceEntity> {
+    let points = point_candidates(geometry, transform, pointer);
+    if !points.is_empty() {
+        return points;
+    }
+
+    const STROKE_TOLERANCE: f32 = 6.0;
+    let mut hits = Vec::new();
+    let mut add = |entity, distance| {
+        if distance <= STROKE_TOLERANCE {
+            hits.push((entity, distance));
+        }
+    };
+    let to_screen = |index: usize| transform.to_screen(geometry.points[index].position);
+    for (index, line) in geometry.lines.iter().enumerate() {
+        if visible(geometry, line.construction) {
+            let start = to_screen(line.start);
+            let end = to_screen(line.end);
+            let edge = end - start;
+            let fraction = ((pointer - start).dot(edge) / edge.length_sq().max(f32::MIN_POSITIVE))
+                .clamp(0.0, 1.0);
+            add(
+                SourceEntity::Line(index),
+                pointer.distance(start + edge * fraction),
+            );
+        }
+    }
+    for (index, circle) in geometry.circles.iter().enumerate() {
+        if visible(geometry, circle.construction) {
+            let center = transform.to_screen(circle.center);
+            let radius = (circle.radius * transform.scale) as f32;
+            add(
+                SourceEntity::Circle(index),
+                (pointer.distance(center) - radius).abs(),
+            );
+        }
+    }
+    for (index, arc) in geometry.arcs.iter().enumerate() {
+        if visible(geometry, arc.construction) {
+            let radial = pointer - to_screen(arc.center);
+            // The transform flips Y. Compare the bearing in the sketch's y-up frame.
+            let angle = f64::from(-radial.y).atan2(f64::from(radial.x));
+            let travel = ((angle - arc.start_angle(geometry)) * arc.sweep.signum())
+                .rem_euclid(std::f64::consts::TAU);
+            let distance = if travel <= arc.sweep.abs() {
+                (radial.length() - (arc.radius * transform.scale) as f32).abs()
+            } else {
+                pointer
+                    .distance(to_screen(arc.start))
+                    .min(pointer.distance(to_screen(arc.end)))
+            };
+            add(SourceEntity::Arc(index), distance);
+        }
+    }
+    hits.sort_by(|(_, a), (_, b)| a.total_cmp(b));
+    hits.into_iter().map(|(entity, _)| entity).collect()
+}
+
+fn visible(geometry: &Geometry, construction: bool) -> bool {
+    geometry.render.construction || !construction
+}
+
+fn point_candidates(
+    geometry: &Geometry,
+    transform: &Transform,
+    pointer: Pos2,
+) -> Vec<SourceEntity> {
     let mut visible_points: Vec<_> = (0..geometry.points.len())
         .map(|index| geomera::visible_isolated_point(geometry, index))
         .collect();
     for line in &geometry.lines {
-        if !line.construction || geometry.render.construction {
+        if !line.construction {
             visible_points[line.start] = true;
             visible_points[line.end] = true;
         }
     }
     for arc in &geometry.arcs {
-        if !arc.construction || geometry.render.construction {
+        if !arc.construction {
             visible_points[arc.start] = true;
             visible_points[arc.end] = true;
         }
@@ -353,20 +423,19 @@ fn point_candidates(geometry: &Geometry, transform: &Transform, pointer: Pos2) -
     nearby
         .iter()
         .filter(|(_, position)| position.distance(*nearest) <= 0.75)
-        .map(|&(index, _)| index)
+        .map(|&(index, _)| SourceEntity::Point(index))
         .collect()
 }
 
-fn pick_point(candidates: &[usize], selected: Option<SourceEntity>) -> Option<SourceEntity> {
-    let next = selected
-        .and_then(|entity| {
-            candidates
-                .iter()
-                .position(|&index| SourceEntity::Point(index) == entity)
-        })
+fn pick_entity(
+    candidates: &[SourceEntity],
+    selected: Option<SourceEntity>,
+) -> Option<SourceEntity> {
+    selected
+        .and_then(|entity| candidates.iter().position(|&candidate| candidate == entity))
         .and_then(|index| candidates.get(index + 1))
-        .or_else(|| candidates.first());
-    next.copied().map(SourceEntity::Point)
+        .or_else(|| candidates.first())
+        .copied()
 }
 
 fn draw_selection(
@@ -451,6 +520,125 @@ fn readable_number(value: f64) -> String {
 mod tests {
     use super::*;
 
+    const SHAPES: &str = "sketch selection
+    point A, B, O
+    construction point C, D
+    line Chord = A -- B
+    line Reverse = B -- A
+    arc Cap = A -- B around O
+    circle Hole
+    construction line Guide = C -- D
+    constrain
+        A = (-10, 0)
+        B = (10, 0)
+        O = origin
+        C = (-5, 26)
+        D = (5, 26)
+        Cap.sweep = 180
+        fix Hole = (0, -17) radius 4
+";
+
+    #[test]
+    fn clicking_strokes_selects_their_declaration_and_cycles_overlaps() {
+        let ctx = egui::Context::default();
+        let mut editor = crate::Editor::new(SHAPES.into(), None, &ctx);
+        let (sketch, source_map) = geomera::parse_with_source_map(SHAPES).unwrap();
+        editor.publish_preview(
+            editor.source.version(),
+            Ok((geomera::solve(&sketch), source_map)),
+        );
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(480.0, 360.0));
+        let mut frame = |events| {
+            let mut targets = Vec::new();
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let geometry = editor.geometry().unwrap();
+                    let transform =
+                        Transform::fit(ui.available_rect_before_wrap(), geometry, 1.0, Vec2::ZERO);
+                    targets = [
+                        geometry.points[0].position,
+                        Position { x: 5.0, y: 0.0 },
+                        geometry.arcs[0].point_at(geometry, 0.5),
+                        Position { x: 4.0, y: -17.0 },
+                    ]
+                    .map(|position| transform.to_screen(position))
+                    .to_vec();
+                    editor.preview_panel(ui);
+                },
+            )
+            .textures_delta
+            .clear();
+            (targets, editor.source.selected_text())
+        };
+        let (targets, _) = frame(Vec::new());
+        for (target, name) in [
+            (targets[0], "A"),
+            (targets[1], "Chord"),
+            (targets[1], "Reverse"),
+            (targets[1], "Chord"),
+            (targets[2], "Cap"),
+            (targets[3], "Hole"),
+        ] {
+            let press = |pressed| egui::Event::PointerButton {
+                pos: target,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(vec![egui::Event::PointerMoved(target), press(true)]);
+            assert_eq!(frame(vec![press(false)]).1, name);
+        }
+    }
+
+    #[rstest::rstest]
+    #[case(0.5, 180.0)]
+    #[case(1.0, -180.0)]
+    #[case(3.0, 180.0)]
+    fn hit_testing_uses_visible_bounded_strokes(#[case] zoom: f32, #[case] sweep: f64) {
+        let source = SHAPES.replace("sweep = 180", &format!("sweep = {sweep}"));
+        let sketch = geomera::parse(&source).unwrap();
+        let mut geometry = geomera::solve(&sketch).geometry.unwrap();
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(480.0, 360.0));
+        let transform = Transform::fit(rect, &geometry, zoom, Vec2::ZERO);
+        let visible_arc = geometry.arcs[0].point_at(&geometry, 0.5);
+        let pick_at =
+            |position| entity_candidates(&geometry, &transform, transform.to_screen(position));
+        let arc_pointer = transform.to_screen(visible_arc);
+        assert_eq!(
+            entity_candidates(&geometry, &transform, arc_pointer + Vec2::Y * 4.0),
+            [SourceEntity::Arc(0)]
+        );
+        assert!(entity_candidates(&geometry, &transform, arc_pointer + Vec2::Y * 9.0).is_empty());
+        assert!(
+            pick_at(Position {
+                x: 0.0,
+                y: -visible_arc.y
+            })
+            .is_empty()
+        );
+        assert!(pick_at(geometry.circles[0].center).is_empty());
+        assert!(pick_at(Position { x: 15.0, y: 0.0 }).is_empty());
+        assert!(pick_at(Position { x: 0.0, y: 26.0 }).is_empty());
+
+        geometry.render.construction = true;
+        let transform = Transform::fit(rect, &geometry, zoom, Vec2::ZERO);
+        for x in [-5.0, 0.0, 5.0] {
+            assert_eq!(
+                entity_candidates(
+                    &geometry,
+                    &transform,
+                    transform.to_screen(Position { x, y: 26.0 }),
+                ),
+                [SourceEntity::Line(2)]
+            );
+        }
+    }
+
     #[test]
     fn canvas_click_reports_a_point_only_while_links_are_current() {
         let sketch = geomera::parse(
@@ -524,12 +712,12 @@ mod tests {
         );
         let pointer = transform.to_screen(geometry.points[0].position);
         let candidates = point_candidates(&geometry, &transform, pointer);
-        assert_eq!(candidates, [0, 1]);
-        let first = pick_point(&candidates, None);
+        assert_eq!(candidates, [SourceEntity::Point(0), SourceEntity::Point(1)]);
+        let first = pick_entity(&candidates, None);
         assert_eq!(first, Some(SourceEntity::Point(0)));
-        let next = pick_point(&candidates, first);
+        let next = pick_entity(&candidates, first);
         assert_eq!(next, Some(SourceEntity::Point(1)));
-        assert_eq!(pick_point(&candidates, next), first);
+        assert_eq!(pick_entity(&candidates, next), first);
         assert!(point_candidates(&geometry, &transform, pointer + Vec2::X * 24.0).is_empty());
     }
 }
