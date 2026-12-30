@@ -16,6 +16,136 @@ fn close(actual: f64, expected: f64) {
     assert!((actual - expected).abs() < 1e-6, "{actual} != {expected}");
 }
 
+#[rstest]
+#[case(-270, 10, false, true)]
+#[case(270, -10, false, true)]
+#[case(-270, 10, true, false)]
+fn along_enforces_order_and_direction_on_major_guides(
+    #[case] sweep: i32,
+    #[case] y: i32,
+    #[case] reverse: bool,
+    #[case] expected: bool,
+) {
+    let endpoints = if reverse { "D -- B" } else { "B -- D" };
+    let source = format!(
+        "sketch portion
+    point A, B, C, D, O
+    arc Part = {endpoints}
+    constrain
+        along Part Guide
+        A = (10, 0)
+        B = (0, {y})
+        D = (-10, 0)
+        O = origin
+        Guide.sweep = {sweep}
+    construction arc Guide = A -- C around O"
+    );
+    let report = solve_source(&source);
+    assert_eq!(report.status.is_feasible(), expected, "{report:?}");
+    if let Some(geometry) = report.geometry {
+        assert_eq!(report.status, SolveStatus::Solved);
+        assert!(report.alternatives.is_empty());
+        close(geometry.arcs[0].sweep, (y as f64).signum() * FRAC_PI_2);
+        assert_eq!(geometry.arcs[0].center, geometry.arcs[1].center);
+    }
+}
+
+#[test]
+fn along_can_infer_centers_through_a_chain_and_use_guide_endpoints() {
+    let source = "sketch chain
+    point A, B, C, D, O
+    arc Inner = A -- B
+    arc Outer = A -- C
+    construction arc Guide = A -- D around O
+    constrain
+        along Inner Outer
+        along Outer Guide
+        A = (10, 0)
+        B = (0, 10)
+        C = (-10, 0)
+        O = origin
+        Guide.sweep = -270";
+    let report = solve_source(source);
+    assert_eq!(report.status, SolveStatus::Solved, "{report:?}");
+    assert!(report.alternatives.is_empty());
+    let geometry = report.geometry.unwrap();
+    assert!(geometry.arcs.iter().all(|arc| arc.center == 4));
+    close(geometry.arcs[0].sweep, FRAC_PI_2);
+    close(geometry.arcs[1].sweep, PI);
+}
+
+#[rstest]
+#[case(0, true)]
+#[case(1, false)]
+fn along_honors_an_explicit_center(#[case] center_x: i32, #[case] expected: bool) {
+    let source = format!(
+        "sketch center
+    point A, B, C, O, X
+    arc Part = A -- B around X
+    construction arc Guide = A -- C around O
+    constrain
+        A = (10, 0)
+        B = (0, 10)
+        O = origin
+        X = ({center_x}, 0)
+        Guide.sweep = -180
+        along Part Guide"
+    );
+    let report = solve_source(&source);
+    assert_eq!(report.status.is_feasible(), expected, "{report:?}");
+    if let Some(geometry) = report.geometry {
+        close(geometry.arcs[0].sweep, FRAC_PI_2);
+    }
+}
+
+#[rstest]
+#[case("", "", 3, "needs 'around CENTER' or an 'along' guide")]
+#[case("", "        along A1 B1\n        along B1 A1", 3, "A1 -> B1 -> A1")]
+#[case(
+    " around O",
+    "        prefer along A1 B1",
+    6,
+    "'along' is a hard constraint"
+)]
+#[case("", "        prefer along A1 B1", 6, "'along' is a hard constraint")]
+#[case(" around O", "        along A1 A1", 6, "two distinct arcs")]
+#[case(" around O", "        along A1 B1.support", 6, "requires bounded arcs")]
+#[case(" around O", "        along A1 P", 6, "declared arc named 'P'")]
+fn along_reports_missing_centers_or_invalid_guides(
+    #[case] center: &str,
+    #[case] constraints: &str,
+    #[case] line: usize,
+    #[case] message: &str,
+) {
+    let center_b = if constraints.contains("along B1 A1") {
+        ""
+    } else {
+        " around O"
+    };
+    let source = format!(
+        "sketch invalid\n    point P, Q, R, O\n    arc A1 = P -- Q{center}\n    arc B1 = P -- R{center_b}\n    constrain\n{constraints}"
+    );
+    let error = parse(&source).unwrap_err();
+    assert_eq!(error.line, Some(line));
+    assert!(error.message.contains(message), "{error}");
+}
+
+#[test]
+fn multiple_guides_require_an_explicit_center() {
+    let source = "sketch multiple
+    point P, Q, R, O
+    arc Part = P -- Q
+    arc First = P -- R around O
+    arc Second = P -- R around O
+    constrain
+        along Part First
+        along Part Second";
+    let error = parse(source).unwrap_err();
+    assert_eq!(error.line, Some(8));
+    assert!(error.message.contains("has multiple guides"));
+    assert!(parse(&source.replace("Part = P -- Q", "Part = P -- Q around O")).is_ok());
+}
+
 #[test]
 fn signed_sweep_radius_and_midpoint_infer_a_major_arc() {
     let geometry = feasible(

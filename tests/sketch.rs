@@ -133,7 +133,11 @@ fn reports_redundant_constraints_and_source_locations() {
 fn distinguishes_arc_branch_selection_from_local_dependence() {
     let selector = "        angle ArcGuide KeptArc at ArcStart = 0\n";
     let source = include_str!("../examples/trim-with-guides.geom")
-        .replace("        prefer KeptArc.sweep = -180\n", selector);
+        .replace(
+            "arc KeptArc = ArcStart -- ArcCut",
+            "arc KeptArc = ArcStart -- ArcCut around Center",
+        )
+        .replace("        along KeptArc ArcGuide\n", selector);
     let selector_line = source
         .lines()
         .position(|line| line == selector.trim_end())

@@ -251,7 +251,7 @@ impl Icon {
                     };
                     path(&[inner, (17.0, 7.0)]);
                 }
-                Kind::Angle | Kind::Sweep => {
+                Kind::Angle | Kind::Sweep | Kind::Along => {
                     path(&[(19.0, 18.0), (5.0, 18.0), (15.0, 5.0)]);
                     path(&[(10.0, 12.0), (12.5, 14.0), (13.5, 18.0)]);
                 }

@@ -38,7 +38,7 @@ struct PendingLine<'a> {
 
 struct PendingArc<'a> {
     chord: PendingLine<'a>,
-    center: &'a str,
+    center: Option<&'a str>,
     center_span: Option<SourceSpan>,
 }
 
@@ -384,19 +384,21 @@ fn parse_sketch(
                 start,
                 operator @ (Punct(S::Line) | Punct(S::DashedLine)),
                 end,
-                Word(K::Around),
-                center,
-                extra @ ..,
+                suffix @ ..,
             ] => {
-                if !extra.is_empty() {
-                    return Err(syntax(
-                        line,
-                        format!(
-                            "set the arc direction with '{}.sweep' in constrain",
-                            name.text()
-                        ),
-                    ));
-                }
+                let center = match suffix {
+                    [] => None,
+                    [Word(K::Around), center] => Some(center.text()),
+                    _ => {
+                        return Err(syntax(
+                            line,
+                            format!(
+                                "expected 'around CENTER'; set the sweep with '{}.sweep' under constrain",
+                                name.text()
+                            ),
+                        ));
+                    }
+                };
                 if sketch.circle_offset(sketch.circles.len()) + pending_arcs.len() >= MAX_PARAMETERS
                 {
                     return Err(diagnostic(
@@ -433,7 +435,7 @@ fn parse_sketch(
                             std::array::from_fn(|_| spans.next().expect("arc endpoint token"))
                         }),
                     },
-                    center: center.text(),
+                    center,
                     center_span: spans.and_then(|mut spans| spans.next()),
                 });
             }
@@ -470,27 +472,28 @@ fn parse_sketch(
             style,
         });
     }
-    for PendingArc {
-        chord,
+    let arc_centers = resolve_arc_centers(&pending_arcs, &pending_constraints, &entities, &sketch)?;
+    for (
+        PendingArc {
+            chord, center_span, ..
+        },
         center,
-        center_span,
-    } in pending_arcs
+    ) in pending_arcs.into_iter().zip(arc_centers)
     {
         let start = point(&entities, chord.start, chord.line)?;
         let end = point(&entities, chord.end, chord.line)?;
-        let center = point(&entities, center, chord.line)?;
         if start == end || start == center || end == center {
             return Err(syntax(
                 chord.line,
                 "an arc needs distinct start, end and center points",
             ));
         }
-        if let (Some(map), Some([start_span, end_span]), Some(center_span)) =
-            (&mut source_map, chord.endpoint_spans, center_span)
-        {
+        if let (Some(map), Some([start_span, end_span])) = (&mut source_map, chord.endpoint_spans) {
             map.reference(SourceEntity::Point(start), start_span);
             map.reference(SourceEntity::Point(end), end_span);
-            map.reference(SourceEntity::Point(center), center_span);
+            if let Some(span) = center_span {
+                map.reference(SourceEntity::Point(center), span);
+            }
         }
         sketch.arcs.push(Arc {
             source_line: chord.line,
@@ -536,6 +539,9 @@ fn parse_sketch(
         };
         if soft && matches!(relation, Relation::Snap(_)) {
             return Err(syntax(line, "'snap' is a hard constraint"));
+        }
+        if soft && matches!(relation, Relation::Planar(Planar::ArcAlong(..))) {
+            return Err(syntax(line, "'along' is a hard constraint"));
         }
         if let (Some(map), Some(lines)) = (&mut source_map, &source_lines) {
             map.map_constraint(&relation, line, members, lines, soft, &entities);
@@ -657,6 +663,100 @@ fn parse_sketch(
         map.map_dimensions(&sketch, &lines, &dimension_targets);
     }
     Ok(sketch)
+}
+
+fn resolve_arc_centers(
+    arcs: &[PendingArc<'_>],
+    constraints: &[(usize, PendingConstraint<'_>)],
+    entities: &HashMap<String, Entity>,
+    sketch: &Sketch,
+) -> Result<Vec<usize>, Diagnostic> {
+    let mut centers = arcs
+        .iter()
+        .map(|arc| {
+            arc.center
+                .map(|name| point(entities, name, arc.chord.line))
+                .transpose()
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if centers.iter().any(Option::is_none) {
+        let mut guides = vec![None; arcs.len()];
+        let parameters = parameters::Values::new();
+        for (line, pending) in constraints {
+            if let PendingConstraint::Statement(tokens) = pending
+                && matches!(
+                    tokens.as_slice(),
+                    [Word(K::Prefer), Word(K::Along), operands @ ..]
+                        if !matches!(operands.first(), Some(Punct(S::Equal)))
+                )
+            {
+                return Err(syntax(*line, "'along' is a hard constraint"));
+            }
+            if let PendingConstraint::Statement(tokens) = pending
+                && let [Word(K::Along), operands @ ..] = tokens.as_slice()
+                && !matches!(operands.first(), Some(Punct(S::Equal)))
+            {
+                let reader = OperandReader {
+                    entities,
+                    parameters: &parameters,
+                    sketch,
+                    line: *line,
+                };
+                let (part, guide) = reader.arc_along(operands)?;
+                if centers[part].is_none()
+                    && guides[part]
+                        .replace(guide)
+                        .is_some_and(|previous| previous != guide)
+                {
+                    return Err(syntax(
+                        *line,
+                        format!(
+                            "arc '{}' has multiple guides; give its center with 'around CENTER'",
+                            arcs[part].chord.declaration.name,
+                        ),
+                    ));
+                }
+            }
+        }
+        for index in 0..arcs.len() {
+            let mut path = Vec::new();
+            let mut cursor = index;
+            while centers[cursor].is_none() {
+                let arc = &arcs[cursor].chord;
+                if let Some(start) = path.iter().position(|&previous| previous == cursor) {
+                    let cycle = path[start..]
+                        .iter()
+                        .copied()
+                        .chain([cursor])
+                        .map(|index: usize| arcs[index].chord.declaration.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" -> ");
+                    return Err(syntax(
+                        arc.line,
+                        format!("cannot infer an arc center: {cycle}"),
+                    ));
+                }
+                path.push(cursor);
+                cursor = guides[cursor].ok_or_else(|| {
+                    syntax(
+                        arc.line,
+                        format!(
+                            "arc '{}' needs 'around CENTER' or an 'along' guide",
+                            arc.declaration.name
+                        ),
+                    )
+                })?;
+            }
+            let center = centers[cursor];
+            for member in path {
+                centers[member] = center;
+            }
+        }
+    }
+    Ok(centers
+        .into_iter()
+        .map(|center| center.expect("resolved arc center"))
+        .collect())
 }
 
 fn stroke_style(operator: Token<'_>) -> LineStyle {

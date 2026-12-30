@@ -7,13 +7,13 @@ sketch trim_with_guides
     point LineCut = intersection(LineGuide, LineCutter)
     line KeptLine = LineStart -- LineCut
 
-    # Arc trim: reuse the start and center of the original arc.
+    # Arc trim: the guide supplies the kept arc's center and direction.
     point ArcStart, Bottom, Top
     construction point ArcEnd, Center
     construction arc ArcGuide = ArcStart -- ArcEnd around Center
     line ArcCutter = Bottom -- Top
     point ArcCut = intersection(ArcGuide, ArcCutter)
-    arc KeptArc = ArcStart -- ArcCut around Center
+    arc KeptArc = ArcStart -- ArcCut
 
     constrain
         LineGuide = (0, 7) -- (28, 7)
@@ -23,8 +23,7 @@ sketch trim_with_guides
         Center = (56, 0)
         ArcGuide.sweep = -180
         ArcCutter = (48, -21) -- (48, 21)
-        # Favor the guide's counterclockwise direction as the cutter moves.
-        prefer KeptArc.sweep = -180
+        along KeptArc ArcGuide
 
     render
         construction off

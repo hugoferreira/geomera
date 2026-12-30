@@ -143,6 +143,27 @@ impl OperandReader<'_> {
         }
     }
 
+    pub(super) fn arc_along(&self, operands: &[Token<'_>]) -> Result<(usize, usize), Diagnostic> {
+        let [part, guide] = operands else {
+            return Err(self.error("expected 'along ARC GUIDE'"));
+        };
+        if let Some(token) = operands
+            .iter()
+            .find(|token| matches!(Property::split(token.text()), Some((_, Property::Support))))
+        {
+            return Err(self.error(format!(
+                "'along' requires bounded arcs; remove '.support' from '{}'",
+                token.text()
+            )));
+        }
+        let part = self.arc(part.text())?;
+        let guide = self.arc(guide.text())?;
+        if part == guide {
+            return Err(self.error("'along' requires two distinct arcs"));
+        }
+        Ok((part, guide))
+    }
+
     fn point_ref(&self, name: &str) -> Result<PointRef, Diagnostic> {
         if let Some((name, Property::Center)) = Property::split(name) {
             return self
@@ -1062,6 +1083,10 @@ impl OperandReader<'_> {
                 self.tangent(operands)?
             }
             [Word(K::On), point, name] => Planar::On(p(point)?, self.locus(name.text())?),
+            [Word(K::Along), operands @ ..] => {
+                let (part, guide) = self.arc_along(operands)?;
+                Planar::ArcAlong(part, guide)
+            }
             [Word(K::On), point, Word(K::Supporting), name] => {
                 Planar::On(p(point)?, self.supporting_locus(name.text())?)
             }

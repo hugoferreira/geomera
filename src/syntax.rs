@@ -251,8 +251,8 @@ impl Keyword {
                 "Declare a point on both operands. Use .support to extend a line or use an arc's full circle.",
             ),
             Self::Along => (
-                "distance A B along x_axis = 10",
-                "Project the displacement onto the named direction.",
+                "along KeptArc ArcGuide",
+                "Keep an arc on a contiguous part of the guide's directed sweep. The guide supplies an omitted center.",
             ),
             Self::At => (
                 "tangent AB H at P",
@@ -561,6 +561,10 @@ pub fn source_keyword_help(line: &str, byte: usize) -> Option<SourceKeywordHelp>
             (Some(Token::Word(Keyword::Cutline)), Keyword::Left | Keyword::Right) => (
                 "cutline B Bottom Top left",
                 "Point both arrows to this side as you travel from the first point to the second.",
+            ),
+            (Some(Token::Word(Keyword::Distance | Keyword::Dimension)), Keyword::Along) => (
+                "distance A B along x_axis = 10",
+                "Project the displacement onto the named direction.",
             ),
             _ => keyword.help(),
         };

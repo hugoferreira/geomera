@@ -295,6 +295,7 @@ pub(super) enum Planar {
     ArcMidpoint(PointRef, usize),
     CircularArc(usize),
     Sweep(usize, f64),
+    ArcAlong(usize, usize),
     On(PointRef, Locus),
     CoordinateDifference(Axis, PointRef, PointRef, f64),
     CollinearPoints(PointRef, PointRef, PointRef),
@@ -463,6 +464,24 @@ impl Planar {
             }
             Self::Sweep(index, degrees) => {
                 ResidualValues::from_slice(&[state.sweep(*index) - degrees.to_radians()])
+            }
+            Self::ArcAlong(part, guide) => {
+                let part = state.arc(*part);
+                let guide = state.arc(*guide);
+                let mut rows = pair(part.center.minus(guide.center));
+                rows.push(part.radius() - guide.radius());
+                // Unwrap from the guide midpoint so crossing its start does
+                // not jump from zero to a full turn during refinement.
+                let direction = guide.sweep.signum();
+                let half = guide.sweep.abs() / 2.0;
+                let start =
+                    half + guide.from.rotated(guide.sweep / 2.0).angle_to(part.from) * direction;
+                let travel = part.sweep * direction;
+                return Residuals::equalities(rows).with_bounds([
+                    (-start).max(0.0),
+                    (-travel).max(0.0),
+                    (start + travel - guide.sweep.abs()).max(0.0),
+                ]);
             }
             Self::On(p, locus) => return state.incidence(point(*p), *locus),
             Self::CoordinateDifference(axis, a, b, value) => {

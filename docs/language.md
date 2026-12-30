@@ -90,6 +90,7 @@ statements. Keep solver and rendering details out of the sketch.
 | `line AB = A --- B` | Declare a segment with a dashed line style. It participates in constraints and profiles like `--`. |
 | `circle H` | Declare a circle with unknown center and radius. Lists such as `circle H, J` also work. |
 | `arc Cap = A -- B around O` | Declare a circular arc with distinct named start, end, and center points. |
+| `arc Cap = A -- B` | Declare a circular arc whose center comes from an `along` constraint. |
 | `construction line Diagonal = A -- C` | Mark the line as construction geometry. The prefix also works with points, circles, and arcs. |
 
 Use `construction` on any entity declaration to mark it as construction
@@ -164,6 +165,16 @@ Operands can refer forward and use the same bounded geometry and axes as
 `on`. Use `.support` on either operand to select a line extension or an
 arc's full circle. Multiple crossings can yield separate solution branches.
 Use `construction point` to hide the point by default.
+[Trim with guides](../examples/trim-with-guides.geom)
+
+Use `along KeptArc ArcGuide` to keep an arc on a contiguous portion of a
+bounded guide arc. The parts share a center and radius. The kept arc's
+start and end may coincide with the guide's endpoints and must occur in
+that order along its directed sweep. An arc with an omitted center takes
+the center from its single guide. Guide declarations and their constraints
+can appear later in the sketch, including through a chain of guides.
+Use `around Center` when specifying a center or applying multiple guides.
+An explicit center must coincide with the guide's center.
 [Trim with guides](../examples/trim-with-guides.geom)
 
 ### Dimensions and angles

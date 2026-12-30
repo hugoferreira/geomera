@@ -28,6 +28,7 @@ constraint_kinds! {
     Coincident => "Coincident",
     Midpoint => "Midpoint",
     Incidence => "Point on geometry",
+    Along => "Arc along guide",
     Horizontal => "Horizontal",
     Vertical => "Vertical",
     Coordinate => "Coordinate",
@@ -226,6 +227,12 @@ fn planar_operands(planar: &Planar, push: &mut impl FnMut(Option<Entity>)) -> Co
         P::CircularArc(arc) | P::Sweep(arc, _) => {
             push(Some(Entity::Arc(arc)));
             Kind::Sweep
+        }
+        P::ArcAlong(part, guide) => {
+            for arc in [part, guide] {
+                push(Some(Entity::Arc(arc)));
+            }
+            Kind::Along
         }
         P::On(point, locus) => {
             push(point_entity(point));
