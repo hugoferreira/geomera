@@ -18,6 +18,7 @@ sketch trim_with_guides
     constrain
         LineGuide = (0, 7) -- (28, 7)
         LineCutter = (16, -5) -- (16, 19)
+        along KeptLine LineGuide
 
         ArcStart = (72, 0)
         Center = (56, 0)

@@ -108,9 +108,14 @@ fn along_honors_an_explicit_center(#[case] center_x: i32, #[case] expected: bool
     "'along' is a hard constraint"
 )]
 #[case("", "        prefer along A1 B1", 6, "'along' is a hard constraint")]
-#[case(" around O", "        along A1 A1", 6, "two distinct arcs")]
-#[case(" around O", "        along A1 B1.support", 6, "requires bounded arcs")]
-#[case(" around O", "        along A1 P", 6, "declared arc named 'P'")]
+#[case(" around O", "        along A1 A1", 6, "two distinct entities")]
+#[case(
+    " around O",
+    "        along A1 B1.support",
+    6,
+    "requires bounded lines or arcs"
+)]
+#[case(" around O", "        along A1 P", 6, "declared line or arc named 'P'")]
 fn along_reports_missing_centers_or_invalid_guides(
     #[case] center: &str,
     #[case] constraints: &str,

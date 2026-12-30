@@ -540,7 +540,12 @@ fn parse_sketch(
         if soft && matches!(relation, Relation::Snap(_)) {
             return Err(syntax(line, "'snap' is a hard constraint"));
         }
-        if soft && matches!(relation, Relation::Planar(Planar::ArcAlong(..))) {
+        if soft
+            && matches!(
+                relation,
+                Relation::Planar(Planar::ArcAlong(..) | Planar::LineAlong(..))
+            )
+        {
             return Err(syntax(line, "'along' is a hard constraint"));
         }
         if let (Some(map), Some(lines)) = (&mut source_map, &source_lines) {
@@ -702,7 +707,9 @@ fn resolve_arc_centers(
                     sketch,
                     line: *line,
                 };
-                let (part, guide) = reader.arc_along(operands)?;
+                let Planar::ArcAlong(part, guide) = reader.along(operands)? else {
+                    continue;
+                };
                 if centers[part].is_none()
                     && guides[part]
                         .replace(guide)

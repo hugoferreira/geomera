@@ -143,25 +143,33 @@ impl OperandReader<'_> {
         }
     }
 
-    pub(super) fn arc_along(&self, operands: &[Token<'_>]) -> Result<(usize, usize), Diagnostic> {
+    pub(super) fn along(&self, operands: &[Token<'_>]) -> Result<Planar, Diagnostic> {
         let [part, guide] = operands else {
-            return Err(self.error("expected 'along ARC GUIDE'"));
+            return Err(self.error("expected 'along PART GUIDE'"));
         };
         if let Some(token) = operands
             .iter()
             .find(|token| matches!(Property::split(token.text()), Some((_, Property::Support))))
         {
             return Err(self.error(format!(
-                "'along' requires bounded arcs; remove '.support' from '{}'",
+                "'along' requires bounded lines or arcs; remove '.support' from '{}'",
                 token.text()
             )));
         }
-        let part = self.arc(part.text())?;
-        let guide = self.arc(guide.text())?;
+        let curve = |name: &str| match self.entities.get(name).copied() {
+            Some(entity @ (Entity::Line(_) | Entity::Arc(_))) => Ok(entity),
+            _ => Err(self.error(format!("expected a declared line or arc named '{name}'"))),
+        };
+        let part = curve(part.text())?;
+        let guide = curve(guide.text())?;
         if part == guide {
-            return Err(self.error("'along' requires two distinct arcs"));
+            return Err(self.error("'along' requires two distinct entities"));
         }
-        Ok((part, guide))
+        match (part, guide) {
+            (Entity::Line(part), Entity::Line(guide)) => Ok(Planar::LineAlong(part, guide)),
+            (Entity::Arc(part), Entity::Arc(guide)) => Ok(Planar::ArcAlong(part, guide)),
+            _ => Err(self.error("'along' requires two lines or two arcs")),
+        }
     }
 
     fn point_ref(&self, name: &str) -> Result<PointRef, Diagnostic> {
@@ -1083,10 +1091,7 @@ impl OperandReader<'_> {
                 self.tangent(operands)?
             }
             [Word(K::On), point, name] => Planar::On(p(point)?, self.locus(name.text())?),
-            [Word(K::Along), operands @ ..] => {
-                let (part, guide) = self.arc_along(operands)?;
-                Planar::ArcAlong(part, guide)
-            }
+            [Word(K::Along), operands @ ..] => self.along(operands)?,
             [Word(K::On), point, Word(K::Supporting), name] => {
                 Planar::On(p(point)?, self.supporting_locus(name.text())?)
             }

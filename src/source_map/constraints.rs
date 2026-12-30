@@ -28,7 +28,7 @@ constraint_kinds! {
     Coincident => "Coincident",
     Midpoint => "Midpoint",
     Incidence => "Point on geometry",
-    Along => "Arc along guide",
+    Along => "Along guide",
     Horizontal => "Horizontal",
     Vertical => "Vertical",
     Coordinate => "Coordinate",
@@ -231,6 +231,12 @@ fn planar_operands(planar: &Planar, push: &mut impl FnMut(Option<Entity>)) -> Co
         P::ArcAlong(part, guide) => {
             for arc in [part, guide] {
                 push(Some(Entity::Arc(arc)));
+            }
+            Kind::Along
+        }
+        P::LineAlong(part, guide) => {
+            for line in [part, guide] {
+                push(Some(Entity::Line(line)));
             }
             Kind::Along
         }

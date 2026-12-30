@@ -295,6 +295,7 @@ pub(super) enum Planar {
     ArcMidpoint(PointRef, usize),
     CircularArc(usize),
     Sweep(usize, f64),
+    LineAlong(usize, usize),
     ArcAlong(usize, usize),
     On(PointRef, Locus),
     CoordinateDifference(Axis, PointRef, PointRef, f64),
@@ -363,6 +364,11 @@ impl Planar {
                 })
             }
             Self::Rigid(ref pose) => pose.valid(state),
+            Self::LineAlong(part, guide) => {
+                let (start, end) = state.endpoints(part);
+                let (first, last) = state.endpoints(guide);
+                end.minus(start).dot(last.minus(first)) > 0.0
+            }
             _ => true,
         }
     }
@@ -464,6 +470,24 @@ impl Planar {
             }
             Self::Sweep(index, degrees) => {
                 ResidualValues::from_slice(&[state.sweep(*index) - degrees.to_radians()])
+            }
+            Self::LineAlong(part, guide) => {
+                let (start, end) = state.endpoints(*part);
+                let (first, last) = state.endpoints(*guide);
+                let edge = last.minus(first);
+                let direction = edge.unit();
+                let travel = direction.dot(end.minus(start));
+                let start = start.minus(first);
+                let end = end.minus(first);
+                return Residuals::equalities(ResidualValues::from_slice(&[
+                    direction.cross(start),
+                    direction.cross(end),
+                ]))
+                .with_bounds([
+                    direction.dot(start).min(0.0),
+                    travel.min(0.0),
+                    (direction.dot(end) - edge.norm()).max(0.0),
+                ]);
             }
             Self::ArcAlong(part, guide) => {
                 let part = state.arc(*part);

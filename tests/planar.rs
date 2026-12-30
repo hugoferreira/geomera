@@ -10,6 +10,81 @@ fn near(actual: f64, expected: f64) {
 }
 
 #[rstest]
+#[case("(2, 2) -- (7, 7)", "(0, 0) -- (10, 10)", true)]
+#[case("(0, 0) -- (10, 10)", "(0, 0) -- (10, 10)", true)]
+#[case("(7, 7) -- (2, 2)", "(10, 10) -- (0, 0)", true)]
+#[case("(7, 7) -- (2, 2)", "(0, 0) -- (10, 10)", false)]
+#[case("(-1, -1) -- (7, 7)", "(0, 0) -- (10, 10)", false)]
+#[case("(2, 2) -- (11, 11)", "(0, 0) -- (10, 10)", false)]
+#[case("(2, 3) -- (7, 7)", "(0, 0) -- (10, 10)", false)]
+fn line_along_enforces_bounded_order_and_incidence(
+    #[case] part: &str,
+    #[case] guide: &str,
+    #[case] expected: bool,
+) {
+    let source = format!(
+        "sketch portion
+    point A, B, U, V
+    line Kept = A -- B
+    constrain
+        Kept = {part}
+        Guide = {guide}
+        along Kept Guide
+    construction line Guide = U -- V"
+    );
+    let (sketch, map) = parse_with_source_map(&source).unwrap();
+    let constraint = &map.constraints()[2];
+    assert_eq!(constraint.kind, geomera::ConstraintKind::Along);
+    assert_eq!(
+        constraint.entities,
+        [SourceEntity::Line(0), SourceEntity::Line(1)]
+    );
+    let report = solve(&sketch);
+    if expected {
+        assert_eq!(report.status, SolveStatus::Solved, "{report:?}");
+    } else {
+        assert!(!report.status.is_feasible(), "{report:?}");
+    }
+}
+
+#[rstest]
+#[case("along Part Guide.support", "requires bounded lines or arcs")]
+#[case("along Part Part", "two distinct entities")]
+#[case("along Part x_axis", "declared line or arc named 'x_axis'")]
+#[case("along Part Cap", "requires two lines or two arcs")]
+#[case("prefer along Part Guide", "'along' is a hard constraint")]
+fn invalid_line_guides_are_diagnosed_at_the_constraint(
+    #[case] constraint: &str,
+    #[case] message: &str,
+) {
+    let source = format!(
+        "sketch invalid\n    point A, B, O\n    line Part = A -- B\n    line Guide = B -- A\n    arc Cap = A -- B around O\n    constrain\n        {constraint}"
+    );
+    let error = parse(&source).unwrap_err();
+    assert_eq!(error.line, Some(7));
+    assert!(error.message.contains(message), "{error}");
+}
+
+#[test]
+fn along_remains_contextual_for_names_and_projections() {
+    let report = solve_body(
+        "sketch contextual
+    point A, B, C, D
+    line along = A -- B
+    construction line Guide = C -- D
+    constrain
+        Guide = (0, 0) -- (10, 0)
+        A = origin
+        distance A B along Guide = 5
+        along along Guide",
+    );
+    assert_eq!(report.status, SolveStatus::Solved, "{report:?}");
+    let geometry = report.geometry.unwrap();
+    near(geometry.points[1].position.x, 5.0);
+    near(geometry.points[1].position.y, 0.0);
+}
+
+#[rstest]
 #[case("Cap", "Cutter", -9, 9, &[8.0])]
 #[case("Cap.support", "Cutter", -9, 9, &[-8.0, 8.0])]
 #[case("Cap", "Cutter", -9, -7, &[])]

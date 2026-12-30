@@ -251,8 +251,8 @@ impl Keyword {
                 "Declare a point on both operands. Use .support to extend a line or use an arc's full circle.",
             ),
             Self::Along => (
-                "along KeptArc ArcGuide",
-                "Keep an arc on a contiguous part of the guide's directed sweep. The guide supplies an omitted center.",
+                "along KeptLine LineGuide\nalong KeptArc ArcGuide",
+                "Keep a line or arc on a contiguous part of a guide of the same kind, following its direction.",
             ),
             Self::At => (
                 "tangent AB H at P",

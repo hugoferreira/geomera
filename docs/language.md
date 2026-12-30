@@ -167,10 +167,12 @@ arc's full circle. Multiple crossings can yield separate solution branches.
 Use `construction point` to hide the point by default.
 [Trim with guides](../examples/trim-with-guides.geom)
 
-Use `along KeptArc ArcGuide` to keep an arc on a contiguous portion of a
-bounded guide arc. The parts share a center and radius. The kept arc's
-start and end may coincide with the guide's endpoints and must occur in
-that order along its directed sweep. An arc with an omitted center takes
+Use `along KeptLine LineGuide` or `along KeptArc ArcGuide` to keep a curve
+on a contiguous portion of a bounded guide of the same kind. The start and
+end must lie on the guide in its direction of travel. The guide's endpoints
+are included, so the kept curve can also span the entire guide.
+
+Arcs related by `along` share a center and radius. An arc with an omitted center takes
 the center from its single guide. Guide declarations and their constraints
 can appear later in the sketch, including through a chain of guides.
 Use `around Center` when specifying a center or applying multiple guides.
