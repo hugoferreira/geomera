@@ -1,6 +1,79 @@
-use geomera::{LineStyle, SolveStatus, parse, render_svg, solve};
+use geomera::{Grid, GridShape, LineStyle, Position, SolveStatus, parse, render_svg, solve};
 use proptest::prelude::*;
 use rstest::rstest;
+
+#[rstest]
+#[case("grid 0.125", GridShape::Square)]
+#[case("grid .125 square", GridShape::Square)]
+#[case("grid 1.25e-1 triangular", GridShape::Triangular)]
+#[case("grid +.125 hexagonal", GridShape::Hexagonal)]
+fn declared_grid_is_order_independent_and_does_not_constrain_coordinates(
+    #[case] declaration: &str,
+    #[case] shape: GridShape,
+) {
+    let body = "point grid, triangular\n    constrain\n        grid = origin\n        triangular = (0.3, -0.531)";
+    let expected = Grid::new(shape, 0.125);
+    let early = parse(&format!(
+        "sketch lattice\n    {declaration}\n    units cm\n    {body}"
+    ))
+    .unwrap();
+    let late = parse(&format!(
+        "sketch lattice\n    units cm\n    {body}\n    {declaration}"
+    ))
+    .unwrap();
+    assert_eq!(early.grid(), expected);
+    assert_eq!(late.grid(), expected);
+    let report = solve(&late);
+    assert_eq!(report.status, SolveStatus::Solved);
+    let geometry = report.geometry.unwrap();
+    assert_eq!(geometry.grid, expected);
+    let point = geometry.points[1].position;
+    assert!((point.x - 0.3).abs() < 1e-9 && (point.y + 0.531).abs() < 1e-9);
+    assert!(
+        geometry
+            .grid
+            .unwrap()
+            .nearest(point, [false, false])
+            .is_none()
+    );
+    assert_eq!(geometry.points[0].position, Position { x: 0.0, y: 0.0 });
+}
+
+#[rstest]
+#[case("grid", 2)]
+#[case("grid 1e-7", 2)]
+#[case("grid -5 square", 2)]
+#[case("grid 0", 2)]
+#[case("grid NaN", 2)]
+#[case("grid 1e10", 2)]
+#[case("grid 5 Hexagonal", 2)]
+#[case("grid 5 circular", 2)]
+#[case("grid 5 triangular extra", 2)]
+#[case("grid 5\n    grid 8", 3)]
+#[case("render\n        grid 5", 3)]
+fn invalid_grid_declarations_report_the_offending_line(#[case] body: &str, #[case] line: usize) {
+    let error = parse(&format!("sketch lattice\n    {body}")).unwrap_err();
+    assert_eq!(error.line, Some(line));
+}
+
+#[rstest]
+#[case("+2", 10.0)]
+#[case("-2", 6.0)]
+fn a_line_named_grid_allows_compact_arithmetic(#[case] offset: &str, #[case] expected: f64) {
+    let source = format!(
+        "sketch operands
+    point A, B, C, D
+    line grid = A -- B
+    line Target = C -- D
+    constrain
+        grid = (0, 0) -- (8, 0)
+        length Target = length grid{offset}"
+    );
+    let report = solve(&parse(&source).unwrap());
+    let geometry = report.geometry.unwrap();
+    let [start, end] = [2, 3].map(|point| geometry.points[point].position);
+    assert!(((end.x - start.x).hypot(end.y - start.y) - expected).abs() < 1e-6);
+}
 
 #[rstest]
 #[case::compact("A--B", LineStyle::Default, false)]

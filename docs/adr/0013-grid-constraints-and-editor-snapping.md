@@ -4,8 +4,9 @@
 
 Proposed.
 
-Implemented for editor dragging with adaptive square, triangular, and hexagonal
-grids. Source grid declarations and hard grid constraints remain pending.
+Implemented for source grid declarations and editor dragging, using shared
+square, triangular, and hexagonal grid geometry. Hard grid constraints remain
+pending.
 
 ## Context
 
@@ -23,7 +24,8 @@ satisfy.
 
 Use one optional grid declaration anchored at `origin`. The spacing is the
 nearest-neighbor distance in sketch units and must be positive and finite.
-Opt individual point references in with a hard constraint. Proposed syntax:
+Opt individual point references in with a hard constraint. Proposed syntax for
+the remaining constraint milestone:
 
 ```geomera
 sketch bracket

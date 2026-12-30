@@ -1,4 +1,5 @@
 //! Lexical spellings shared by the sketch parser and editor.
+use crate::grid::{HEXAGONAL, SQUARE, TRIANGULAR};
 use std::ops::Range;
 
 macro_rules! spellings {
@@ -34,6 +35,10 @@ const RADIUS: &str = "radius";
 spellings!(Keyword {
     Sketch => "sketch",
     Units => "units",
+    Grid => "grid",
+    Square => SQUARE,
+    Triangular => TRIANGULAR,
+    Hexagonal => HEXAGONAL,
     Point => "point",
     Line => "line",
     Circle => "circle",
@@ -86,6 +91,19 @@ impl Keyword {
             Self::Units => (
                 "units mm",
                 "Set the units for coordinates and lengths. Choose mm, cm, m, or in.",
+            ),
+            Self::Grid => (
+                "grid 5",
+                "Set the grid spacing in sketch units. The default shape is square.",
+            ),
+            Self::Square => ("grid 5 square", "Use the default square grid."),
+            Self::Triangular => (
+                "grid 5 triangular",
+                "Use the vertices of equilateral triangles as grid sites.",
+            ),
+            Self::Hexagonal => (
+                "grid 5 hexagonal",
+                "Use the corners of a honeycomb as grid sites.",
             ),
             Self::Point => (
                 "point A, B",
@@ -350,6 +368,8 @@ fn number_prefix(text: &str, allow_sign: bool) -> Option<usize> {
 
 pub(super) fn tokens(mut text: &str) -> impl Iterator<Item = (Token<'_>, Range<usize>)> {
     let total = text.len();
+    text = text.trim_start();
+    let first = total - text.len();
     let mut allow_sign = true;
     let mut after_close = false;
     std::iter::from_fn(move || {
@@ -385,7 +405,8 @@ pub(super) fn tokens(mut text: &str) -> impl Iterator<Item = (Token<'_>, Range<u
         let token = Keyword::parse(spelling)
             .map(Token::Word)
             .unwrap_or(Token::Text(spelling));
-        allow_sign = after_close && token == Token::Word(Keyword::Radius);
+        allow_sign = start == first && token == Token::Word(Keyword::Grid)
+            || after_close && token == Token::Word(Keyword::Radius);
         after_close = false;
         Some((token, start..start + len))
     })
@@ -466,6 +487,11 @@ fn keyword_spans(line: &str) -> Vec<(Keyword, Range<usize>)> {
 
     let mut modifier = |index| mark(start + index);
     match statement {
+        [
+            Word(K::Grid),
+            Token::Text(spacing),
+            Word(K::Square | K::Triangular | K::Hexagonal),
+        ] if spacing.parse::<f64>().is_ok() => modifier(2),
         [
             Word(K::Arc),
             _,
@@ -639,6 +665,16 @@ mod tests {
             source_highlights("    distance = origin").collect::<Vec<_>>(),
             [SourceHighlight::Keyword(15..21)]
         );
+    }
+
+    #[test]
+    fn grid_shape_help_follows_the_declaration_role() {
+        let declaration = "    grid +2.5 hexagonal";
+        let offset = declaration.find("hexagonal").unwrap();
+        let help = source_keyword_help(declaration, offset).unwrap();
+        assert_eq!(help.example, "grid 5 hexagonal");
+        assert!(source_keyword_help("    point hexagonal", 10).is_none());
+        assert!(source_keyword_help("    grid = origin", 4).is_none());
     }
 
     #[test]

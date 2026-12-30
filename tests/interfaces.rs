@@ -67,6 +67,28 @@ fn cli_projects_success_and_failure_at_the_process_boundary() {
 }
 
 #[test]
+fn cad_json_carries_a_declared_grid_and_omits_it_when_absent() {
+    let args = ["export", "-", "--format", "cad-json"];
+    let default = run(&args, geomera::BRACKET);
+    assert!(default.status.success());
+    let default: Value = serde_json::from_slice(&default.stdout).unwrap();
+    assert!(default["sketch"].get("grid").is_none());
+    assert!(default["geometry"].get("grid").is_none());
+
+    let source = geomera::BRACKET.replace("units mm", "units mm\n    grid 2.5 hexagonal");
+    let output = run(&args, &source);
+    assert!(output.status.success());
+    let artifact: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let grid = json!({ "shape": "hexagonal", "spacing": 2.5 });
+    assert_eq!(artifact["sketch"]["grid"], grid);
+    assert_eq!(artifact["geometry"]["grid"], grid);
+    assert_eq!(
+        artifact["geometry"]["profiles"],
+        default["geometry"]["profiles"]
+    );
+}
+
+#[test]
 fn cad_json_exports_planar_relations_and_profile_vertex_aliases() {
     let source = include_str!("../examples/rigid-bracket.geom")
         .replace("point A, B, C, D", "point A, B, C, D, E")

@@ -2,6 +2,7 @@
 mod arc_geometry;
 mod dimensions;
 mod export;
+mod grid;
 mod parser;
 mod planar;
 mod presentation;
@@ -20,6 +21,7 @@ pub use dimensions::{
     dimension_drawings, preview_dimension_drawings,
 };
 pub use export::{dimensions, render_dxf, render_svg};
+pub use grid::{Grid, GridShape};
 pub use parser::{parse, parse_with_source_map};
 pub use presentation::{isolated_point_mask, view_bounds, visible_isolated_point};
 pub use solver::{PreviewSolver, solve};
@@ -139,6 +141,8 @@ pub struct RenderOptions {
 pub struct Sketch {
     name: String,
     units: Units,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    grid: Option<Grid>,
     points: Vec<Declaration>,
     lines: Vec<Line>,
     circles: Vec<Declaration>,
@@ -167,6 +171,11 @@ impl Sketch {
 
     pub fn units(&self) -> Units {
         self.units
+    }
+
+    /// The grid declared in sketch source, when present.
+    pub fn grid(&self) -> Option<Grid> {
+        self.grid
     }
 }
 
@@ -351,6 +360,8 @@ pub struct Profile {
 pub struct Geometry {
     pub name: String,
     pub units: Units,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grid: Option<Grid>,
     pub points: Vec<SolvedPoint>,
     pub lines: Vec<SolvedLine>,
     pub circles: Vec<SolvedCircle>,

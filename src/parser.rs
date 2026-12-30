@@ -85,6 +85,7 @@ fn parse_sketch(
     let mut sketch = Sketch {
         name: (*name).into(),
         units: Units::default(),
+        grid: None,
         points: Vec::new(),
         lines: Vec::new(),
         circles: Vec::new(),
@@ -207,6 +208,17 @@ fn parse_sketch(
                 }
             }
             [Word(K::Render)] if !construction => block = Some(Block::Render { indent: None }),
+            [Word(K::Grid), args @ ..] if !construction => {
+                if sketch.grid.is_some() {
+                    return Err(syntax(line, "duplicate grid declaration"));
+                }
+                let reader = OperandReader {
+                    entities: &entities,
+                    sketch: &sketch,
+                    line,
+                };
+                sketch.grid = Some(reader.grid(args)?);
+            }
             [Word(K::Units), unit] if !construction && !seen_units => {
                 seen_units = true;
                 sketch.units = Units::from_source(unit.text())

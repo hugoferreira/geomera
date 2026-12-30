@@ -14,8 +14,9 @@
 | Line style | The presentation of a line or arc stroke, independent of its constraint, profile, and construction behavior. | `LineStyle` in [the library](../src/lib.rs) |
 | Construction geometry | An entity marked as a reference. It participates in solving and is excluded from profile boundaries. | [Sketch language](language.md#entities) |
 | Hard constraint | A geometric requirement a feasible solution must satisfy within solver tolerance. | [Hard constraints](language.md#hard-constraints) |
+| Declared grid | An origin-aligned grid whose shape and spacing are set in sketch source. | [Sketch language](language.md#grid) |
 | Grid constraint | A proposed hard constraint that requires a point reference to lie on a site of the declared grid. | [ADR 0013](adr/0013-grid-constraints-and-editor-snapping.md#grid-constraints-in-sketch-source) |
-| Editor snapping | A proposed editor option that rounds an editable drag target to a grid site before writing coordinates to source. | [ADR 0013](adr/0013-grid-constraints-and-editor-snapping.md#snap-while-dragging-in-the-editor) |
+| Editor snapping | An editor option that rounds an editable drag target to a grid site before writing coordinates to source. | [ADR 0013](adr/0013-grid-constraints-and-editor-snapping.md#snap-while-dragging-in-the-editor) |
 | Soft constraint | A preference used to choose among feasible configurations without changing the feasibility test. | [Soft constraints](language.md#soft-constraints) |
 | Degrees of freedom | An estimate of the number of independent local coordinates after applying hard equalities. | [Solver diagnostics](solver.md#diagnostics) |
 | Solution branch | A distinct sampled feasible configuration with zero estimated local degrees of freedom. | [Solver search](solver.md#search) |

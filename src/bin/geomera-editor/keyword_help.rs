@@ -4,7 +4,7 @@ use egui_pop_editors::assist::{
     reply_here,
 };
 use egui_pop_editors::buffer::{Pos, Span, byte_at};
-use geomera::{Units, source_keywords, source_properties};
+use geomera::{GridShape, Units, source_keywords, source_properties};
 
 pub(super) struct KeywordHelp {
     ctx: Context,
@@ -88,6 +88,19 @@ impl KeywordHelp {
                 ItemKind::Constant,
             );
         }
+        let mut words = before_word.split_whitespace();
+        if words.next() == Some("grid")
+            && words
+                .next()
+                .is_some_and(|spacing| spacing.parse::<f64>().is_ok())
+            && words.next().is_none()
+        {
+            return language_items(
+                GridShape::ALL.into_iter().map(GridShape::spelling),
+                prefix,
+                ItemKind::Keyword,
+            );
+        }
 
         let mut items = language_items(source_keywords(), prefix, ItemKind::Keyword);
         let (words, reply) = reply_here(request);
@@ -165,6 +178,7 @@ mod tests {
             ("symmetric A B ar", "around"),
             ("render\n        dim", "dimension"),
             ("hatch Wall spa", "spacing"),
+            ("gri", "grid"),
         ] {
             let items = complete(&format!("sketch demo\n    {line}"), Trigger::Typing);
             assert!(
@@ -202,6 +216,17 @@ mod tests {
         );
         assert!(complete("sketch demo\n    H.radius = 1.", Trigger::Character('.')).is_empty());
         assert!(complete("sketch demo\n    # παρά", Trigger::Explicit).is_empty());
+    }
+
+    #[test]
+    fn completes_only_shapes_after_grid_spacing() {
+        let items = complete("sketch demo\n    grid 2.5 t", Trigger::Typing);
+        assert_eq!(
+            items,
+            [CompletionItem::new("triangular").kind(ItemKind::Keyword)]
+        );
+        let explicit = complete("sketch demo\n    grid 2.5 ", Trigger::Explicit);
+        assert_eq!(explicit.len(), GridShape::ALL.len());
     }
 
     #[test]

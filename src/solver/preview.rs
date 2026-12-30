@@ -98,7 +98,8 @@ fn same_solve_inputs(a: &Sketch, b: &Sketch) -> bool {
 }
 
 fn same_render_settings(a: &Sketch, b: &Sketch) -> bool {
-    a.render == b.render
+    a.grid == b.grid
+        && a.render == b.render
         && a.dimension_annotations == b.dimension_annotations
         && a.hatch_annotations == b.hatch_annotations
 }
@@ -328,6 +329,7 @@ fn refresh_presentation(
             refresh_labels(geometry, sketch);
         }
         geometry.render = sketch.render;
+        geometry.grid = sketch.grid;
         if previous.dimension_annotations != sketch.dimension_annotations {
             geometry
                 .dimension_annotations

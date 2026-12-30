@@ -242,6 +242,7 @@ impl Editor {
             true,
             false,
         );
+        let source_grid = self.geometry().and_then(|geometry| geometry.grid);
         egui::Popup::menu(&grid_button)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
@@ -254,16 +255,20 @@ impl Editor {
                     }
                 }
                 ui.separator();
-                ui.menu_button(format!("Shape: {}", self.view.grid_shape.label()), |ui| {
-                    for shape in super::grid::Shape::ALL {
-                        if ui
-                            .selectable_value(&mut self.view.grid_shape, shape, shape.label())
-                            .clicked()
-                        {
-                            ui.close();
+                if let Some(grid) = source_grid {
+                    ui.label(format!("{} grid from source", grid.shape().label()));
+                } else {
+                    ui.menu_button(format!("Shape: {}", self.view.grid_shape.label()), |ui| {
+                        for shape in geomera::GridShape::ALL {
+                            if ui
+                                .selectable_value(&mut self.view.grid_shape, shape, shape.label())
+                                .clicked()
+                            {
+                                ui.close();
+                            }
                         }
-                    }
-                });
+                    });
+                }
                 ui.checkbox(&mut self.view.snap_while_dragging, "Snap while dragging");
                 ui.add_enabled_ui(self.view.grid != canvas::GridMode::Off, |ui| {
                     let label = ui.label("Grid opacity");

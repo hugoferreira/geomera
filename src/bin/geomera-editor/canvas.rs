@@ -1,6 +1,6 @@
 use crate::{
     constraint_overlay::{self, Overlay},
-    grid::{Grid, Shape as GridShape},
+    grid,
     links::CanvasSelection,
     point_drag,
 };
@@ -10,8 +10,8 @@ use eframe::egui::{
 use egui_pop_core::kit::{Kit, State};
 use egui_pop_core::theme::Tokens;
 use geomera::{
-    Bounds, DimensionDrawing, DimensionId, Geometry, LineStyle, Position, SolvedArc, SourceEntity,
-    SourceMap,
+    Bounds, DimensionDrawing, DimensionId, Geometry, Grid, GridShape, LineStyle, Position,
+    SolvedArc, SourceEntity, SourceMap,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -154,16 +154,19 @@ impl View {
                 .point_gesture
                 .as_ref()
                 .and_then(|gesture| gesture.snap)
-                .unwrap_or_else(|| transform.grid(rect, self.grid_shape));
-            let spacing = draw_grid(
-                &drawing,
-                rect,
-                &transform,
-                &tokens,
-                self.grid,
-                self.grid_opacity,
-                grid,
-            );
+                .or(geometry.grid)
+                .or_else(|| transform.adaptive_grid(rect, self.grid_shape));
+            let spacing = grid.and_then(|grid| {
+                draw_grid(
+                    &drawing,
+                    rect,
+                    &transform,
+                    &tokens,
+                    self.grid,
+                    self.grid_opacity,
+                    grid,
+                )
+            });
             draw_geometry(&drawing, geometry, &transform, &tokens);
             let (dimensions, hidden_dimensions) =
                 dimension_layout(&drawing, geometry, &transform, &tokens);
@@ -309,10 +312,17 @@ impl View {
                     .point_gesture
                     .as_ref()
                     .is_some_and(|gesture| gesture.snap.is_some());
-            let grid_legend = spacing.or(snapping.then_some(grid.spacing)).map(|spacing| {
-                let label = if snapping { "Snap" } else { "Grid" };
-                format!("{label} {} {}", readable_number(spacing), geometry.units)
-            });
+            let grid_legend = spacing
+                .or_else(|| grid.filter(|_| snapping).map(Grid::spacing))
+                .map(|spacing| {
+                    let label = if snapping { "Snap" } else { "Grid" };
+                    let spacing = if geometry.grid.is_some() {
+                        spacing.to_string()
+                    } else {
+                        readable_number(spacing)
+                    };
+                    format!("{label} {spacing} {}", geometry.units)
+                });
             let dimension_notice = (hidden_dimensions > 0).then(|| {
                 let noun = if hidden_dimensions == 1 {
                     "dimension"
@@ -461,7 +471,12 @@ impl View {
                     transform,
                     snap: self
                         .snap_while_dragging
-                        .then(|| transform.grid(response.rect, self.grid_shape)),
+                        .then(|| {
+                            geometry
+                                .grid
+                                .or_else(|| transform.adaptive_grid(response.rect, self.grid_shape))
+                        })
+                        .flatten(),
                     snap_blocked: false,
                     bounds: self
                         .camera_bounds
@@ -511,7 +526,7 @@ impl View {
             target: gesture.target,
             precision: if let Some(grid) = gesture.snap {
                 point_drag::Precision::Grid(
-                    (10.0 - grid.spacing.log10().floor()).clamp(0.0, 24.0) as usize
+                    (10.0 - grid.spacing().log10().floor()).clamp(0.0, 24.0) as usize,
                 )
             } else {
                 point_drag::Precision::Pointer(
@@ -615,13 +630,16 @@ impl Transform {
         }
     }
 
-    fn grid(self, rect: Rect, shape: GridShape) -> Grid {
-        let magnitude = [rect.left_bottom(), rect.right_top()]
+    fn visible_magnitude(self, rect: Rect) -> f64 {
+        [rect.left_bottom(), rect.right_top()]
             .map(|corner| self.to_world(corner))
             .into_iter()
             .map(|point| point.x.abs().max(point.y.abs()))
-            .fold(0.0_f64, f64::max);
-        Grid::adaptive(shape, self.scale, magnitude)
+            .fold(0.0_f64, f64::max)
+    }
+
+    fn adaptive_grid(self, rect: Rect, shape: GridShape) -> Option<Grid> {
+        grid::adaptive(shape, self.scale, self.visible_magnitude(rect))
     }
 }
 
@@ -646,18 +664,23 @@ fn draw_grid(
     if mode == GridMode::Off {
         return None;
     }
-    let spacing = grid.spacing;
+    let spacing = grid.spacing();
     let step_px = (spacing * transform.scale) as f32;
     let origin = transform.to_screen(Position { x: 0.0, y: 0.0 });
     if !step_px.is_finite() || step_px <= 0.0 || !origin.is_finite() {
         return None;
     }
     let background = tokens.surface.sunken;
-    if opacity > 0 && grid.shape != GridShape::Square {
+    // Dense declared grids retain their snap spacing without emitting an
+    // unbounded number of marks or filling the viewport with noise.
+    let show_sites = opacity > 0
+        && step_px >= 12.0
+        && spacing >= Grid::minimum_spacing_at(transform.visible_magnitude(rect));
+    if show_sites && grid.shape() != GridShape::Square {
         let color =
             background.lerp_to_gamma(tokens.border.strong, 0.36 * f32::from(opacity) / 100.0);
         draw_oblique_grid(painter, rect, transform, mode, grid, color);
-    } else if opacity > 0 {
+    } else if show_sites {
         let strength = f32::from(opacity) / 100.0;
         for (world_step, blend, radius) in [(spacing, 0.36, 1.25), (spacing * 5.0, 0.72, 1.75)] {
             let color = background.lerp_to_gamma(tokens.border.strong, blend * strength);
@@ -738,19 +761,20 @@ fn draw_oblique_grid(
     let column_step = grid.column_step();
     let start_row = (min.y / row_step).floor() as i64;
     let end_row = (max.y / row_step).ceil() as i64;
-    let start_column = ((min.x - 3.0 * grid.spacing) / column_step).floor() as i64;
+    let spacing = grid.spacing();
+    let start_column = ((min.x - 3.0 * spacing) / column_step).floor() as i64;
     let end_column = (max.x / column_step).ceil() as i64;
     for row in start_row..=end_row {
         let y = row as f64 * row_step;
         for column in start_column..=end_column {
             for (index, offset) in grid.offsets(row.rem_euclid(2) != 0).iter().enumerate() {
-                let x = column as f64 * column_step + offset * grid.spacing;
+                let x = column as f64 * column_step + offset * spacing;
                 let site = transform.to_screen(Position { x, y });
                 if mode == GridMode::Points {
                     painter.circle_filled(site, 1.25, color);
                     continue;
                 }
-                let triangle = grid.shape == GridShape::Triangular;
+                let triangle = grid.shape() == GridShape::Triangular;
                 let edge = |dx, dy| {
                     let end = transform.to_screen(Position {
                         x: x + dx,
@@ -759,11 +783,11 @@ fn draw_oblique_grid(
                     painter.line_segment([site, end], Stroke::new(1.0, color));
                 };
                 if triangle || index == 0 {
-                    edge(grid.spacing, 0.0);
-                    edge(-grid.spacing / 2.0, row_step);
+                    edge(spacing, 0.0);
+                    edge(-spacing / 2.0, row_step);
                 }
                 if triangle || index == 1 {
-                    edge(grid.spacing / 2.0, row_step);
+                    edge(spacing / 2.0, row_step);
                 }
             }
         }
@@ -1223,7 +1247,7 @@ mod tests {
             world_center: Position { x: 0.0, y: 0.0 },
             scale: 10.0,
         };
-        let render = |mode, opacity, transform: &Transform| {
+        let render = |mode, opacity, transform: &Transform, grid: Option<Grid>| {
             let mut spacing = None;
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
                 spacing = draw_grid(
@@ -1233,7 +1257,8 @@ mod tests {
                     &Tokens::of(ui.ctx()),
                     mode,
                     opacity,
-                    transform.grid(rect, GridShape::Square),
+                    grid.or_else(|| transform.adaptive_grid(rect, GridShape::Square))
+                        .unwrap(),
                 );
             });
             output.textures_delta.clear();
@@ -1242,7 +1267,7 @@ mod tests {
 
         let opacity = View::default().grid_opacity;
         assert_eq!(opacity, 50);
-        let (spacing, lines) = render(GridMode::Lines, opacity, &transform);
+        let (spacing, lines) = render(GridMode::Lines, opacity, &transform, None);
         assert_eq!(spacing, Some(5.0));
         let tokens = Tokens::of(&ctx);
         let subdued = tokens
@@ -1259,7 +1284,7 @@ mod tests {
             egui::Shape::LineSegment { points: [a, b], .. } if a.y == 47.0 && b.y == 47.0
         )));
 
-        let (spacing, points) = render(GridMode::Points, opacity, &transform);
+        let (spacing, points) = render(GridMode::Points, opacity, &transform, None);
         assert_eq!(spacing, Some(5.0));
         assert!(points.iter().any(|shape| matches!(
             &shape.shape,
@@ -1276,7 +1301,7 @@ mod tests {
             screen_center: rect.center(),
             ..transform
         };
-        let (spacing, axes) = render(GridMode::Lines, 0, &centered);
+        let (spacing, axes) = render(GridMode::Lines, 0, &centered, None);
         assert_eq!(spacing, None);
         assert_eq!(
             axes.iter()
@@ -1284,9 +1309,14 @@ mod tests {
                 .count(),
             2,
         );
-        let (spacing, hidden) = render(GridMode::Off, opacity, &centered);
+        let (spacing, hidden) = render(GridMode::Off, opacity, &centered, None);
         assert_eq!(spacing, None);
         assert!(hidden.is_empty());
+
+        let dense = Grid::new(GridShape::Hexagonal, 1e-6);
+        let (spacing, hidden_sites) = render(GridMode::Points, opacity, &centered, dense);
+        assert_eq!(spacing, Some(1e-6));
+        assert_eq!(hidden_sites.len(), axes.len());
     }
 
     #[test]
@@ -1485,27 +1515,45 @@ mod tests {
     }
 
     #[rstest::rstest]
-    #[case(false, false, false, None)]
-    #[case(true, false, false, None)]
-    #[case(false, true, false, None)]
-    #[case(false, false, true, None)]
-    #[case(false, false, false, Some(GridShape::Square))]
-    #[case(true, false, false, Some(GridShape::Triangular))]
-    #[case(false, false, false, Some(GridShape::Triangular))]
-    #[case(false, false, false, Some(GridShape::Hexagonal))]
+    #[case(false, false, false, None, "")]
+    #[case(true, false, false, None, "")]
+    #[case(false, true, false, None, "")]
+    #[case(false, false, true, None, "")]
+    #[case(false, false, false, Some(GridShape::Square), "")]
+    #[case(true, false, false, Some(GridShape::Triangular), "")]
+    #[case(false, false, false, Some(GridShape::Triangular), "")]
+    #[case(false, false, false, Some(GridShape::Hexagonal), "")]
+    #[case(
+        false,
+        false,
+        false,
+        Some(GridShape::Square),
+        "    grid 3.25 triangular\n"
+    )]
+    #[case(
+        false,
+        false,
+        false,
+        Some(GridShape::Square),
+        "    grid 4.25 hexagonal\n"
+    )]
     fn dragging_a_point_updates_provisional_source_then_commits_or_cancels(
         #[case] cancel: bool,
         #[case] one_frame: bool,
         #[case] replace_source: bool,
         #[case] snap: Option<GridShape>,
+        #[case] grid_declaration: &str,
     ) {
-        let source = "sketch drag
-    point A, B
+        let source = format!(
+            "sketch drag
+{grid_declaration}    point A, B
     line AB = A -- B
     constrain
         A = (5, 10) # preserve this comment
         B = (30, 30)
-";
+"
+        );
+        let source = source.as_str();
         let ctx = egui::Context::default();
         let mut editor = crate::Editor::new(source.into(), None, &ctx);
         let (sketch, map) = geomera::parse_with_source_map(source).unwrap();
@@ -1549,12 +1597,14 @@ mod tests {
                 _ => None,
             })
             .unwrap();
-        let transform = Transform::fit(canvas, editor.geometry().unwrap(), 1.0, Vec2::ZERO);
+        let geometry = editor.geometry().unwrap();
+        let declared_grid = geometry.grid;
+        let transform = Transform::fit(canvas, geometry, 1.0, Vec2::ZERO);
         let snapped = |x, y| {
             snap.and_then(|shape| {
-                transform
-                    .grid(canvas, shape)
-                    .nearest(Position { x, y }, [true; 2])
+                declared_grid
+                    .or_else(|| transform.adaptive_grid(canvas, shape))
+                    .and_then(|grid| grid.nearest(Position { x, y }, [true; 2]))
             })
             .unwrap_or(Position { x, y })
         };
@@ -1582,13 +1632,14 @@ mod tests {
             modifiers: egui::Modifiers::NONE,
         };
         let start = at(5.0, 10.0);
-        let (release, release_target) = if snap == Some(GridShape::Square) {
-            // An active snapped drag stays snapped when returning to an
-            // off-grid press position.
-            (start, snapped(5.0, 10.0))
-        } else {
-            drag_at(-3.0, 22.0)
-        };
+        let (release, release_target) =
+            if snap == Some(GridShape::Square) && declared_grid.is_none() {
+                // An active snapped drag stays snapped when returning to an
+                // off-grid press position.
+                (start, snapped(5.0, 10.0))
+            } else {
+                drag_at(-3.0, 22.0)
+            };
         if one_frame {
             frame(
                 &mut editor,

@@ -33,6 +33,22 @@ coordinate and dimension units. The default is `mm`. Values use decimal or
 scientific notation without unit suffixes. The input magnitude is limited to
 `1e9`, and dimensions must be at least `1e-6` in sketch units.
 
+### Grid
+
+Declare one origin-aligned grid in the sketch body. The spacing is the
+distance between neighboring sites, in sketch units.
+
+| Declaration | Grid sites |
+| --- | --- |
+| `grid 5` | Vertices of square cells. |
+| `grid 5 triangular` | Vertices of equilateral triangles. |
+| `grid 5 hexagonal` | Corners of hexagonal cells. |
+
+Square is the default and can also be written explicitly as `grid 5 square`.
+The grid controls the editor canvas and **Snap while dragging** when enabled.
+Declaring one leaves the sketch's constraints and degrees of freedom unchanged.
+See the [triangular grid example](../examples/triangular-grid.geom).
+
 ## Design principles
 
 Write sketches for people to read and edit. Prefer short declarations and

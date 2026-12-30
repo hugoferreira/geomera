@@ -16,6 +16,7 @@ cargo run --locked -- export examples/section-hatching.geom --format svg > secti
 | [Rounded slot](rounded-slot.geom) | Tangent circular arcs, matched line lengths, and automatic radius and length dimensions. | <img src="previews/rounded-slot.svg" width="230" alt="Rounded slot with two radius leaders and two length dimensions"> |
 | [Linkage branches](linkage-branches.geom) | Equal-length arms allow a joint on either side of the base. A soft constraint ranks the upper branch first. | <img src="previews/linkage-branches.svg" width="190" alt="Linkage with its apex above the base"><br><img src="previews/linkage-branches-alternate.svg" width="190" alt="Alternate branch with its apex below the base"> |
 | [Drag a point](drag-point.geom) | One endpoint stays at the origin. Drag the other horizontally to add a position preference. | <img src="previews/drag-point.svg" width="230" alt="Horizontal segment with an anchored end and a movable end"> |
+| [Triangular grid](triangular-grid.geom) | An equilateral triangle on a declared 8 mm grid. Open in the editor to see the grid. | <img src="previews/triangular-grid.svg" width="230" alt="Equilateral triangle with a dimensioned base"> |
 
 ## Drawing annotations
 

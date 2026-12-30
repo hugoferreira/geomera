@@ -323,6 +323,7 @@ impl<'a> Graph<'a> {
         let mut geometry = Geometry {
             name: sketch.name.clone(),
             units: sketch.units,
+            grid: sketch.grid,
             points: sketch
                 .points
                 .iter()
@@ -1009,6 +1010,26 @@ mod preview_tests {
             .iter()
             .map(|item| (item.code, item.line, item.message.as_str()))
             .collect()
+    }
+
+    #[test]
+    fn declared_grid_edits_refresh_every_branch_without_search() {
+        let mut solver = PreviewSolver::default();
+        let original = solver.solve(parse(BRACKET).unwrap());
+        let source = BRACKET.replace("units mm", "units mm\n    grid 2.5 triangular");
+        let sketch = parse(&source).unwrap();
+        let grid = sketch.grid();
+        let updated = reuse_without_search(&mut solver, sketch);
+        assert!(!original.alternatives.is_empty());
+        for branch in 0..=original.alternatives.len() {
+            let old = original.branch_geometry(branch).unwrap();
+            let new = updated.branch_geometry(branch).unwrap();
+            assert!(old.grid.is_none());
+            assert_eq!(new.grid, grid);
+            assert_eq!(render_svg(old), render_svg(new));
+        }
+        let cleared = reuse_without_search(&mut solver, parse(BRACKET).unwrap());
+        assert!(cleared.geometry.as_ref().unwrap().grid.is_none());
     }
 
     #[test]

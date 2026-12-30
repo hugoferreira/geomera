@@ -6,7 +6,7 @@ use crate::syntax::{
     Token::{Punct, Word},
 };
 use crate::topology::hatching::{HatchAnnotation, HatchBoundary};
-use crate::{Diagnostic, Planar, Position, Relation, Sketch, planar};
+use crate::{Diagnostic, Grid, GridShape, Planar, Position, Relation, Sketch, planar};
 use planar::{
     Angle, AngleTarget, Axis, CircleBranch, Gap, Locus, Measure, MeasureTarget, PointRef, Pose,
     RigidPose, RoundCurve, Side, Symmetry,
@@ -137,6 +137,20 @@ impl OperandReader<'_> {
             return Err(self.error("dimensions must be at least 0.000001"));
         }
         Ok(number)
+    }
+
+    pub(super) fn grid(&self, tokens: &[Token<'_>]) -> Result<Grid, Diagnostic> {
+        let (spacing, shape) = match tokens {
+            [spacing] => (spacing, GridShape::Square),
+            [spacing, shape] => {
+                let shape = GridShape::from_source(shape.text())
+                    .ok_or_else(|| self.error("expected square, triangular or hexagonal grid"))?;
+                (spacing, shape)
+            }
+            _ => return Err(self.error("expected a grid spacing and optional shape")),
+        };
+        let spacing = self.dimension(spacing.text())?;
+        Grid::new(shape, spacing).ok_or_else(|| self.error("invalid grid spacing"))
     }
 
     fn symmetric(
