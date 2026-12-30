@@ -135,10 +135,12 @@ edit with coupled tangency. Cover component merge and split, radius changes
 that alter nesting, cancellation, and invalid source recovery.
 
 Profile these sequences against full recomputation on a corpus with independent
-and coupled geometry. Record component solves, wall time, and retained memory.
+and coupled geometry. Time both the changed stage and the full preview update
+including parsing and source mapping. Record component solves, wall time, and
+retained memory.
 The [editor profiling notes](../editor-performance.md#metadata-edits) record
-the metadata and independent size measurements. General component solve and
-memory measurements remain pending.
+metadata, independent size, and construction-edit measurements. Component work
+and retained memory still need measurement across the corpus.
 
 The [incremental solver tests](../../src/solver/incremental.rs) compare
 retained lattice branches with fresh solves for square, triangular, and

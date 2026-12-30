@@ -106,6 +106,21 @@ of 2,500 assemblies and exclude parsing and constraint solving.
 The reuse path checks the assembled boundaries and retains their existing
 profile and hatch data. Hatch strokes are still clipped when rendered.
 
+The same sketch also exercised the library work done by the preview worker.
+The probe alternated the construction endpoint between `(12, 80)` and
+`(16, 80)` and checked the new endpoint, solved status, degrees of freedom,
+and profile and hatch counts on each edit. Both paths built the source map
+and attached point mobility. These medians cover five runs of 500 edits on
+ARM64 macOS at commit `ba40cc1`, in a release build.
+
+| Preview path | Time per 500 edits | Time per edit |
+| --- | ---: | ---: |
+| Fresh solve for each edit | 2,493.4 ms | 4.99 ms |
+| Retained preview solver | 302.5 ms | 0.60 ms |
+
+The retained path includes both scoped solving and derived-result reuse.
+The probe excludes UI scheduling, drawing, and GPU work.
+
 ## Native profiling
 
 Use the built-in bracket example and compare builds with the same Cargo profile
