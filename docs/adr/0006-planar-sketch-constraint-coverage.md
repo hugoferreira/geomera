@@ -8,7 +8,8 @@ are proposals.
 Implementation progress includes [placement and connectivity](../language.md#placement-and-connectivity)
 for points, lines, and circles. Explicit hard coincidence joins endpoint
 classes for topology. Original endpoint and entity indices remain in the
-typed IR and solved lines.
+typed IR and solved lines. [Dimensions and angles](../language.md#dimensions-and-angles)
+share typed measurement operands, and angular comparisons preserve direction.
 
 ## Context
 

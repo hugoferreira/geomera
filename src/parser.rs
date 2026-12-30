@@ -1,5 +1,5 @@
 use super::*;
-use planar::{Axis, Locus, PointRef, Symmetry};
+use planar::{Angle, AngleTarget, Axis, Locus, Measure, MeasureTarget, PointRef, Symmetry};
 use std::collections::HashMap;
 
 const MAX_SOURCE_BYTES: usize = 64 * 1024;
@@ -343,9 +343,9 @@ impl OperandReader<'_> {
     }
 
     fn supporting_line(&self, name: &str) -> Result<Locus, Diagnostic> {
-        Ok(match name {
-            "x_axis" => Locus::XAxis,
-            "y_axis" => Locus::YAxis,
+        Ok(match (name, self.entities.get(name)) {
+            ("x_axis", None) => Locus::XAxis,
+            ("y_axis", None) => Locus::YAxis,
             _ => Locus::Line(self.segment(name)?),
         })
     }
@@ -400,7 +400,112 @@ impl OperandReader<'_> {
         }
     }
 
+    fn measure(&self, tokens: &[&str]) -> Result<Measure, Diagnostic> {
+        let p = |name| self.point_ref(name);
+        Ok(match tokens {
+            ["length", name] => Measure::Length(self.segment(name)?),
+            ["distance", point] => Measure::Distance(PointRef::Origin, p(point)?),
+            ["distance", a, b]
+                if matches!(self.entities.get(*b), Some(Entity::Line(_)))
+                    || (matches!(*b, "x_axis" | "y_axis") && !self.entities.contains_key(*b)) =>
+            {
+                Measure::Offset(p(a)?, self.supporting_line(b)?)
+            }
+            ["distance", a, b] => Measure::Distance(p(a)?, p(b)?),
+            ["distance", a, b, "along", axis] => {
+                Measure::Projection(p(a)?, p(b)?, self.supporting_line(axis)?)
+            }
+            [property] if property.ends_with(".radius") => {
+                Measure::Radius(self.circle(property.strip_suffix(".radius").unwrap())?)
+            }
+            [property] if property.ends_with(".diameter") => {
+                Measure::Diameter(self.circle(property.strip_suffix(".diameter").unwrap())?)
+            }
+            _ => return Err(self.error("expected a length, distance, radius or diameter")),
+        })
+    }
+
+    fn target_measure(&self, tokens: &[&str]) -> Result<MeasureTarget, Diagnostic> {
+        let (tokens, factor) = match tokens {
+            [factor, "*", rest @ ..] => (rest, self.number(factor)?),
+            _ => (tokens, 1.0),
+        };
+        let (tokens, offset) = match tokens {
+            [rest @ .., "+", value] => (rest, self.number(value)?),
+            [rest @ .., "-", value] => (rest, -self.number(value)?),
+            _ => (tokens, 0.0),
+        };
+        Ok(MeasureTarget {
+            measure: Some(self.measure(tokens)?),
+            factor,
+            offset,
+        })
+    }
+
+    fn measure_relation(&self, lhs: &[&str], rhs: &[&str]) -> Result<Relation, Diagnostic> {
+        let measure = self.measure(lhs)?;
+        let target = match rhs {
+            [number] if !number.ends_with(".radius") && !number.ends_with(".diameter") => {
+                match measure {
+                    Measure::Length(line) => {
+                        return Ok(Relation::Length(line, self.dimension(number)?));
+                    }
+                    Measure::Diameter(circle) => {
+                        return Ok(Relation::Diameter(circle, self.dimension(number)?));
+                    }
+                    Measure::Radius(circle) => {
+                        return Ok(Relation::Diameter(circle, 2.0 * self.dimension(number)?));
+                    }
+                    _ => {}
+                }
+                let value = self.number(number)?;
+                if matches!(measure, Measure::Distance(..)) && value < 0.0 {
+                    return Err(self.error("point distance must be nonnegative"));
+                }
+                MeasureTarget {
+                    measure: None,
+                    factor: 0.0,
+                    offset: value,
+                }
+            }
+            tokens => self.target_measure(tokens)?,
+        };
+        Ok(Relation::Planar(Planar::Measure(measure, target)))
+    }
+
+    fn angle(&self, tokens: &[&str]) -> Result<Angle, Diagnostic> {
+        let (from, to) = match tokens {
+            ["angle", to] => (Locus::XAxis, *to),
+            ["angle", from, to] => (self.supporting_line(from)?, *to),
+            _ => return Err(self.error("expected an angle with one or two directions")),
+        };
+        Ok(Angle {
+            from,
+            to: self.supporting_line(to)?,
+        })
+    }
+
+    fn angle_relation(&self, lhs: &[&str], rhs: &[&str]) -> Result<Relation, Diagnostic> {
+        let angle = self.angle(lhs)?;
+        let target = match rhs {
+            [number] => AngleTarget::Degrees(self.number(number)?.rem_euclid(360.0)),
+            tokens => AngleTarget::Angle(self.angle(tokens)?),
+        };
+        Ok(Relation::Planar(Planar::Angle(angle, target)))
+    }
+
     fn relation(&self, tokens: &[&str]) -> Result<Relation, Diagnostic> {
+        if let Some(equal) = tokens.iter().position(|token| *token == "=") {
+            let (lhs, rhs) = (&tokens[..equal], &tokens[equal + 1..]);
+            match lhs {
+                ["angle", _, ..] => return self.angle_relation(lhs, rhs),
+                ["length" | "distance", _, ..] => return self.measure_relation(lhs, rhs),
+                [property] if property.ends_with(".radius") || property.ends_with(".diameter") => {
+                    return self.measure_relation(lhs, rhs);
+                }
+                _ => {}
+            }
+        }
         let p = |name| self.point_ref(name);
         let line = |name| self.segment(name);
         let fixed = |target: PointRef, position| match target {
@@ -419,15 +524,8 @@ impl OperandReader<'_> {
             ["vertical", name] => return Ok(Relation::Vertical(line(name)?)),
             ["parallel", a, b] => return Ok(Relation::Parallel(line(a)?, line(b)?)),
             ["perpendicular", a, b] => return Ok(Relation::Perpendicular(line(a)?, line(b)?)),
-            ["length", name, "=", value] => {
-                return Ok(Relation::Length(line(name)?, self.dimension(value)?));
-            }
             ["length", name, ">=", value] => {
                 return Ok(Relation::MinLength(line(name)?, self.dimension(value)?));
-            }
-            [name, "=", value] if name.ends_with(".diameter") => {
-                let circle = self.circle(name.strip_suffix(".diameter").unwrap())?;
-                return Ok(Relation::Diameter(circle, self.dimension(value)?));
             }
             [target, "=", "midpoint", "(", a, ",", b, ")"] => match (p(target)?, p(a)?, p(b)?) {
                 (PointRef::Center(circle), PointRef::Point(a), PointRef::Point(b)) => {
@@ -459,23 +557,16 @@ impl OperandReader<'_> {
                 Planar::On(p(point)?, locus)
             }
             ["on", point, "supporting", name] => Planar::On(p(point)?, Locus::Line(line(name)?)),
-            [axis @ ("horizontal" | "vertical"), a, b, rest @ ..] => {
-                let value = match rest {
-                    [] => 0.0,
-                    ["=", value] => self.number(value)?,
-                    _ => return Err(self.error("expected two points and an optional distance")),
-                };
-                Planar::CoordinateDifference(
-                    if *axis == "horizontal" {
-                        Axis::Y
-                    } else {
-                        Axis::X
-                    },
-                    p(a)?,
-                    p(b)?,
-                    value,
-                )
-            }
+            [axis @ ("horizontal" | "vertical"), a, b] => Planar::CoordinateDifference(
+                if *axis == "horizontal" {
+                    Axis::Y
+                } else {
+                    Axis::X
+                },
+                p(a)?,
+                p(b)?,
+                0.0,
+            ),
             ["collinear", a, b] => Planar::CollinearLines(line(a)?, line(b)?),
             ["collinear", a, b, c] => Planar::CollinearPoints(p(a)?, p(b)?, p(c)?),
             ["symmetric", a, b, "about", mirror, rest @ ..]

@@ -52,6 +52,37 @@ pub(super) enum Axis {
     Y,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(tag = "kind", content = "operands", rename_all = "snake_case")]
+pub(super) enum Measure {
+    Length(usize),
+    Distance(PointRef, PointRef),
+    Offset(PointRef, Locus),
+    Projection(PointRef, PointRef, Locus),
+    Radius(usize),
+    Diameter(usize),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub(super) struct MeasureTarget {
+    pub measure: Option<Measure>,
+    pub factor: f64,
+    pub offset: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(super) struct Angle {
+    pub from: Locus,
+    pub to: Locus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub(super) enum AngleTarget {
+    Degrees(f64),
+    Angle(Angle),
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", content = "operands", rename_all = "snake_case")]
 pub(super) enum Planar {
@@ -63,6 +94,8 @@ pub(super) enum Planar {
     CollinearPoints(PointRef, PointRef, PointRef),
     CollinearLines(usize, usize),
     Symmetric(Vec<(PointRef, PointRef)>, Symmetry),
+    Measure(Measure, MeasureTarget),
+    Angle(Angle, AngleTarget),
 }
 
 impl Planar {
@@ -71,6 +104,13 @@ impl Planar {
             Self::On(_, Locus::Segment(_)) => 1,
             _ => total,
         }
+    }
+
+    pub(super) fn dimension_scale(&self) -> Option<f64> {
+        if let Self::Measure(_, target) = self {
+            return (target.offset.abs() >= 1e-6).then_some(target.offset.abs());
+        }
+        None
     }
 
     pub(super) fn parameters(&self, sketch: &Sketch) -> Vec<usize> {
@@ -91,6 +131,26 @@ impl Planar {
         let point = |reference| state.point(reference);
         let pair = |p: Position| vec![p.x, p.y];
         match self {
+            Self::Measure(Measure::Distance(a, b), target)
+                if target.measure.is_none() && target.offset == 0.0 =>
+            {
+                pair(point(*b).minus(point(*a)))
+            }
+            Self::Measure(measure, target) => {
+                let value = target.measure.map_or(0.0, |rhs| state.measure(rhs));
+                vec![state.measure(*measure) - target.factor * value - target.offset / state.scale]
+            }
+            Self::Angle(angle, target) => {
+                let (a, b) = state.angle(*angle);
+                let (target_cos, target_sin) = match *target {
+                    AngleTarget::Degrees(degrees) => {
+                        let (sin, cos) = degrees.to_radians().sin_cos();
+                        (cos, sin)
+                    }
+                    AngleTarget::Angle(rhs) => state.angle(rhs),
+                };
+                vec![a - target_cos, b - target_sin]
+            }
             Self::FixPoint(p, target) => pair(point(*p).minus(target.scaled(1.0 / state.scale))),
             Self::Coincident(a, b) => pair(point(*a).minus(point(*b))),
             Self::Midpoint(p, a, b) => pair(point(*p).minus(point(*a).midpoint(point(*b)))),
@@ -172,6 +232,32 @@ impl Evaluation<'_> {
             }
             Locus::Circle(_) => unreachable!("a circle has no supporting line"),
         }
+    }
+
+    fn measure(&self, measure: Measure) -> f64 {
+        match measure {
+            Measure::Length(index) => {
+                let (a, b) = self.endpoints(index);
+                b.minus(a).norm()
+            }
+            Measure::Distance(a, b) => self.point(b).minus(self.point(a)).norm(),
+            Measure::Offset(point, locus) => {
+                let (a, dir) = self.frame(locus);
+                dir.cross(self.point(point).minus(a))
+            }
+            Measure::Projection(a, b, locus) => {
+                let (_, dir) = self.frame(locus);
+                dir.dot(self.point(b).minus(self.point(a)))
+            }
+            Measure::Radius(index) => self.radius(index),
+            Measure::Diameter(index) => 2.0 * self.radius(index),
+        }
+    }
+
+    fn angle(&self, angle: Angle) -> (f64, f64) {
+        let (_, a) = self.frame(angle.from);
+        let (_, b) = self.frame(angle.to);
+        (a.dot(b), a.cross(b))
     }
 
     fn incidence(&self, point: Position, locus: Locus) -> Vec<f64> {

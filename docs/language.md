@@ -67,11 +67,29 @@ name has not been declared. `A = origin` always fixes `A` at `(0, 0)`.
 | `on P x_axis` or `on P y_axis` | Place `P` on a sketch axis. Two `on` constraints can locate an intersection. |
 | `horizontal A B` or `vertical A B` | Give two point references equal Y or X coordinates. |
 | `P.x = 5` or `P.y = -3` | Fix one coordinate relative to the origin. |
-| `vertical A B = -5` or `horizontal A B = 3` | Set the X or Y component of `B - A`, respectively, in sketch units. |
 | `collinear AB CD` or `collinear A B C` | Put the two segments or the three points on one supporting line. |
 | `symmetric A B about AB` | Reflect `A` across the supporting line of `AB` to get `B`. The mirror can also be `x_axis` or `y_axis`. |
 | `symmetric A B around M` | Place `M` halfway between `A` and `B` with central symmetry. |
 | `symmetric AB CD about x_axis reversed` | Mirror one segment onto the other. The default matches start to start and end to end. `reversed` exchanges the second segment's endpoints. Segment symmetry also accepts `around M`. |
+
+### Dimensions and angles
+
+Lengths and distances use sketch units. Projection follows the named line
+from start to end, or the positive direction of `x_axis` or `y_axis`.
+A declared name takes precedence over a built-in axis name. Angles are
+counterclockwise in degrees, from the first direction to the second.
+With one direction, the first direction is the sketch's positive X axis.
+
+| Entry | Effect |
+| --- | --- |
+| `distance A B = 10` or `distance A = 10` | Set a point-to-point or point-to-origin distance. A zero target matches both coordinates. Use point equality to join topology. |
+| `distance P AB = -5` | Set signed perpendicular distance from the supporting line of `AB` to `P`. The left side of the directed line is positive. |
+| `distance A B along x_axis = -5` | Set the signed projection of `B - A`. Use `y_axis` or a named line for other directions. |
+| `length AB = length CD` | Set two lengths equal. The same comparison works for distances, radii, and diameters. |
+| `length AB = 2 * length CD` or `length AB = length CD + 5` | Compare one measurement with a scaled or offset measurement. Put spaces around `*`, `+`, and `-`. The multiplier has no units. |
+| `H.radius = 5` or `H.radius = J.radius` | Set a radius or relate it to another circle's radius. The `.diameter` property uses the same comparison form. |
+| `angle AB = 30` or `angle AB CD = -45` | Set the bearing or angle between directions. Use 0° for the same heading and 180° for opposite headings. |
+| `angle AB CD = angle EF GH` | Require two directed angles to agree. |
 
 ## Soft constraints
 

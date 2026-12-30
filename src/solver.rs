@@ -18,10 +18,12 @@ impl<'a> Graph<'a> {
         let mut dimensions: Vec<_> = sketch
             .constraints
             .iter()
+            .filter(|constraint| !constraint.soft)
             .filter_map(|constraint| match constraint.relation {
                 Relation::Length(_, size)
                 | Relation::Diameter(_, size)
                 | Relation::MinLength(_, size) => Some(size),
+                Relation::Planar(ref relation) => relation.dimension_scale(),
                 _ => None,
             })
             .collect();

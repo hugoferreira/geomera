@@ -7,8 +7,8 @@ geometry before it reaches an exporter or the editor.
 
 ## Search
 
-The solver normalizes coordinates by the median stated dimension, using
-20 sketch units when the source has no dimension. It uses damped nonlinear
+The solver normalizes coordinates by the median stated hard dimension, using
+20 sketch units when the source has no hard dimension. It uses damped nonlinear
 least squares with local finite differences and up to eight deterministic
 initial configurations. A candidate must pass each hard constraint within
 a normalized residual of `1e-9`. Parallel and perpendicular residuals use
