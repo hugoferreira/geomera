@@ -1,0 +1,36 @@
+# Sketch gallery
+
+Each example includes a rendered preview and editable Geomera source. Open
+a source file in the desktop editor, or render it from the repository root.
+
+```sh
+cargo run --locked -- export examples/section-hatching.geom --format svg > section.svg
+```
+
+## Profiles and constraints
+
+| Example | Features | Preview |
+| --- | --- | --- |
+| [Bracket](bracket.geom) | Origin anchor, rectangular profile, centered circular hole. | <img src="previews/bracket.svg" width="230" alt="Dimensioned rectangular bracket with a centered hole"> |
+| [Rigid bracket](rigid-bracket.geom) | A rigid group's reference pose with an independently constrained placement. | <img src="previews/rigid-bracket.svg" width="230" alt="Bracket at an inclined pose"> |
+| [Rounded slot](rounded-slot.geom) | Tangent circular arcs, matched line lengths, and automatic radius and length dimensions. | <img src="previews/rounded-slot.svg" width="230" alt="Rounded slot with two radius leaders and two length dimensions"> |
+| [Linkage branches](linkage-branches.geom) | Equal-length arms allow a joint on either side of the base. A soft constraint ranks the upper branch first. | <img src="previews/linkage-branches.svg" width="190" alt="Linkage with its apex above the base"><br><img src="previews/linkage-branches-alternate.svg" width="190" alt="Alternate branch with its apex below the base"> |
+
+## Drawing annotations
+
+| Example | Features | Preview |
+| --- | --- | --- |
+| [Projected dimensions](projected-dimensions.geom) | Horizontal and vertical spans, an aligned bevel dimension, and explicit placement sides. | <img src="previews/projected-dimensions.svg" width="230" alt="Beveled plate with dimensions on four sides"> |
+| [Arc sweep](arc-sweep.geom) | The same endpoints give a 235° clockwise sweep and a −125° shortest turn between the two radii. | <img src="previews/arc-sweep.svg" width="230" alt="Circular sector annotated with a major sweep and a shortest turn"> |
+| [Section hatching](section-hatching.geom) | Hatch strokes stop at a recess and a circular hole. The nested island has its own outline. | <img src="previews/section-hatching.svg" width="230" alt="Hatched section with an open recess and an unhatched circular hole and island"> |
+
+## Add an example
+
+Pick a small sketch that makes the feature visible. Add its source here
+and export the matching SVG to `previews/`. Use `--branch` for alternate
+views. Link the source and preview in the table.
+
+```sh
+cargo run --locked -- export examples/linkage-branches.geom --format svg --branch 1 \
+  > examples/previews/linkage-branches-alternate.svg
+```

@@ -16,7 +16,9 @@ cargo run --locked -- export examples/bracket.geom --format svg > bracket.svg
 
 Open `bracket.svg` to see an 80 × 40 mm rectangle with a centered Ø10 mm hole.
 The [bracket source](examples/bracket.geom) anchors one point at the origin
-and describes the rest through constraints.
+and describes the rest through constraints. Browse the
+[sketch gallery](examples/README.md) for arcs, hatching, dimension placement,
+and alternate solution branches.
 
 ## Edit and integrate
 
