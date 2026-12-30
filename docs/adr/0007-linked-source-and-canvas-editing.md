@@ -4,7 +4,8 @@
 
 Proposed.
 
-Clicking points, lines, arcs, and circles reveals their declaration names.
+Clicking points, lines, arcs, and circles reveals their declaration names
+and shows the selected name beside the visible geometry.
 Selecting declaration names and point references in line and arc declarations
 highlights the matching geometry. Clicking a dimension label reveals its
 unique target, explicit render row, or entity declaration. Moving the

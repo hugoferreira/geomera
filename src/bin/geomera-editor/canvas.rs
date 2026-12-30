@@ -140,6 +140,15 @@ impl View {
                 }
             }
             draw_dimensions(&drawing, &transform, &tokens, &dimensions, selection);
+            let dimension_bounds = || {
+                dimensions.iter().map(|dimension| {
+                    Rect::from_two_pos(
+                        transform.to_screen(dimension.label_bounds.min),
+                        transform.to_screen(dimension.label_bounds.max),
+                    )
+                    .expand(2.0)
+                })
+            };
             let (markers, hidden_markers) = source_map.map_or_else(
                 || (Vec::new(), 0),
                 |map| {
@@ -147,13 +156,7 @@ impl View {
                         map.constraints(),
                         geometry,
                         rect.shrink(8.0).with_max_y(rect.max.y - 28.0),
-                        dimensions.iter().map(|drawing| {
-                            Rect::from_two_pos(
-                                transform.to_screen(drawing.label_bounds.min),
-                                transform.to_screen(drawing.label_bounds.max),
-                            )
-                            .expand(2.0)
-                        }),
+                        dimension_bounds(),
                         |point| transform.to_screen(point),
                     )
                 },
@@ -161,6 +164,19 @@ impl View {
             picked =
                 constraint_overlay::paint(ui, &drawing, &tokens, &markers, selection.constraint)
                     .map(Pick::Constraint);
+            if let Some(entity) = selection.entity {
+                draw_selected_stroke_label(
+                    &drawing,
+                    geometry,
+                    &transform,
+                    &tokens,
+                    entity,
+                    &|bounds| {
+                        dimension_bounds().any(|other| bounds.intersects(other))
+                            || markers.iter().any(|marker| bounds.intersects(marker.rect))
+                    },
+                );
+            }
             if picked.is_none()
                 && let Some(map) = source_map
                 && let Some(pointer) = response.interact_pointer_pos().or(pointer)
@@ -748,6 +764,51 @@ fn draw_selection(
     }
 }
 
+fn draw_selected_stroke_label(
+    painter: &Painter,
+    geometry: &Geometry,
+    transform: &Transform,
+    tokens: &Tokens,
+    entity: SourceEntity,
+    occupied: &impl Fn(Rect) -> bool,
+) {
+    let name = match entity {
+        SourceEntity::Line(index) => &geometry.lines[index].name,
+        SourceEntity::Circle(index) => &geometry.circles[index].name,
+        SourceEntity::Arc(index) => &geometry.arcs[index].name,
+        SourceEntity::Point(_) => return,
+    };
+    let viewport = painter.clip_rect().shrink(4.0);
+    let Some(anchor) = constraint_overlay::entity_anchor(geometry, entity, viewport, &|point| {
+        transform.to_screen(point)
+    }) else {
+        return;
+    };
+    let color = tokens.color("gold.9").unwrap_or(tokens.text.strong);
+    let label = painter.layout_no_wrap(name.clone(), FontId::monospace(12.0), color);
+    let padding = Vec2::new(4.0, 2.0);
+    let size = label.size() + 2.0 * padding;
+    let gap = 7.0;
+    let candidates = [
+        anchor + Vec2::new(gap, -size.y - gap),
+        anchor + Vec2::new(-size.x - gap, -size.y - gap),
+        anchor + Vec2::new(gap, gap),
+        anchor + Vec2::new(-size.x - gap, gap),
+    ]
+    .map(|start| Rect::from_min_size(start, size));
+    let mut fitting = candidates
+        .into_iter()
+        .filter(|rect| viewport.contains_rect(*rect));
+    let bounds = fitting
+        .clone()
+        .find(|rect| !occupied(*rect))
+        .or_else(|| fitting.next());
+    if let Some(bounds) = bounds {
+        painter.rect_filled(bounds, tokens.radius.widget, tokens.surface.sunken);
+        painter.galley(bounds.min + padding, label, color);
+    }
+}
+
 fn draw_label(
     painter: &Painter,
     position: Pos2,
@@ -972,7 +1033,7 @@ mod tests {
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(480.0, 360.0));
         let mut frame = |events| {
             let mut targets = Vec::new();
-            ctx.run_ui(
+            let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(rect),
                     events,
@@ -992,12 +1053,19 @@ mod tests {
                     .to_vec();
                     editor.preview_panel(ui);
                 },
-            )
-            .textures_delta
-            .clear();
-            (targets, editor.source.selected_text())
+            );
+            output.textures_delta.clear();
+            let labels = output
+                .shapes
+                .into_iter()
+                .filter_map(|shape| match shape.shape {
+                    egui::Shape::Text(text) => Some((text.galley.text().to_owned(), text.pos)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            (targets, editor.source.selected_text(), labels)
         };
-        let (targets, _) = frame(Vec::new());
+        let (targets, _, _) = frame(Vec::new());
         for (target, name) in [
             (targets[0], "A"),
             (targets[1], "Chord"),
@@ -1014,6 +1082,13 @@ mod tests {
             };
             frame(vec![egui::Event::PointerMoved(target), press(true)]);
             assert_eq!(frame(vec![press(false)]).1, name);
+            let (_, _, labels) = frame(Vec::new());
+            assert!(
+                labels
+                    .iter()
+                    .any(|(text, pos)| text == name && pos.distance(target) < 70.0),
+                "expected {name} near {target:?}, drew {labels:?}"
+            );
         }
     }
 

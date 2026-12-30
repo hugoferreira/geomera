@@ -137,7 +137,7 @@ fn reserve_marker(anchors: &[Pos2], viewport: Rect, occupied: &mut Vec<Rect>) ->
     None
 }
 
-fn entity_anchor(
+pub(super) fn entity_anchor(
     geometry: &Geometry,
     entity: SourceEntity,
     search: Rect,

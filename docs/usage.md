@@ -105,8 +105,9 @@ solver found. The overlapping-sheets icon opens a clipboard menu with
 **Copy sketch source**, **Copy drawing as SVG**, and **Copy drawing as DXF**.
 Both drawing formats use the solution displayed on the canvas.
 
-Click a point or the stroke of a line, arc, or circle in **Preview** to select
-its name in **Source**. Point handles take priority over strokes. Click again
+Click a point or the stroke of a line, arc, or circle in **Preview** to show
+its name on the canvas and select its declaration in **Source**. Point
+handles take priority over strokes. Click again
 to cycle through overlapping entities. Select an entity name or an endpoint
 reference in a declaration to highlight its geometry. Click a dimension
 label with a unique numeric target, then type to replace the selected
