@@ -22,6 +22,9 @@ renders the catalog at several sizes and in real interface layouts.
 [Outlined painter](https://github.com/hugoferreira/airc/blob/8e793a24479496156f4b9b4dd14eb6f84db99b69/crates/gui/src/icons/outlined.rs) ·
 [Glyph inspector](https://github.com/hugoferreira/airc/blob/8e793a24479496156f4b9b4dd14eb6f84db99b69/crates/gui/src/icons/inspector.rs)
 
+See the [egui reuse survey](../editor-reuse-survey.md) for the selected icon
+control and test adaptations.
+
 ## Decision
 
 Give the desktop editor one typed icon catalog and one egui painter. Name

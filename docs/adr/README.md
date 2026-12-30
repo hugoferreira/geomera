@@ -10,6 +10,7 @@
 | [0006 Planar sketch constraint coverage](0006-planar-sketch-constraint-coverage.md) | Proposed |
 | [0007 Linked source and canvas editing](0007-linked-source-and-canvas-editing.md) | Proposed |
 | [0008 Editor icon design system](0008-editor-icon-design-system.md) | Accepted |
+| [0009 Reuse egui widgets and techniques](0009-reuse-egui-widgets-and-techniques.md) | Accepted |
 
 Use the [record template](template.md) and [Geomera vocabulary](../vocabulary.md)
 for new decisions.
