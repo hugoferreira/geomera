@@ -1,6 +1,6 @@
 //! Typed operands and residuals for planar sketch relations.
 use super::*;
-use crate::solver::Residuals;
+use crate::solver::{ResidualValues, Residuals};
 use std::cell::RefCell;
 use std::f64::consts::TAU;
 
@@ -242,7 +242,7 @@ impl RigidPose {
         Self { pose, anchor }
     }
 
-    fn residual(&self, state: &Evaluation<'_>) -> Vec<f64> {
+    fn residual(&self, state: &Evaluation<'_>) -> ResidualValues {
         let (start_ref, start_target) = self.pose.points[0];
         let start = state.point(start_ref);
         let mut rows = state.radii_residual(&self.pose);
@@ -382,7 +382,7 @@ impl Planar {
 
     pub(super) fn residual(&self, state: &Evaluation<'_>) -> Residuals {
         let point = |reference| state.point(reference);
-        let pair = |p: Position| vec![p.x, p.y];
+        let pair = |p: Position| ResidualValues::from_slice(&[p.x, p.y]);
         let equalities = match self {
             Self::Measure(Measure::Distance(a, b), target)
                 if target.measure.is_none() && target.offset == 0.0 =>
@@ -391,7 +391,9 @@ impl Planar {
             }
             Self::Measure(measure, target) => {
                 let value = target.measure.map_or(0.0, |rhs| state.measure(rhs));
-                vec![state.measure(*measure) - target.factor * value - target.offset / state.scale]
+                let delta =
+                    state.measure(*measure) - target.factor * value - target.offset / state.scale;
+                ResidualValues::from_slice(&[delta])
             }
             Self::Angle(angle, target) => {
                 let (cos, sin) = state.angle(*angle);
@@ -408,8 +410,8 @@ impl Planar {
                 );
                 let a_rows = state.incidence(p, *a);
                 let b_rows = state.incidence(p, *b);
-                rows.extend(a_rows.equalities_slice());
-                rows.extend(b_rows.equalities_slice());
+                rows.extend_from_slice(a_rows.equalities_slice());
+                rows.extend_from_slice(b_rows.equalities_slice());
                 return Residuals::equalities(rows).with_bounds(
                     a_rows
                         .bounds_slice()
@@ -420,7 +422,7 @@ impl Planar {
             }
             Self::Gap(gap, value) => {
                 let (mut rows, contact) = state.clearance(*gap);
-                let mut bounds = Vec::new();
+                let mut bounds = ResidualValues::new();
                 if let Some((_, curve, Side::Left | Side::Right)) = gap.line_curve() {
                     bounds.push((rows[0] + state.curve(curve).1).min(0.0));
                 }
@@ -454,9 +456,14 @@ impl Planar {
             Self::CircularArc(index) => {
                 let arc = state.arc(*index);
                 let expected = arc.from.rotated(arc.sweep);
-                vec![arc.from.norm() - arc.to.norm(), expected.angle_to(arc.to)]
+                ResidualValues::from_slice(&[
+                    arc.from.norm() - arc.to.norm(),
+                    expected.angle_to(arc.to),
+                ])
             }
-            Self::Sweep(index, degrees) => vec![state.sweep(*index) - degrees.to_radians()],
+            Self::Sweep(index, degrees) => {
+                ResidualValues::from_slice(&[state.sweep(*index) - degrees.to_radians()])
+            }
             Self::On(p, locus) => return state.incidence(point(*p), *locus),
             Self::CoordinateDifference(axis, a, b, value) => {
                 let delta = point(*b).minus(point(*a));
@@ -464,19 +471,19 @@ impl Planar {
                     Axis::X => delta.x,
                     Axis::Y => delta.y,
                 };
-                vec![component - value / state.scale]
+                ResidualValues::from_slice(&[component - value / state.scale])
             }
             Self::CollinearPoints(a, b, p) => {
                 let a = point(*a);
-                vec![point(*b).minus(a).unit().cross(point(*p).minus(a))]
+                ResidualValues::from_slice(&[point(*b).minus(a).unit().cross(point(*p).minus(a))])
             }
             Self::CollinearLines(a, b) => {
                 let (start, direction) = state.frame(Locus::Line(*a));
                 let (p, q) = state.endpoints(*b);
-                vec![
+                ResidualValues::from_slice(&[
                     direction.cross(p.minus(start)),
                     direction.cross(q.minus(start)),
-                ]
+                ])
             }
             Self::Symmetric(pairs, symmetry) => state.symmetry(pairs, *symmetry),
             Self::ArcSymmetric {
@@ -600,7 +607,7 @@ impl Evaluation<'_> {
         (self.read)(self.sketch.arc_offset(index))
     }
 
-    fn symmetry(&self, pairs: &[(PointRef, PointRef)], symmetry: Symmetry) -> Vec<f64> {
+    fn symmetry(&self, pairs: &[(PointRef, PointRef)], symmetry: Symmetry) -> ResidualValues {
         let reflect = |point: Position| match symmetry {
             Symmetry::Central(center) => self.point(center).scaled(2.0).minus(point),
             Symmetry::Mirror(locus) => {
@@ -630,7 +637,7 @@ impl Evaluation<'_> {
         }
     }
 
-    fn radii_residual(&self, pose: &Pose) -> Vec<f64> {
+    fn radii_residual(&self, pose: &Pose) -> ResidualValues {
         pose.radii
             .iter()
             .map(|&(circle, radius)| self.radius(circle) - radius / self.scale)
@@ -692,7 +699,7 @@ impl Evaluation<'_> {
         (a.dot(b), a.cross(b))
     }
 
-    fn angle_residual(&self, cos: f64, sin: f64, target: AngleTarget) -> Vec<f64> {
+    fn angle_residual(&self, cos: f64, sin: f64, target: AngleTarget) -> ResidualValues {
         let (target_cos, target_sin) = match target {
             AngleTarget::Degrees(degrees) => {
                 let (sin, cos) = degrees.to_radians().sin_cos();
@@ -700,7 +707,7 @@ impl Evaluation<'_> {
             }
             AngleTarget::Angle(angle) => self.angle(angle),
         };
-        vec![cos - target_cos, sin - target_sin]
+        ResidualValues::from_slice(&[cos - target_cos, sin - target_sin])
     }
 
     fn tangent_direction(&self, locus: Locus, at: Position) -> Position {
@@ -718,7 +725,7 @@ impl Evaluation<'_> {
         }
     }
 
-    fn clearance(&self, gap: Gap) -> (Vec<f64>, Contact) {
+    fn clearance(&self, gap: Gap) -> (ResidualValues, Contact) {
         if let Some((line, curve, side)) = gap.line_curve() {
             let (a, b) = self.endpoints(line);
             let edge = b.minus(a);
@@ -733,7 +740,7 @@ impl Evaluation<'_> {
             };
             let along = direction.dot(relative);
             return (
-                vec![sign * offset - radius],
+                ResidualValues::from_slice(&[sign * offset - radius]),
                 Contact::Line {
                     point: a.plus(direction.scaled(along)),
                     along,
@@ -758,7 +765,7 @@ impl Evaluation<'_> {
                 CircleBranch::Internal => (ra - rb - distance, axis),
             };
             return (
-                vec![value],
+                ResidualValues::from_slice(&[value]),
                 Contact::Curves {
                     point: a.plus(axis.scaled(ra)),
                     first,
@@ -774,7 +781,7 @@ impl Evaluation<'_> {
         let (a, direction) = self.frame(Locus::Line(first));
         let (b, other) = self.frame(Locus::Line(second));
         (
-            vec![direction.cross(b.minus(a)), direction.cross(other)],
+            ResidualValues::from_slice(&[direction.cross(b.minus(a)), direction.cross(other)]),
             Contact::None,
         )
     }
@@ -843,12 +850,14 @@ impl Evaluation<'_> {
         let equalities = match locus {
             Locus::Circle(circle) => {
                 let center = self.point(PointRef::Center(circle));
-                vec![point.minus(center).norm() - self.radius(circle)]
+                ResidualValues::from_slice(&[point.minus(center).norm() - self.radius(circle)])
             }
             Locus::Arc(index) | Locus::SupportingArc(index) => {
                 let arc = self.arc(index);
                 let radial = point.minus(arc.center);
-                let rows = Residuals::equalities(vec![radial.norm() - arc.radius()]);
+                let rows = Residuals::equalities(ResidualValues::from_slice(&[
+                    radial.norm() - arc.radius()
+                ]));
                 return rows
                     .with_bounds(matches!(locus, Locus::Arc(_)).then(|| arc.outside(radial)));
             }
@@ -858,12 +867,14 @@ impl Evaluation<'_> {
                 let direction = edge.unit();
                 let delta = point.minus(a);
                 let along = direction.dot(delta);
-                return Residuals::equalities(vec![direction.cross(delta)])
-                    .with_bounds([along.min(0.0), (along - edge.norm()).max(0.0)]);
+                return Residuals::equalities(ResidualValues::from_slice(
+                    &[direction.cross(delta)],
+                ))
+                .with_bounds([along.min(0.0), (along - edge.norm()).max(0.0)]);
             }
             _ => {
                 let (start, direction) = self.frame(locus);
-                vec![direction.cross(point.minus(start))]
+                ResidualValues::from_slice(&[direction.cross(point.minus(start))])
             }
         };
         Residuals::equalities(equalities)

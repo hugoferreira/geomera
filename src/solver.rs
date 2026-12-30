@@ -1,19 +1,24 @@
 use super::*;
 use planar::PointRef;
+use smallvec::SmallVec;
 use std::borrow::Cow;
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
 const FEASIBILITY: f64 = 1e-9;
 
-/// Equality rows precede inequality violations in the same allocation.
+// Most relations produce at most four rows. Larger poses can spill without
+// imposing a fixed limit on the residual count.
+pub(super) type ResidualValues = SmallVec<[f64; 4]>;
+
+/// Equality rows precede inequality violations in the same buffer.
 pub(super) struct Residuals {
-    values: Vec<f64>,
+    values: ResidualValues,
     equality_count: usize,
 }
 
 impl Residuals {
-    pub(super) fn equalities(values: Vec<f64>) -> Self {
+    pub(super) fn equalities(values: ResidualValues) -> Self {
         Self {
             equality_count: values.len(),
             values,
@@ -154,7 +159,7 @@ impl<'a> Graph<'a> {
             point(line.end).minus(point(line.start))
         };
         let circle = |index| position(x, self.sketch.circle_offset(index));
-        let pair = |position: Position| vec![position.x, position.y];
+        let pair = |position: Position| ResidualValues::from_slice(&[position.x, position.y]);
         let equalities = match *relation {
             Relation::Planar(ref relation) => {
                 return relation.residual(&planar::Evaluation {
@@ -166,26 +171,29 @@ impl<'a> Graph<'a> {
             Relation::Fix(index, target) => pair(
                 point(index).minus(Position::new(target.x / self.scale, target.y / self.scale)),
             ),
-            Relation::Horizontal(index) => vec![line(index).y],
-            Relation::Vertical(index) => vec![line(index).x],
+            Relation::Horizontal(index) => ResidualValues::from_slice(&[line(index).y]),
+            Relation::Vertical(index) => ResidualValues::from_slice(&[line(index).x]),
             Relation::Parallel(a, b) => {
-                vec![line(a).unit().cross(line(b).unit())]
+                ResidualValues::from_slice(&[line(a).unit().cross(line(b).unit())])
             }
             Relation::Perpendicular(a, b) => {
-                vec![line(a).unit().dot(line(b).unit())]
+                ResidualValues::from_slice(&[line(a).unit().dot(line(b).unit())])
             }
-            Relation::Length(index, size) => vec![line(index).norm() - size / self.scale],
+            Relation::Length(index, size) => {
+                ResidualValues::from_slice(&[line(index).norm() - size / self.scale])
+            }
             Relation::Midpoint(index, a, b) => {
                 pair(circle(index).minus(point(a).midpoint(point(b))))
             }
             Relation::Center(index, p) => pair(circle(index).minus(point(p))),
             Relation::Diameter(index, size) => {
-                vec![2.0 * x[self.sketch.circle_offset(index) + 2] - size / self.scale]
+                let diameter = 2.0 * x[self.sketch.circle_offset(index) + 2];
+                ResidualValues::from_slice(&[diameter - size / self.scale])
             }
             Relation::MinLength(index, size) => {
                 let gap = line(index).norm() - size / self.scale;
                 return Residuals {
-                    values: vec![gap.min(0.0)],
+                    values: ResidualValues::from_slice(&[gap.min(0.0)]),
                     equality_count: 0,
                 };
             }
@@ -226,8 +234,8 @@ impl<'a> Graph<'a> {
             probe[index] = value;
             for (row, (plus, minus)) in plus
                 .values
-                .into_iter()
-                .zip(minus.values)
+                .iter()
+                .zip(&minus.values)
                 .take(row_count)
                 .enumerate()
             {
@@ -522,7 +530,8 @@ impl SolverWorkspace {
         mut x: Vec<f64>,
         soft_weight: f64,
         iterations: usize,
-    ) -> Vec<f64> {
+        cancelled: &impl Fn() -> bool,
+    ) -> Option<Vec<f64>> {
         let n = x.len();
         self.probe.resize(n, 0.0);
         self.normal.resize(n * n, 0.0);
@@ -531,6 +540,9 @@ impl SolverWorkspace {
         let mut damping: f64 = 1e-3;
         let mut metrics = graph.metrics(&x, soft_weight);
         for _ in 0..iterations {
+            if cancelled() {
+                return None;
+            }
             if (soft_weight == 0.0 && metrics.hard_max <= FEASIBILITY / 8.0)
                 || metrics.cost <= 1e-28
             {
@@ -558,7 +570,7 @@ impl SolverWorkspace {
                 }
             }
         }
-        x
+        Some(x)
     }
 
     fn assemble(&mut self, graph: &Graph<'_>, x: &[f64], soft_weight: f64, damping: f64) {
@@ -577,9 +589,9 @@ impl SolverWorkspace {
                 continue;
             }
             let residuals = graph.differentiate(edge, &mut self.probe, &mut self.jacobian, false);
-            for (residual, row) in residuals
+            for (&residual, row) in residuals
                 .values
-                .into_iter()
+                .iter()
                 .zip(self.jacobian.chunks_exact_mut(columns.len()))
             {
                 let residual = residual * weight;
@@ -821,6 +833,19 @@ pub struct PreviewSolver {
 impl PreviewSolver {
     /// Solve a validated revision, reusing coordinates when the solve inputs match.
     pub fn solve(&mut self, sketch: Sketch) -> Arc<SolveReport> {
+        self.solve_until(sketch, || false)
+            .expect("solve without cancellation")
+    }
+
+    /// A cancelled revision produces no report and leaves the previous cache available.
+    pub fn solve_until(
+        &mut self,
+        sketch: Sketch,
+        cancelled: impl Fn() -> bool,
+    ) -> Option<Arc<SolveReport>> {
+        if cancelled() {
+            return None;
+        }
         let report = match &self.cached {
             Some((previous, report)) if same_solve_inputs(previous, &sketch) => {
                 if previous.render == sketch.render
@@ -834,10 +859,13 @@ impl PreviewSolver {
                     Arc::new(report)
                 }
             }
-            _ => Arc::new(solve(&sketch)),
+            _ => Arc::new(solve_until(&sketch, &cancelled)?),
         };
+        if cancelled() {
+            return None;
+        }
         self.cached = Some((sketch, Arc::clone(&report)));
-        report
+        Some(report)
     }
 }
 
@@ -891,16 +919,23 @@ fn refresh_presentation(report: &mut SolveReport, previous: &Sketch, sketch: &Sk
 
 /// Solve and rank a small constraint graph, using deterministic initial samples.
 pub fn solve(sketch: &Sketch) -> SolveReport {
+    solve_until(sketch, &|| false).expect("solve without cancellation")
+}
+
+fn solve_until(sketch: &Sketch, cancelled: &impl Fn() -> bool) -> Option<SolveReport> {
+    if cancelled() {
+        return None;
+    }
     let vertices = planar::coincident_vertices(sketch);
     if let Some(conflict) = contradiction(sketch, &vertices) {
-        return SolveReport {
+        return Some(SolveReport {
             status: SolveStatus::Inconsistent,
             degrees_of_freedom: None,
             max_residual: None,
             diagnostics: vec![conflict],
             geometry: None,
             alternatives: Vec::new(),
-        };
+        });
     }
     let graph = Graph::new(sketch, &vertices);
     let has_preferences = sketch.constraints.iter().any(|constraint| constraint.soft);
@@ -908,14 +943,14 @@ pub fn solve(sketch: &Sketch) -> SolveReport {
     let mut best_trial = (f64::INFINITY, Vec::new());
     let mut workspace = SolverWorkspace::default();
     for attempt in 0..8 {
-        let mut x = workspace.improve(&graph, seed(&graph, attempt), 0.0, 80);
+        let mut x = workspace.improve(&graph, seed(&graph, attempt), 0.0, 80, cancelled)?;
         let mut metrics = graph.metrics(&x, 0.0);
         if has_preferences {
             let mut preferred = x.clone();
             for weight in [0.2, 0.02, 0.002] {
-                preferred = workspace.improve(&graph, preferred, weight, 50);
+                preferred = workspace.improve(&graph, preferred, weight, 50, cancelled)?;
             }
-            preferred = workspace.improve(&graph, preferred, 0.0, 60);
+            preferred = workspace.improve(&graph, preferred, 0.0, 60, cancelled)?;
             let preferred_metrics = graph.metrics(&preferred, 0.0);
             if preferred_metrics.hard_max <= FEASIBILITY
                 && graph.valid_geometry(&preferred)
@@ -949,6 +984,9 @@ pub fn solve(sketch: &Sketch) -> SolveReport {
             break;
         }
     }
+    if cancelled() {
+        return None;
+    }
     if candidates.is_empty() {
         let mut diagnostics = vec![diagnostic(
             "unresolved",
@@ -969,14 +1007,14 @@ pub fn solve(sketch: &Sketch) -> SolveReport {
                 ));
             }
         }
-        return SolveReport {
+        return Some(SolveReport {
             status: SolveStatus::Unresolved,
             degrees_of_freedom: None,
             max_residual: Some(best_trial.0),
             diagnostics,
             geometry: None,
             alternatives: Vec::new(),
-        };
+        });
     }
     candidates.sort_by(|a, b| a.1.total_cmp(&b.1));
     let (x, _) = &candidates[0];
@@ -985,15 +1023,16 @@ pub fn solve(sketch: &Sketch) -> SolveReport {
     let (geometry, topology_diagnostics) = graph.geometry(x);
     diagnostics.extend(topology_diagnostics);
     let (status, alternatives) = if degrees == 0 {
-        (
-            SolveStatus::Solved,
-            candidates
-                .iter()
-                .skip(1)
-                .filter(|(values, _)| rank(&graph, values).0 == values.len())
-                .map(|(values, _)| graph.geometry(values).0)
-                .collect(),
-        )
+        let mut alternatives = Vec::new();
+        for (values, _) in candidates.iter().skip(1) {
+            if cancelled() {
+                return None;
+            }
+            if rank(&graph, values).0 == values.len() {
+                alternatives.push(graph.geometry(values).0);
+            }
+        }
+        (SolveStatus::Solved, alternatives)
     } else {
         diagnostics.push(diagnostic(
             "underdetermined",
@@ -1002,14 +1041,14 @@ pub fn solve(sketch: &Sketch) -> SolveReport {
         ));
         (SolveStatus::Underdetermined, Vec::new())
     };
-    SolveReport {
+    Some(SolveReport {
         status,
         degrees_of_freedom: Some(degrees),
         max_residual: Some(graph.metrics(x, 0.0).hard_max),
         diagnostics,
         geometry: Some(geometry),
         alternatives,
-    }
+    })
 }
 
 #[cfg(test)]
@@ -1062,6 +1101,27 @@ mod preview_tests {
             panic!("bracket endpoints");
         };
         assert!((b.position.minus(a.position).norm() - 94.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn cancellation_stops_an_in_progress_solve_without_replacing_the_cache() {
+        use std::cell::Cell;
+
+        let mut solver = PreviewSolver::default();
+        let initial = solver.solve(parse(BRACKET).unwrap());
+        let changed = BRACKET.replace("length AB = 80", "length AB = 95");
+        let checks = Cell::new(0);
+        let result = solver.solve_until(parse(&changed).unwrap(), || {
+            checks.set(checks.get() + 1);
+            checks.get() == 4
+        });
+        assert!(
+            result.is_none(),
+            "a cancelled refinement must not publish partial geometry"
+        );
+        assert_eq!(checks.get(), 4);
+        let restored = solver.solve(parse(BRACKET).unwrap());
+        assert!(Arc::ptr_eq(&initial, &restored));
     }
 
     #[test]

@@ -12,11 +12,24 @@ use geomera::{Diagnostic, Geometry, PreviewSolver, SolveReport, SourceEntity, So
 use std::path::PathBuf;
 use std::sync::{
     Arc,
+    atomic::{AtomicBool, Ordering},
     mpsc::{self, Receiver, TryRecvError},
 };
 
 type Preview = Result<(Arc<SolveReport>, SourceMap), Diagnostic>;
-type CompletedPreview = (u64, Preview, PreviewSolver);
+type CompletedPreview = (u64, Option<Preview>, PreviewSolver);
+
+struct PreviewJob {
+    result: Receiver<CompletedPreview>,
+    obsolete: Arc<AtomicBool>,
+    revision: u64,
+}
+
+impl Drop for PreviewJob {
+    fn drop(&mut self) {
+        self.obsolete.store(true, Ordering::Relaxed);
+    }
+}
 
 struct Editor {
     source: EditorState,
@@ -26,7 +39,7 @@ struct Editor {
     preview: Option<(u64, Preview)>,
     saved_revision: u64,
     pending: bool,
-    worker: Option<Receiver<CompletedPreview>>,
+    worker: Option<PreviewJob>,
     preview_solver: PreviewSolver,
     branch: usize,
     view: canvas::View,
@@ -59,11 +72,13 @@ impl Editor {
 
     fn poll_preview(&mut self, ctx: &egui::Context) {
         if let Some(worker) = &self.worker {
-            match worker.try_recv() {
+            match worker.result.try_recv() {
                 Ok((revision, result, solver)) => {
                     self.worker = None;
                     self.preview_solver = solver;
-                    if revision == self.source.version() {
+                    if revision == self.source.version()
+                        && let Some(result) = result
+                    {
                         if let Ok((report, _)) = &result {
                             self.branch = self.branch.min(report.alternatives.len());
                         } else {
@@ -74,8 +89,9 @@ impl Editor {
                 }
                 Err(TryRecvError::Empty) => {}
                 Err(TryRecvError::Disconnected) => {
+                    let revision = worker.revision;
                     self.worker = None;
-                    if !self.pending {
+                    if revision == self.source.version() && !self.pending {
                         self.publish_preview(
                             self.source.version(),
                             Err(Diagnostic {
@@ -94,11 +110,21 @@ impl Editor {
             let source = self.source.text();
             let revision = self.source.version();
             let mut solver = std::mem::take(&mut self.preview_solver);
-            self.worker = Some(receive);
+            let obsolete = Arc::new(AtomicBool::new(false));
+            self.worker = Some(PreviewJob {
+                result: receive,
+                obsolete: Arc::clone(&obsolete),
+                revision,
+            });
             self.pending = false;
             std::thread::spawn(move || {
-                let preview = geomera::parse_with_source_map(&source)
-                    .map(|(sketch, map)| (solver.solve(sketch), map));
+                let cancelled = || obsolete.load(Ordering::Relaxed);
+                let preview = match geomera::parse_with_source_map(&source) {
+                    Ok((sketch, map)) => solver
+                        .solve_until(sketch, cancelled)
+                        .map(|report| Ok((report, map))),
+                    Err(diagnostic) => Some(Err(diagnostic)),
+                };
                 let _ = send.send((revision, preview, solver));
                 ctx.request_repaint();
             });
@@ -244,6 +270,9 @@ impl Editor {
                 Signal::Changed { .. } => {
                     let _ = self.source.set_diagnostics(None, Vec::new());
                     self.pending = true;
+                    if let Some(worker) = &self.worker {
+                        worker.obsolete.store(true, Ordering::Relaxed);
+                    }
                     ui.ctx().request_repaint();
                 }
                 Signal::Saved { .. } => self.save(),
@@ -394,11 +423,16 @@ mod tests {
         let (sketch, map) = geomera::parse_with_source_map(geomera::BRACKET).unwrap();
         send.send((
             editor.source.version(),
-            Ok((geomera::solve(&sketch).into(), map)),
+            Some(Ok((geomera::solve(&sketch).into(), map))),
             PreviewSolver::default(),
         ))
         .unwrap();
-        editor.worker = Some(receive);
+        let obsolete = Arc::new(AtomicBool::new(false));
+        editor.worker = Some(PreviewJob {
+            result: receive,
+            obsolete: Arc::clone(&obsolete),
+            revision: editor.source.version(),
+        });
         editor.source.request_focus();
         ctx.run_ui(egui::RawInput::default(), |ui| editor.source_panel(ui))
             .textures_delta
@@ -416,6 +450,7 @@ mod tests {
         assert!(editor.source.text().starts_with("!sketch"));
         assert!(editor.source.diagnostics().is_empty());
         assert!(editor.pending);
+        assert!(obsolete.load(Ordering::Relaxed));
         editor.poll_preview(&ctx);
         assert!(matches!(editor.preview, Some((_, Err(_)))));
         assert!(
