@@ -195,13 +195,12 @@ impl SourceMap {
 
     pub(crate) fn map_constraint(
         &mut self,
-        relation: &Relation,
-        line: usize,
+        constraint: &crate::Constraint,
         members: impl IntoIterator<Item = usize>,
         lines: &[&str],
-        soft: bool,
         names: &HashMap<String, SourceEntity>,
     ) {
+        let line = constraint.line;
         let span = |line: usize| {
             let index = line - 1;
             let text = lines[index]
@@ -216,12 +215,13 @@ impl SourceMap {
         };
         let text = lines[line - 1].split('#').next().unwrap_or_default();
         let statement = span(line);
-        self.map_point_position(relation, &statement, text, soft);
+        if !constraint.disabled {
+            self.map_point_position(&constraint.relation, &statement, text, constraint.soft);
+        }
         let constraint = ConstraintSource::new(
-            relation,
+            constraint,
             statement,
             members.into_iter().map(span).collect(),
-            soft,
             text,
             names,
         );

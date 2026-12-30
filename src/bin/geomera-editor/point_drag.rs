@@ -47,6 +47,60 @@ fn placement_axes(map: &SourceMap, point: usize) -> [bool; 2] {
     [0, 1].map(|axis| can_insert && targets[axis].is_empty() && mobility[axis])
 }
 
+fn position_insertion(
+    source: &EditorState,
+    map: &SourceMap,
+    point: usize,
+) -> Option<(Pos, String, String)> {
+    let site = map.constraint_insertion()?;
+    let span = map.declaration(SourceEntity::Point(point))?;
+    let declaration = source.lines(span.line, span.line + 1);
+    let name = declaration.get(span.bytes.clone())?.to_owned();
+    let mut prefix = String::new();
+    if let Some(indent) = site.header_indent {
+        prefix.push_str(&format!("\n{}constrain", " ".repeat(indent)));
+    }
+    prefix.push_str(&format!("\n{}", " ".repeat(site.row_indent)));
+    let line = source.lines(site.after_line, site.after_line + 1);
+    Some((
+        Pos::new(site.after_line, line.chars().count()),
+        prefix,
+        name,
+    ))
+}
+
+pub(super) fn can_lock(map: &SourceMap, point: usize) -> bool {
+    map.constraint_insertion().is_some() && map.point_mobility(point).contains(&true)
+}
+
+pub(super) fn lock_here(
+    source: &EditorState,
+    map: &SourceMap,
+    point: usize,
+    position: Position,
+) -> bool {
+    let Some((at, prefix, name)) = position_insertion(source, map, point) else {
+        return false;
+    };
+    let Position { x, y } = position;
+    let row = match map.point_mobility(point) {
+        [true, true] => format!("{name} = ({x}, {y})"),
+        [true, false] => format!("{name}.x = {x}"),
+        [false, true] => format!("{name}.y = {y}"),
+        [false, false] => return false,
+    };
+    source
+        .edit(
+            None,
+            vec![Change::new(at, at, prefix + &row)],
+            Why::Edit(EditKind::External),
+            None,
+            "lock point",
+        )
+        .expect("a local edit without application hooks cannot be refused");
+    true
+}
+
 struct Coordinate {
     axis: Axis,
     start: Pos,
@@ -80,18 +134,10 @@ impl Preference {
                 original,
             });
         }
-        let site = map.constraint_insertion()?;
-        let span = map.declaration(SourceEntity::Point(point))?;
-        let declaration = source.lines(span.line, span.line + 1);
-        let point = declaration.get(span.bytes.clone())?.to_owned();
-        let mut prefix = String::new();
-        if let Some(indent) = site.header_indent {
-            prefix.push_str(&format!("\n{}constrain", " ".repeat(indent)));
-        }
-        prefix.push_str(&format!("\n{}prefer ", " ".repeat(site.row_indent)));
-        let line = source.lines(site.after_line, site.after_line + 1);
+        let (at, mut prefix, point) = position_insertion(source, map, point)?;
+        prefix.push_str("prefer ");
         Some(Self {
-            at: Pos::new(site.after_line, line.chars().count()),
+            at,
             template: PreferenceText::Insert { prefix, point },
             axes,
             original: String::new(),
@@ -353,6 +399,24 @@ mod tests {
         assert_eq!(drag.draft.text(), expected);
         assert!(drag.finish(&source));
         assert_eq!(source.text(), expected);
+        source.undo(None, "test").unwrap().unwrap();
+        assert_eq!(source.text(), text);
+    }
+
+    #[test]
+    fn locking_a_placed_point_adds_one_hard_row_and_is_undoable() {
+        let text =
+            "sketch placed\n    point A\n    constrain\n        A.y = 4\n        prefer A.x = 10\n";
+        let map = preview_map(text);
+        assert!(can_lock(&map, 0));
+        let source = EditorState::new("placed", text);
+        assert!(lock_here(&source, &map, 0, Position { x: 10.0, y: 4.0 }));
+        assert_eq!(
+            source.text(),
+            text.replace("    constrain\n", "    constrain\n        A.x = 10\n")
+        );
+        let solved = geomera::solve(&geomera::parse(&source.text()).unwrap());
+        assert_eq!(solved.degrees_of_freedom, Some(0));
         source.undo(None, "test").unwrap().unwrap();
         assert_eq!(source.text(), text);
     }

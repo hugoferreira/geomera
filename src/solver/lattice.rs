@@ -305,7 +305,7 @@ pub(super) fn matches_grid(sketch: &Sketch, geometry: &Geometry) -> bool {
     let Some(grid) = sketch.grid else {
         return true;
     };
-    sketch.constraints.iter().all(|constraint| {
+    sketch.active_constraints().all(|constraint| {
         let Relation::Snap(points) = &constraint.relation else {
             return true;
         };
@@ -338,8 +338,7 @@ fn groups(sketch: &Sketch, vertices: &[usize]) -> Vec<SnapGroup> {
     let mut fixed = vec![None; vertices.len()];
     fixed[vertices[PointRef::Origin.slot(sketch)]] = Some(Position::new(0.0, 0.0));
     for (point, position) in sketch
-        .constraints
-        .iter()
+        .active_constraints()
         .filter(|c| !c.soft)
         .flat_map(|c| c.relation.point_locks())
     {
@@ -347,7 +346,7 @@ fn groups(sketch: &Sketch, vertices: &[usize]) -> Vec<SnapGroup> {
     }
     let mut groups: Vec<SnapGroup> = Vec::new();
     let mut owner = vec![None::<usize>; vertices.len()];
-    for constraint in &sketch.constraints {
+    for constraint in sketch.active_constraints() {
         let Relation::Snap(points) = &constraint.relation else {
             continue;
         };
@@ -443,6 +442,7 @@ fn with_pins(
             trial.constraints.push(Constraint {
                 line: group.line,
                 soft: false,
+                disabled: false,
                 relation: Relation::Planar(Planar::FixPoint(point, position)),
             });
         }

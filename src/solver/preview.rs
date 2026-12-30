@@ -115,7 +115,9 @@ fn reuse_report(
         .constraints
         .iter()
         .zip(&sketch.constraints)
-        .any(|(old, new)| old.soft != new.soft || old.relation != new.relation)
+        .any(|(old, new)| {
+            old.disabled != new.disabled || old.soft != new.soft || old.relation != new.relation
+        })
     {
         return reuse_independent_radii(report, previous, sketch, labels_changed).map(Arc::new);
     }
@@ -239,7 +241,10 @@ fn reuse_independent_radii(
     }
     let mut radii = SmallVec::<[(usize, f64); 2]>::new();
     for (old, new) in previous.constraints.iter().zip(&sketch.constraints) {
-        if old.soft == new.soft && old.relation == new.relation {
+        if old.disabled != new.disabled {
+            return None;
+        }
+        if old.disabled || old.soft == new.soft && old.relation == new.relation {
             continue;
         }
         match (&old.relation, &new.relation) {

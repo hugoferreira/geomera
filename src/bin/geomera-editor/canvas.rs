@@ -22,6 +22,7 @@ pub(super) enum Pick {
     Entity(SourceEntity),
     Dimension(DimensionId),
     Constraint(usize),
+    LockPoint(usize),
     DragPoint {
         point: usize,
         start: Position,
@@ -41,7 +42,7 @@ pub(super) struct View {
     pub(super) snap_while_dragging: bool,
     pub(super) constraints: Overlay,
     point_gesture: Option<PointGesture>,
-    position_menu: Option<usize>,
+    position_menu: Option<(usize, u64, geomera::Position)>,
     camera_bounds: Option<Bounds>,
 }
 
@@ -234,7 +235,11 @@ impl View {
                     position_source.is_some_and(|source| source.x.len() > 1 || source.y.len() > 1);
                 if response.secondary_clicked() {
                     self.position_menu = match candidates.first() {
-                        Some(SourceEntity::Point(point)) if ambiguous => Some(*point),
+                        Some(SourceEntity::Point(point))
+                            if ambiguous || point_drag::can_lock(map, *point) =>
+                        {
+                            Some((*point, source_revision, geometry.points[*point].position))
+                        }
                         _ => None,
                     };
                 }
@@ -272,22 +277,32 @@ impl View {
                 }
             }
             if picked.is_none()
-                && let Some(position) = self
-                    .position_menu
-                    .and_then(|point| source_map?.point_position(point))
+                && let Some((point, revision, position)) = self.position_menu
+                && revision == source_revision
+                && geometry
+                    .points
+                    .get(point)
+                    .is_some_and(|point| point.position == position)
+                && let Some(map) = source_map
             {
                 let menu = egui::Popup::context_menu(&response).show(|ui| {
-                    for (axis, targets) in [("X", &position.x), ("Y", &position.y)] {
-                        if targets.len() > 1 {
-                            ui.strong(format!("Competing {axis} targets"));
-                            for target in targets {
-                                let row = target.statement.line;
-                                if ui
-                                    .button(format!("{:02}: {axis} coordinate", row + 1))
-                                    .clicked()
-                                {
-                                    ui.close();
-                                    return Some(Pick::Constraint(row));
+                    if point_drag::can_lock(map, point) && ui.button("Lock point here").clicked() {
+                        ui.close();
+                        return Some(Pick::LockPoint(point));
+                    }
+                    if let Some(position) = map.point_position(point) {
+                        for (axis, targets) in [("X", &position.x), ("Y", &position.y)] {
+                            if targets.len() > 1 {
+                                ui.strong(format!("Competing {axis} targets"));
+                                for target in targets {
+                                    let row = target.statement.line;
+                                    if ui
+                                        .button(format!("{:02}: {axis} coordinate", row + 1))
+                                        .clicked()
+                                    {
+                                        ui.close();
+                                        return Some(Pick::Constraint(row));
+                                    }
                                 }
                             }
                         }

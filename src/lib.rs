@@ -188,9 +188,14 @@ impl Sketch {
         self.grid
     }
 
-    fn has_grid_constraints(&self) -> bool {
+    fn active_constraints(&self) -> impl Iterator<Item = &Constraint> {
         self.constraints
             .iter()
+            .filter(|constraint| !constraint.disabled)
+    }
+
+    fn has_grid_constraints(&self) -> bool {
+        self.active_constraints()
             .any(|constraint| matches!(constraint.relation, Relation::Snap(_)))
     }
 }
@@ -241,6 +246,8 @@ impl LineStyle {
 struct Constraint {
     line: usize,
     soft: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    disabled: bool,
     #[serde(flatten)]
     relation: Relation,
 }

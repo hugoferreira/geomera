@@ -354,6 +354,21 @@ The assignments inside `rigid` describe only the reference pose. `A = origin`
 and `angle AB = -30` outside the block place it on the sketch plane.
 See the complete [rigid bracket example](../examples/rigid-bracket.geom).
 
+### Disabled constraints
+
+Prefix a constraint with `disabled` to keep it in the source while you
+try another configuration. This also works with `prefer` and whole
+`rigid` groups.
+
+```geomera
+disabled length Rail = 80
+disabled prefer P = (12, 8)
+```
+
+Operands and units still need to be valid. A disabled row stays available
+for source selection and CAD JSON, with no effect on geometry, profile
+connectivity, snapping, or dimension targets.
+
 ## Soft constraints
 
 Prefix any constraint with `prefer` to make it soft. For example, adding

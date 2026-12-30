@@ -27,6 +27,10 @@ variables. Named measurements derived from solved geometry remain open.
 [Bounds](../language.md#bounds) compare linear measurements and gaps with
 lower or upper targets. A pair of rows sets a range. Signed bounds express
 half-plane clearance and projected ordering without adding equality rank.
+[Disabled constraints](../language.md#disabled-constraints) retain their typed
+operands and source links while leaving solver dependencies inactive. The
+editor's point context menu can lock mobile axes at their solved position
+as a single undoable source edit.
 
 ## Context
 

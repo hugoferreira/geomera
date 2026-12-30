@@ -60,6 +60,7 @@ spellings!(Keyword {
     On => "on",
     Off => "off",
     Prefer => "prefer",
+    Disabled => "disabled",
     Rigid => "rigid",
     Origin => "origin",
     XAxis => "x_axis",
@@ -186,6 +187,10 @@ impl Keyword {
                 "Place a point on a curve or axis. In a render setting, on enables the option.",
             ),
             Self::Off => ("dimensions off", "Hide the selected rendering option."),
+            Self::Disabled => (
+                "disabled length AB = 80",
+                "Keep a constraint in the source without applying it to the sketch.",
+            ),
             Self::Prefer => (
                 "prefer A.y = 10",
                 "Give the solver a soft target for choosing among feasible shapes.",
@@ -758,12 +763,15 @@ fn keyword_indices(tokens: &[Token<'_>]) -> SmallVec<[usize; 8]> {
             marked.push(index);
         }
     };
-    let start = usize::from(
-        matches!(tokens.first(), Some(Word(K::Prefer | K::Construction)))
-            && !matches!(tokens.get(1), Some(Punct(Symbol::Equal))),
-    );
-    if start == 1 {
-        mark(0);
+    let disabled = matches!(tokens, [Word(K::Disabled), next, ..] if *next != Punct(Symbol::Equal));
+    let prefix = usize::from(disabled);
+    let modifier_prefix = matches!(
+        tokens.get(prefix..),
+        Some([Word(K::Prefer | K::Construction), ..])
+    ) && !matches!(tokens.get(prefix + 1), Some(Punct(Symbol::Equal)));
+    let start = prefix + usize::from(modifier_prefix);
+    for index in 0..start {
+        mark(index);
     }
     let statement = &tokens[start..];
     if !matches!(statement.get(1), Some(Punct(Symbol::Equal))) {

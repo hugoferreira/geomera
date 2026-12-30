@@ -58,21 +58,23 @@ pub struct ConstraintSource {
     pub statement: SourceSpan,
     pub kind: ConstraintKind,
     pub soft: bool,
+    pub disabled: bool,
     pub entities: Vec<Entity>,
     members: Vec<SourceSpan>,
 }
 
 impl ConstraintSource {
     pub(super) fn new(
-        relation: &Relation,
+        constraint: &crate::Constraint,
         statement: SourceSpan,
         members: Vec<SourceSpan>,
-        soft: bool,
         text: &str,
         names: &HashMap<String, Entity>,
     ) -> Self {
+        let relation = &constraint.relation;
         let (mut kind, mut entities) = operands(relation);
-        let mut operands = tokens(text).map(|(token, _)| token).skip(usize::from(soft));
+        let prefixes = usize::from(constraint.soft) + usize::from(constraint.disabled);
+        let mut operands = tokens(text).map(|(token, _)| token).skip(prefixes);
         let operation = operands.next();
         // Lowering shares a solver relation between these source forms.
         kind = match (kind, operation) {
@@ -113,7 +115,8 @@ impl ConstraintSource {
         Self {
             statement,
             kind,
-            soft,
+            soft: constraint.soft,
+            disabled: constraint.disabled,
             entities,
             members,
         }

@@ -492,6 +492,20 @@ impl Editor {
                 canvas::Pick::Entity(entity) => self.reveal_entity(entity),
                 canvas::Pick::Dimension(id) => self.reveal_dimension(id),
                 canvas::Pick::Constraint(line) => self.reveal_constraint(line),
+                canvas::Pick::LockPoint(point) => {
+                    if let (Some(map), Some(geometry)) = (source_map, geometry)
+                        && self.drag.is_none()
+                        && point_drag::lock_here(
+                            &self.source,
+                            map,
+                            point,
+                            geometry.points[point].position,
+                        )
+                    {
+                        self.queue_source_preview(ui.ctx());
+                    }
+                    return;
+                }
                 canvas::Pick::DragPoint {
                     point,
                     start,

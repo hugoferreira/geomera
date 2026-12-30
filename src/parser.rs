@@ -51,6 +51,7 @@ enum PendingConstraint<'a> {
     },
     Rigid {
         soft: bool,
+        disabled: bool,
         indent: Option<usize>,
         members: Vec<(usize, Vec<Token<'a>>)>,
     },
@@ -540,19 +541,34 @@ fn parse_sketch(
             sketch: &sketch,
             line,
         };
-        let (soft, relation, members) = match pending {
-            PendingConstraint::Statement(tokens) => match tokens.as_slice() {
-                [Word(K::Prefer), rest @ ..] if !matches!(rest.first(), Some(Punct(S::Equal))) => {
-                    (true, reader.relation(rest)?, Vec::new())
-                }
-                _ => (false, reader.relation(&tokens)?, Vec::new()),
-            },
-            PendingConstraint::Extended { hit, guide, target } => {
-                (false, reader.extended(hit, guide, target)?, Vec::new())
+        let (disabled, soft, relation, members) = match pending {
+            PendingConstraint::Statement(tokens) => {
+                let (disabled, tokens) = constraint_disabled(&tokens);
+                let (soft, tokens) = match tokens {
+                    [Word(K::Prefer), rest @ ..]
+                        if !matches!(rest.first(), Some(Punct(S::Equal))) =>
+                    {
+                        (true, rest)
+                    }
+                    _ => (false, tokens),
+                };
+                (disabled, soft, reader.relation(tokens)?, Vec::new())
             }
-            PendingConstraint::Rigid { soft, members, .. } => {
+            PendingConstraint::Extended { hit, guide, target } => (
+                false,
+                false,
+                reader.extended(hit, guide, target)?,
+                Vec::new(),
+            ),
+            PendingConstraint::Rigid {
+                soft,
+                disabled,
+                members,
+                ..
+            } => {
                 let relation = reader.rigid(&members)?;
                 (
+                    disabled,
                     soft,
                     relation,
                     members.into_iter().map(|(line, _)| line).collect(),
@@ -577,24 +593,29 @@ fn parse_sketch(
                 ));
             }
         }
+        let constraint = Constraint {
+            line,
+            soft,
+            disabled,
+            relation,
+        };
         if let (Some(map), Some(lines)) = (&mut source_map, &source_lines) {
-            map.map_constraint(&relation, line, members, lines, soft, &entities);
+            map.map_constraint(&constraint, members, lines, &entities);
         }
-        if link_dimensions && let Some(lines) = &source_lines {
+        if !disabled
+            && link_dimensions
+            && let Some(lines) = &source_lines
+        {
             let text = lines[line - 1]
                 .split('#')
                 .next()
                 .unwrap_or_default()
                 .trim_end();
-            if let Some(target) = dimension_target(&relation, line - 1, text, soft) {
+            if let Some(target) = dimension_target(&constraint.relation, line - 1, text, soft) {
                 dimension_targets.push(target);
             }
         }
-        sketch.constraints.push(Constraint {
-            line,
-            soft,
-            relation,
-        });
+        sketch.constraints.push(constraint);
     }
     for (line, tokens) in pending_dimensions {
         let reader = OperandReader {
@@ -811,6 +832,15 @@ fn stroke_style(operator: Token<'_>) -> LineStyle {
     }
 }
 
+fn constraint_disabled<'a, 't>(tokens: &'t [Token<'a>]) -> (bool, &'t [Token<'a>]) {
+    match tokens {
+        [Word(K::Disabled), rest @ ..] if !matches!(rest.first(), Some(Punct(S::Equal))) => {
+            (true, rest)
+        }
+        _ => (false, tokens),
+    }
+}
+
 fn collect_constraint<'a>(
     pending: &mut Vec<(usize, PendingConstraint<'a>)>,
     base_indent: usize,
@@ -828,9 +858,11 @@ fn collect_constraint<'a>(
                     "at most 192 constraints are supported",
                 ));
             }
-            let constraint = match tokens.as_slice() {
+            let (disabled, body) = constraint_disabled(&tokens);
+            let constraint = match body {
                 [Word(K::Rigid)] | [Word(K::Prefer), Word(K::Rigid)] => PendingConstraint::Rigid {
-                    soft: tokens.len() == 2,
+                    soft: body.len() == 2,
+                    disabled,
                     indent: None,
                     members: Vec::new(),
                 },

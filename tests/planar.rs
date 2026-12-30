@@ -749,3 +749,70 @@ fn a_constant_minimum_line_length_must_remain_positive() {
     .unwrap_err();
     assert_eq!(error.line, Some(5));
 }
+
+#[test]
+fn disabled_constraints_keep_their_source_without_affecting_the_solve() {
+    let source = "sketch disabled_rows
+    grid 5
+    point A, B
+    line Rail = A -- B
+    constrain
+        Rail = (0, 0) -- (12, 0)
+        disabled length Rail = 80
+        disabled snap B
+        disabled A = B
+        disabled prefer B = (0, 99)
+        disabled rigid
+            A = (200, 0)
+            B = (300, 0)
+    render
+        dimension length Rail above";
+    let (sketch, map) = parse_with_source_map(source).unwrap();
+    assert!(map.constraints()[1..].iter().all(|row| row.disabled));
+    assert!(map.constraints()[4].soft);
+    assert!(map.constraint_at(11, 14..14).unwrap().disabled);
+    let report = solve(&sketch);
+    assert_eq!(report.status, SolveStatus::Solved, "{report:?}");
+    let geometry = report.geometry.unwrap();
+    near(geometry.points[1].position.x, 12.0);
+    assert!(geometry.dimension_annotations[0].driver.is_none());
+    #[cfg(feature = "cli")]
+    {
+        let encoded = serde_json::to_value(&sketch).unwrap();
+        assert_eq!(encoded["constraints"][1]["disabled"], true);
+        assert!(encoded["constraints"][0].get("disabled").is_none());
+    }
+}
+
+#[test]
+fn changing_disabled_mode_invalidates_the_preview() {
+    let value = "sketch toggle
+    point A
+    constrain
+        disabled A = origin";
+    let mut preview = geomera::PreviewSolver::default();
+    assert_eq!(
+        preview.solve(parse(value).unwrap()).status,
+        SolveStatus::Underdetermined
+    );
+    assert_eq!(
+        preview
+            .solve(parse(&value.replace("disabled ", "")).unwrap())
+            .status,
+        SolveStatus::Solved
+    );
+}
+
+#[test]
+fn a_disabled_guide_does_not_infer_an_arc_center() {
+    let error = parse(
+        "sketch incomplete
+    point A, B, C, O
+    arc Guide = A -- B around O
+    arc Part = A -- C
+    constrain
+        disabled along Part Guide",
+    )
+    .unwrap_err();
+    assert!(error.message.contains("around CENTER"), "{error}");
+}

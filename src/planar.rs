@@ -1081,8 +1081,7 @@ pub(super) fn coincident_vertices(sketch: &Sketch) -> Vec<usize> {
 
     let mut parents: Vec<_> = (0..=PointRef::Origin.slot(sketch)).collect();
     for constraint in sketch
-        .constraints
-        .iter()
+        .active_constraints()
         .filter(|constraint| !constraint.soft)
     {
         let (a, b) = match constraint.relation {

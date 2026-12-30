@@ -105,14 +105,14 @@ impl<'a> Graph<'a> {
             Cow::Owned(Constraint {
                 line: arc.source_line,
                 soft: false,
+                disabled: false,
                 relation: Relation::Planar(Planar::CircularArc(index)),
             })
         });
         let edges = intrinsic
             .chain(
                 sketch
-                    .constraints
-                    .iter()
+                    .active_constraints()
                     .filter(|constraint| !matches!(constraint.relation, Relation::Snap(_)))
                     .map(Cow::Borrowed),
             )
@@ -161,8 +161,7 @@ impl<'a> Graph<'a> {
 
     fn normalization_scale(sketch: &Sketch, vertices: &[usize]) -> f64 {
         let mut dimensions: Vec<_> = sketch
-            .constraints
-            .iter()
+            .active_constraints()
             .filter(|constraint| !constraint.soft)
             .filter_map(|constraint| match constraint.relation {
                 Relation::Length(_, size)
@@ -176,8 +175,7 @@ impl<'a> Graph<'a> {
             let mut locked = vec![None; vertices.len()];
             locked[vertices[PointRef::Origin.slot(sketch)]] = Some(Position::new(0.0, 0.0));
             for (point, position) in sketch
-                .constraints
-                .iter()
+                .active_constraints()
                 .filter(|constraint| !constraint.soft)
                 .flat_map(|constraint| constraint.relation.point_locks())
             {
@@ -564,11 +562,12 @@ fn seed(graph: &Graph<'_>, attempt: usize) -> Vec<f64> {
             0.25,
         ]);
     }
-    let hard = sketch
-        .constraints
-        .iter()
-        .filter(|constraint| !constraint.soft);
-    for constraint in hard.clone() {
+    let hard = || {
+        sketch
+            .active_constraints()
+            .filter(|constraint| !constraint.soft)
+    };
+    for constraint in hard() {
         if let Relation::Planar(Planar::Rigid(group)) = &constraint.relation {
             let reference = group.pose.points[0].1;
             let (sin, cos) = (attempt as f64 * std::f64::consts::FRAC_PI_4).sin_cos();
@@ -582,7 +581,7 @@ fn seed(graph: &Graph<'_>, attempt: usize) -> Vec<f64> {
         }
     }
     let mut locked = vec![false; sketch.points.len()];
-    for constraint in hard {
+    for constraint in hard() {
         for (point, target) in constraint.relation.point_locks() {
             if let PointRef::Point(index) = point {
                 locked[graph.point_vertices[index]] = true;
@@ -597,7 +596,7 @@ fn seed(graph: &Graph<'_>, attempt: usize) -> Vec<f64> {
         }
     }
     let mut targets = vec![None; sketch.arcs.len()];
-    for constraint in &sketch.constraints {
+    for constraint in sketch.active_constraints() {
         if let Relation::Planar(Planar::Sweep(index, degrees)) = constraint.relation
             && (!constraint.soft || (attempt > 0 && targets[index].is_none()))
         {
@@ -1023,8 +1022,7 @@ fn contradiction(sketch: &Sketch, vertices: &[usize]) -> Option<Diagnostic> {
     let mut radii = vec![None; sketch.circles.len()];
     let mut earlier: Vec<&Constraint> = Vec::new();
     for current in sketch
-        .constraints
-        .iter()
+        .active_constraints()
         .filter(|constraint| !constraint.soft)
     {
         for (point, position) in current.relation.point_locks() {
@@ -1216,7 +1214,9 @@ fn solve_continuous(
         });
     }
     let graph = Graph::new(sketch, &vertices);
-    let has_preferences = sketch.constraints.iter().any(|constraint| constraint.soft);
+    let has_preferences = sketch
+        .active_constraints()
+        .any(|constraint| constraint.soft);
     let mut candidates: Vec<(Vec<f64>, f64)> = Vec::new();
     let mut best_trial = (f64::INFINITY, Vec::new());
     let count = sketch.arc_offset(sketch.arcs.len());

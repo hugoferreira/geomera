@@ -55,6 +55,7 @@ impl Overlay {
 
     fn visible(&self, source: &ConstraintSource) -> bool {
         self.enabled
+            && !source.disabled
             && self.kind.is_none_or(|kind| source.kind == kind)
             && match self.strength {
                 Strength::All => true,
