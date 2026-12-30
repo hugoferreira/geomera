@@ -1,5 +1,6 @@
 //! Refine connected parameters while preserving geometry outside the edit's dependency scope.
 use super::*;
+use std::collections::HashSet;
 
 const BRANCH_LIMIT: usize = 8;
 const BRANCH_TOLERANCE: f64 = 1e-5;
@@ -207,11 +208,7 @@ pub(super) fn refine(
     report: &SolveReport,
     cancelled: &impl Fn() -> bool,
 ) -> Option<(SolveReport, SketchMobility)> {
-    if cancelled()
-        || !report.status.is_feasible()
-        || previous.has_grid_constraints()
-        || sketch.has_grid_constraints()
-    {
+    if cancelled() || !report.status.is_feasible() {
         return None;
     }
     let vertices = planar::coincident_vertices(sketch);
@@ -223,6 +220,26 @@ pub(super) fn refine(
     let old_graph = Graph::new(previous, &old_vertices);
     let layout = Layout::new(previous, sketch);
     let affected = affected_parameters(&old_graph, &graph, &layout);
+    let previous_sites = lattice::RetainedSites::new(previous, &old_vertices);
+    let sites = lattice::RetainedSites::new(sketch, &vertices);
+    let previous_snapped: HashSet<_> = previous_sites.points().collect();
+    let snapped: HashSet<_> = sites.points().collect();
+    if previous_snapped != snapped || (!snapped.is_empty() && previous.grid != sketch.grid) {
+        return None;
+    }
+    let mut site_columns = if snapped.is_empty() {
+        Vec::new()
+    } else {
+        vec![false; affected.len()]
+    };
+    for offset in snapped.iter().filter_map(|point| point.offset(sketch)) {
+        // The lattice solver must choose new sites if an affected relation
+        // reaches either coordinate of a snapped point.
+        if affected[offset] || affected[offset + 1] {
+            return None;
+        }
+        site_columns[offset..offset + 2].fill(true);
+    }
     let parameters: Vec<_> = affected
         .iter()
         .enumerate()
@@ -267,6 +284,9 @@ pub(super) fn refine(
         .chain(&report.alternatives)
         .enumerate()
     {
+        if !previous_sites.has_matching_scale(&old_graph, retained) {
+            return None;
+        }
         let mut prior_world = Vec::new();
         write_parameters(retained, 1.0, &mut prior_world);
         let mut initial = seeds[0].clone();
@@ -286,6 +306,9 @@ pub(super) fn refine(
         if prior.iter().any(|seen| {
             seen.iter().zip(&world).enumerate().all(|(i, (a, b))| {
                 a.zip(*b).is_none_or(|(a, b)| {
+                    if site_columns.get(i) == Some(&true) {
+                        return a == b;
+                    }
                     let scale = if i < sketch.arc_offset(0) {
                         old_graph.scale
                     } else {
@@ -342,11 +365,12 @@ pub(super) fn refine(
             return None;
         }
     }
-    assemble_report(&graph, candidates, report.status, cancelled)
+    assemble_report(&graph, &sites, candidates, report.status, cancelled)
 }
 
 fn assemble_report(
     graph: &Graph<'_>,
+    sites: &lattice::RetainedSites<'_>,
     mut candidates: Vec<Candidate<'_>>,
     previous_status: SolveStatus,
     cancelled: &impl Fn() -> bool,
@@ -366,7 +390,8 @@ fn assemble_report(
     let mut values = Vec::new();
     let max_residual = graph.checked_geometry(&geometry, &mut values)?.hard_max;
     let mut mobility = SketchMobility::default();
-    let (rank_count, mut diagnostics) = rank(graph, &values, Some(&mut mobility));
+    let (rank_count, mut diagnostics) =
+        sites.rank(graph, &geometry, &values, Some(&mut mobility))?;
     diagnostics.extend(derived);
     let degrees = values.len() - rank_count;
     let mut alternatives = Vec::new();
@@ -381,7 +406,7 @@ fn assemble_report(
             if uncovered.contains(&candidate.origin) {
                 let origin = candidate.origin;
                 if let Some(geometry) =
-                    checked_alternative(graph, candidate, &mut values, cancelled)?
+                    checked_alternative(graph, sites, candidate, &mut values, cancelled)?
                 {
                     alternatives.push(geometry);
                     uncovered.remove(&origin);
@@ -397,7 +422,9 @@ fn assemble_report(
             if alternatives.len() == BRANCH_LIMIT - 1 {
                 break;
             }
-            if let Some(geometry) = checked_alternative(graph, candidate, &mut values, cancelled)? {
+            if let Some(geometry) =
+                checked_alternative(graph, sites, candidate, &mut values, cancelled)?
+            {
                 alternatives.push(geometry);
             }
         }
@@ -426,6 +453,7 @@ fn assemble_report(
 // Outer None abandons reuse. Inner None skips a candidate with local freedom.
 fn checked_alternative(
     graph: &Graph<'_>,
+    sites: &lattice::RetainedSites<'_>,
     candidate: Candidate<'_>,
     values: &mut Vec<f64>,
     cancelled: &impl Fn() -> bool,
@@ -439,13 +467,14 @@ fn checked_alternative(
         Some((candidate.retained, &candidate.world)),
     );
     graph.checked_geometry(&geometry, values)?;
-    Some((rank(graph, values, None).0 == values.len()).then_some(geometry))
+    Some((sites.rank(graph, &geometry, values, None)?.0 == values.len()).then_some(geometry))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use rstest::rstest;
+    use std::collections::BTreeSet;
 
     const SOURCE: &str = "sketch components
     point A, B, U, V, O
@@ -462,6 +491,211 @@ mod tests {
         H.center = (90, 20)
         H.radius = 3
 ";
+
+    const SNAPPED_RAIL: &str = "sketch lattice
+    grid 5 triangular
+    point A, B, C
+    line Rail = A -- B
+    constrain
+        A = origin
+        horizontal Rail
+        B.y = 0
+        length Rail = 15
+        C = (35, 0)
+        snap B
+";
+
+    #[rstest]
+    #[case("square", "C = (40, 0)", [false, false])]
+    #[case("triangular", "C = (40, 0)", [false, false])]
+    #[case("hexagonal", "C = (40, 0)", [false, false])]
+    #[case("triangular", "C.x = 40", [false, true])]
+    fn editing_a_continuous_component_retains_snapped_rail_branches(
+        #[case] shape: &str,
+        #[case] edited_pin: &str,
+        #[case] pin_mobility: [bool; 2],
+    ) {
+        let source = SNAPPED_RAIL.replace("triangular", shape);
+        let previous = parse(&source).unwrap();
+        let before = solve(&previous);
+        let changed = parse(&source.replace("C = (35, 0)", edited_pin)).unwrap();
+        let fresh = solve(&changed);
+        let (after, mobility) = refine(&previous, &changed, &before, &|| false)
+            .expect("changing only the isolated point should skip lattice search");
+        assert_eq!(after.status, fresh.status);
+        assert_eq!(after.degrees_of_freedom, fresh.degrees_of_freedom);
+        assert_eq!(mobility.points[1], [false, false]);
+        assert_eq!(mobility.points[2], pin_mobility);
+        let diagnostics = |report: &SolveReport| {
+            report
+                .diagnostics
+                .iter()
+                .map(|item| (item.code, item.line))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(diagnostics(&after), diagnostics(&fresh));
+        assert!(
+            after
+                .diagnostics
+                .iter()
+                .any(|item| item.code == "redundant")
+        );
+
+        let rail_branches = |report: &SolveReport, pin_x: f64| {
+            let mut rail = BTreeSet::new();
+            for geometry in report.geometry.iter().chain(&report.alternatives) {
+                let b = geometry.points[1].position;
+                assert!(geometry.grid.unwrap().contains(b));
+                assert_eq!(b.y, 0.0);
+                assert_eq!(b.x.abs(), 15.0);
+                assert!((geometry.points[2].position.x - pin_x).abs() <= 1e-7);
+                rail.insert(b.x.to_bits());
+            }
+            rail
+        };
+        let updated_rail = rail_branches(&after, 40.0);
+        let fresh_rail = rail_branches(&fresh, 40.0);
+        if !pin_mobility[1] {
+            assert_eq!(updated_rail.len(), 2);
+            assert_eq!(updated_rail, rail_branches(&before, 35.0));
+            assert_eq!(updated_rail, fresh_rail);
+        }
+    }
+
+    #[test]
+    fn nearby_exact_lattice_sites_remain_distinct_after_local_refinement() {
+        let source = "sketch close_sites
+    grid 0.000001
+    point A, B
+    constrain
+        B = (7, 9)
+        prefer A = origin
+        snap A
+";
+        let previous = parse(source).unwrap();
+        let before = solve(&previous);
+        assert!(!before.alternatives.is_empty());
+        let changed = parse(&source.replace("(7, 9)", "(4, 8)")).unwrap();
+        let (after, _) = refine(&previous, &changed, &before, &|| false).unwrap();
+        let site_coordinates = |report: &SolveReport| {
+            report
+                .geometry
+                .iter()
+                .chain(&report.alternatives)
+                .map(|geometry| {
+                    assert!(geometry.grid.unwrap().contains(geometry.points[0].position));
+                    let Position { x, y } = geometry.points[0].position;
+                    [x.to_bits(), y.to_bits()]
+                })
+                .collect::<BTreeSet<_>>()
+        };
+        assert_eq!(site_coordinates(&after), site_coordinates(&before));
+        assert_eq!(after.degrees_of_freedom, Some(0));
+    }
+
+    #[test]
+    fn snapped_circle_center_and_mobility_survive_a_shift_in_parameter_offsets() {
+        let source = "sketch snapped_circle
+    grid 5 hexagonal
+    point A
+    circle H
+    constrain
+        A = origin
+        prefer H.center = (6.5, 4)
+        snap H.center
+";
+        let previous = parse(source).unwrap();
+        let before = solve(&previous);
+        let changed = parse(&source.replace("point A", "point A, B")).unwrap();
+        let (after, mobility) = refine(&previous, &changed, &before, &|| false).unwrap();
+        let fresh = solve(&changed);
+        assert_eq!(after.status, fresh.status);
+        assert_eq!(after.degrees_of_freedom, fresh.degrees_of_freedom);
+        assert_eq!(after.degrees_of_freedom, Some(3));
+        assert_eq!(mobility.points, [[false, false], [true, true]]);
+        assert_eq!(mobility.circles, [[false, false, true]]);
+        let center = after.geometry.unwrap().circles[0].center;
+        assert_eq!(center, before.geometry.unwrap().circles[0].center);
+        assert_eq!(center, fresh.geometry.unwrap().circles[0].center);
+    }
+
+    #[rstest]
+    #[case("grid 5 triangular", "grid 4 triangular", false)]
+    #[case("grid 5 triangular", "grid 5 hexagonal", false)]
+    #[case("length Rail = 15", "length Rail = 20", false)]
+    #[case("snap B", "snap B, C", false)]
+    #[case("snap B", "snap B\n        distance B C = 20", false)]
+    #[case("snap B\n        distance B C = 20", "snap B", true)]
+    fn grid_and_dependency_edits_fall_back_to_a_fresh_lattice_search(
+        #[case] original: &str,
+        #[case] updated: &str,
+        #[case] joined: bool,
+    ) {
+        let before = if joined {
+            format!("{SNAPPED_RAIL}        distance B C = 20\n")
+        } else {
+            SNAPPED_RAIL.to_owned()
+        };
+        let previous = parse(&before).unwrap();
+        let changed = parse(&before.replace(original, updated)).unwrap();
+        let report = solve(&previous);
+        assert!(report.status.is_feasible());
+        assert!(refine(&previous, &changed, &report, &|| false).is_none());
+        let mut preview = PreviewSolver::default();
+        preview.solve(previous);
+        let after = preview.solve(changed.clone());
+        let fresh = solve(&changed);
+        assert_eq!(after.status, fresh.status);
+        assert_eq!(after.degrees_of_freedom, fresh.degrees_of_freedom);
+    }
+
+    #[test]
+    fn snapped_arc_with_a_branch_dependent_scale_uses_full_search() {
+        let source = "sketch scaled_arc
+    grid 5
+    point A, B, O, C
+    arc Bend = A -- B around O
+    constrain
+        O = origin
+        Bend.sweep = 90
+        prefer A = (5, 0)
+        snap A
+        C = (30, 20)
+";
+        let previous = parse(source).unwrap();
+        let changed = parse(&source.replace("(30, 20)", "(34, 26)")).unwrap();
+        let report = solve(&previous);
+        assert!(report.status.is_feasible());
+        assert!(refine(&previous, &changed, &report, &|| false).is_none());
+        let mut preview = PreviewSolver::default();
+        preview.solve(previous);
+        let after = preview.solve(changed.clone());
+        let fresh = solve(&changed);
+        assert_eq!(after.status, fresh.status);
+        assert_eq!(after.degrees_of_freedom, fresh.degrees_of_freedom);
+        assert_eq!(
+            after.geometry.as_ref().unwrap().points[0].position,
+            fresh.geometry.as_ref().unwrap().points[0].position
+        );
+    }
+
+    #[test]
+    fn cancelling_grid_refinement_keeps_the_previous_preview() {
+        let mut preview = PreviewSolver::default();
+        let original = parse(SNAPPED_RAIL).unwrap();
+        let before = preview.solve(original.clone());
+        let changed = parse(&SNAPPED_RAIL.replace("(35, 0)", "(40, 0)")).unwrap();
+        let checks = std::cell::Cell::new(0);
+        let interrupted = preview.solve_until(changed.clone(), || {
+            checks.set(checks.get() + 1);
+            checks.get() >= 3
+        });
+        assert!(interrupted.is_none());
+        assert!(Arc::ptr_eq(&preview.solve(original), &before));
+        let after = preview.solve(changed);
+        assert_eq!(after.status, before.status);
+        assert!((after.geometry.as_ref().unwrap().points[2].position.x - 40.0).abs() < 1e-7);
+    }
 
     #[test]
     fn branch_budget_keeps_each_retained_configuration() {
@@ -522,7 +756,9 @@ mod tests {
                 }
             })
             .collect();
-        let (after, _) = assemble_report(&graph, candidates, before.status, &|| false).unwrap();
+        let sites = lattice::RetainedSites::new(&sketch, &vertices);
+        let (after, _) =
+            assemble_report(&graph, &sites, candidates, before.status, &|| false).unwrap();
         assert_eq!(after.alternatives.len(), BRANCH_LIMIT - 1);
         assert!(
             after

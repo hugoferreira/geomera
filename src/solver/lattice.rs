@@ -12,6 +12,68 @@ struct SnapGroup {
     fixed: Option<Position>,
 }
 
+/// Site assignments available from a previous feasible branch.
+pub(super) struct RetainedSites<'a> {
+    vertices: &'a [usize],
+    groups: Vec<SnapGroup>,
+}
+
+impl<'a> RetainedSites<'a> {
+    pub(super) fn new(sketch: &Sketch, vertices: &'a [usize]) -> Self {
+        let groups = if sketch.has_grid_constraints() {
+            groups(sketch, vertices)
+        } else {
+            Vec::new()
+        };
+        Self { vertices, groups }
+    }
+
+    pub(super) fn points(&self) -> impl Iterator<Item = PointRef> + '_ {
+        self.groups
+            .iter()
+            .flat_map(|group| group.points.iter().copied())
+            .filter(|&point| point != PointRef::Origin)
+    }
+
+    fn pinned_sketch(&self, sketch: &Sketch, geometry: &Geometry) -> Sketch {
+        let positions: Vec<_> = self
+            .groups
+            .iter()
+            .map(|group| world_position(geometry, group.points[0]))
+            .collect();
+        with_pins(sketch, &self.groups, &positions).0
+    }
+
+    pub(super) fn has_matching_scale(&self, graph: &Graph<'_>, geometry: &Geometry) -> bool {
+        graph.sketch.arcs.is_empty()
+            || self.points().next().is_none()
+            || Graph::normalization_scale(
+                &self.pinned_sketch(graph.sketch, geometry),
+                self.vertices,
+            ) == graph.scale
+    }
+
+    pub(super) fn rank(
+        &self,
+        graph: &Graph<'_>,
+        geometry: &Geometry,
+        values: &[f64],
+        mobility: Option<&mut SketchMobility>,
+    ) -> Option<(usize, Vec<Diagnostic>)> {
+        if self.points().next().is_none() {
+            return Some(rank(graph, values, mobility));
+        }
+        let trial = self.pinned_sketch(graph.sketch, geometry);
+        let pinned = Graph::new(&trial, self.vertices);
+        if pinned.scale != graph.scale {
+            return None;
+        }
+        let (count, mut diagnostics) = rank(&pinned, values, mobility);
+        discard_pin_warnings(&mut diagnostics, &self.groups);
+        Some((count, diagnostics))
+    }
+}
+
 struct Assignment {
     positions: Vec<Position>,
     distance: f64,
@@ -91,7 +153,7 @@ pub(super) fn solve(
                 *axes = mobility;
             }
         }
-        discard_pin_warnings(&mut report, &groups);
+        discard_pin_warnings(&mut report.diagnostics, &groups);
         return Some(report);
     }
 
@@ -166,14 +228,14 @@ pub(super) fn solve(
     if let Some(axes) = mobility_out {
         *axes = selected.mobility;
     }
-    discard_pin_warnings(&mut selected.report, &groups);
+    discard_pin_warnings(&mut selected.report.diagnostics, &groups);
     Some(selected.report)
 }
 
-fn discard_pin_warnings(report: &mut SolveReport, groups: &[SnapGroup]) {
+fn discard_pin_warnings(diagnostics: &mut Vec<Diagnostic>, groups: &[SnapGroup]) {
     // The solver sees individual pins, while the author wrote a single relation
     // that may still constrain a different point from the same list.
-    report.diagnostics.retain(|item| {
+    diagnostics.retain(|item| {
         item.code != "redundant" || !groups.iter().any(|group| item.line == Some(group.line))
     });
 }

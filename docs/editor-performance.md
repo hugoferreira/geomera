@@ -73,6 +73,23 @@ The median of five runs was **181.1 ms** for parsing and full solves and
 solver normalization scale fixed in this workload. Incremental time includes
 checking the retained branches and rebuilding profile topology.
 
+## Independent edits in a sketch with hard grid constraints
+
+An ARM64 macOS release probe alternated the X and Y coordinates of a fixed
+point independent of a 10-unit horizontal rail. The rail's free endpoint
+was constrained to a triangular grid with spacing 5. Both solves
+published the two rail branches with the endpoint at exactly −10 or 10.
+Each median covers five runs of 200 revisions and includes parsing.
+
+| Path | Time per 200 revisions |
+| --- | ---: |
+| Fresh solve on each edit | 73.1 ms |
+| Incremental preview retaining the rail's lattice sites | 3.2 ms |
+
+The incremental path resolves the edited point and validates both assembled
+branches. Edits that invalidate a snapped coordinate or change the lattice
+still use a full solve.
+
 ## Native profiling
 
 Use the built-in bracket example and compare builds with the same Cargo profile

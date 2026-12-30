@@ -5,7 +5,8 @@
 Proposed.
 
 Implemented in preview sessions for source metadata, presentation changes,
-and dependency-scoped continuous solving. Discrete grid solving and finer
+and dependency-scoped continuous solving, including edits independent of
+retained grid sites. Scoped search for new grid assignments and finer
 invalidation of derived results remain pending.
 
 ## Context
@@ -78,9 +79,19 @@ of soft costs, contradiction diagnostics,
 and degrees of freedom when assembling a report. If an affected component has
 multiple candidates, reserve a branch for each retained independent
 configuration before filling the branch budget. Follow the user's selected
-configuration when it can be identified. Use a full solve when a hard grid
-constraint is present, entity identity is ambiguous, everything is affected,
-or the scoped search cannot validate a configuration with retained geometry.
+configuration when it can be identified. Use a full solve when entity identity
+is ambiguous, everything is affected, or the scoped search cannot validate a
+configuration with retained geometry.
+
+When an edit leaves the grid and snapped references unchanged, retain each
+branch's exact lattice sites if neither coordinate of any snapped point is in
+the affected scope. Refine the changed continuous parameters and validate each
+assembled branch against the lattice and all hard constraints. Assess degrees
+of freedom and local mobility with the retained sites fixed and suppress
+redundancy warnings for those internal pins as in a fresh lattice solve.
+Use a full solve when the grid or its snapped references change, the edit
+reaches a snapped coordinate through dependencies, or fixing a site's
+position changes the normalization scale used by the scoped solver.
 
 Analyze topology independently of solver connectivity. Independent circles
 can move into or out of containment, changing profiles, holes, and hatching.
@@ -120,3 +131,9 @@ and coupled geometry. Record component solves, wall time, and retained memory.
 The [editor profiling notes](../editor-performance.md#metadata-edits) record
 the metadata and independent size measurements. General component solve and
 memory measurements remain pending.
+
+The [incremental solver tests](../../src/solver/incremental.rs) compare
+retained lattice branches with fresh solves for square, triangular, and
+hexagonal grids. They exercise closely spaced sites, an added point that
+shifts a snapped circle's parameter offsets, cancellation, and full-search
+fallback for grid edits and relations that connect or separate components.
