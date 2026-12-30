@@ -1,6 +1,6 @@
 //! Typed operands and residuals for planar sketch relations.
 use super::*;
-use crate::arc_geometry::{directed_tangent, outside_sweep};
+use crate::arc_geometry::{directed_tangent, outside_sweep, shortest_turn};
 use crate::solver::{ResidualValues, Residuals};
 use std::cell::RefCell;
 
@@ -110,6 +110,20 @@ pub(super) enum BoundDirection {
 }
 
 impl BoundDirection {
+    fn excludes_angle(self, target: f64, limit: f64) -> bool {
+        // Exact angle targets are stored counterclockwise in [0, 360).
+        let clockwise = if target < 180.0 {
+            -target
+        } else {
+            360.0 - target
+        };
+        self.violation(clockwise - limit) != 0.0
+    }
+
+    fn angle_violation(self, cosine: f64, sine: f64, degrees: f64) -> f64 {
+        self.violation(-shortest_turn(cosine, sine) - degrees.to_radians())
+    }
+
     fn violation(self, delta: f64) -> f64 {
         match self {
             Self::AtLeast => delta.min(0.0),
@@ -362,6 +376,8 @@ pub(super) enum Planar {
     Measure(Measure, MeasureTarget),
     Bound(BoundSubject, BoundDirection, MeasureTarget),
     Angle(Angle, AngleTarget),
+    AngleBound(Angle, BoundDirection, f64),
+    ContactAngleBound(Locus, Locus, PointRef, BoundDirection, f64),
     ContactAngle(Locus, Locus, PointRef, AngleTarget),
     Gap(Gap, f64),
     Refract(Refraction),
@@ -406,6 +422,38 @@ impl Planar {
                 Self::SweepBound(b, BoundDirection::AtMost, max),
                 Self::SweepBound(a, BoundDirection::AtLeast, min),
             ) => a == b && (min > max || *min == 0.0 && *max == 0.0),
+            (
+                Self::AngleBound(a, BoundDirection::AtLeast, min),
+                Self::AngleBound(b, BoundDirection::AtMost, max),
+            )
+            | (
+                Self::AngleBound(b, BoundDirection::AtMost, max),
+                Self::AngleBound(a, BoundDirection::AtLeast, min),
+            ) => a == b && min > max,
+            (
+                Self::ContactAngleBound(a, b, p, BoundDirection::AtLeast, min),
+                Self::ContactAngleBound(c, d, q, BoundDirection::AtMost, max),
+            )
+            | (
+                Self::ContactAngleBound(c, d, q, BoundDirection::AtMost, max),
+                Self::ContactAngleBound(a, b, p, BoundDirection::AtLeast, min),
+            ) => a == c && b == d && p == q && min > max,
+            (
+                Self::Angle(a, AngleTarget::Degrees(target)),
+                Self::AngleBound(b, direction, limit),
+            )
+            | (
+                Self::AngleBound(b, direction, limit),
+                Self::Angle(a, AngleTarget::Degrees(target)),
+            ) => a == b && direction.excludes_angle(*target, *limit),
+            (
+                Self::ContactAngle(a, b, p, AngleTarget::Degrees(target)),
+                Self::ContactAngleBound(c, d, q, direction, limit),
+            )
+            | (
+                Self::ContactAngleBound(c, d, q, direction, limit),
+                Self::ContactAngle(a, b, p, AngleTarget::Degrees(target)),
+            ) => a == c && b == d && p == q && direction.excludes_angle(*target, *limit),
             (Self::Measure(a, p), Self::Measure(b, q)) => {
                 let sizes = constant_size(*a, *p).zip(constant_size(*b, *q));
                 sizes.is_some_and(|((a, p), (b, q))| a == b && p != q)
@@ -492,26 +540,21 @@ impl Planar {
                 let (cos, sin) = state.angle(*angle);
                 state.angle_residual(cos, sin, *target)
             }
+            Self::AngleBound(angle, direction, target) => {
+                let (cosine, sine) = state.angle(*angle);
+                return Residuals::equalities(ResidualValues::new())
+                    .with_bounds([direction.angle_violation(cosine, sine, *target)]);
+            }
             Self::ContactAngle(a, b, p, target) => {
-                let p = point(*p);
-                let a_tangent = state.tangent_direction(*a, p);
-                let b_tangent = state.tangent_direction(*b, p);
-                let mut rows = state.angle_residual(
-                    a_tangent.dot(b_tangent),
-                    a_tangent.cross(b_tangent),
-                    *target,
-                );
-                let a_rows = state.incidence(p, *a);
-                let b_rows = state.incidence(p, *b);
-                rows.extend_from_slice(a_rows.equalities_slice());
-                rows.extend_from_slice(b_rows.equalities_slice());
-                return Residuals::equalities(rows).with_bounds(
-                    a_rows
-                        .bounds_slice()
-                        .iter()
-                        .chain(b_rows.bounds_slice())
-                        .copied(),
-                );
+                return state.contact_angle(*a, *b, point(*p), |cosine, sine| {
+                    Residuals::equalities(state.angle_residual(cosine, sine, *target))
+                });
+            }
+            Self::ContactAngleBound(a, b, p, direction, target) => {
+                return state.contact_angle(*a, *b, point(*p), |cosine, sine| {
+                    Residuals::equalities(ResidualValues::new())
+                        .with_bounds([direction.angle_violation(cosine, sine, *target)])
+                });
             }
             Self::Gap(gap, value) => return state.gap_residual(*gap, value / state.scale, None),
             Self::Refract(refraction) => return refraction.residual(state),
@@ -935,6 +978,31 @@ impl Evaluation<'_> {
     fn measure_target(&self, target: MeasureTarget) -> f64 {
         target.factor * target.measure.map_or(0.0, |rhs| self.measure(rhs))
             + target.offset / self.scale
+    }
+
+    fn contact_angle(
+        &self,
+        first: Locus,
+        second: Locus,
+        position: Position,
+        angular: impl FnOnce(f64, f64) -> Residuals,
+    ) -> Residuals {
+        let a = self.tangent_direction(first, position);
+        let b = self.tangent_direction(second, position);
+        let angular = angular(a.dot(b), a.cross(b));
+        let first = self.incidence(position, first);
+        let second = self.incidence(position, second);
+        let mut equalities = ResidualValues::from_slice(angular.equalities_slice());
+        equalities.extend_from_slice(first.equalities_slice());
+        equalities.extend_from_slice(second.equalities_slice());
+        Residuals::equalities(equalities).with_bounds(
+            first
+                .bounds_slice()
+                .iter()
+                .chain(second.bounds_slice())
+                .chain(angular.bounds_slice())
+                .copied(),
+        )
     }
 
     fn gap_residual(&self, gap: Gap, target: f64, direction: Option<BoundDirection>) -> Residuals {

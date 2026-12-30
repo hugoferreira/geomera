@@ -249,6 +249,11 @@ satisfy either side. Use a signed perpendicular distance bound to require
 strict clearance, or bound a signed projection to order two points along
 a direction. [Clearance and bounds example](../examples/clearance-bounds.geom)
 
+Bearing and contact-angle bounds use the signed shortest turn in degrees,
+with clockwise positive and opposite headings reported as +180°. A contact
+angle bound still places the named point on both operands. For example,
+`angle Rail Ramp at Joint >= -45` limits the turn at the joint.
+
 Arc sweep bounds use signed clockwise degrees. For example,
 `Cap.sweep >= -300` and `Cap.sweep <= -240` select a counterclockwise
 major arc. Use `before P Q on Cap` to put both points on the bounded

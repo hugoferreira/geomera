@@ -1102,6 +1102,21 @@ fn contradiction(sketch: &Sketch, vertices: &[usize]) -> Option<Diagnostic> {
                 "sweep bound leaves no sweep with magnitude less than 360 degrees",
             ));
         }
+        if let Relation::Planar(
+            Planar::AngleBound(_, direction, value)
+            | Planar::ContactAngleBound(_, _, _, direction, value),
+        ) = current.relation
+            && match direction {
+                planar::BoundDirection::AtLeast => value > 180.0,
+                planar::BoundDirection::AtMost => value <= -180.0,
+            }
+        {
+            return Some(diagnostic(
+                "inconsistent",
+                Some(current.line),
+                "angle bound leaves no signed shortest turn between -180 and 180 degrees",
+            ));
+        }
         if let Relation::Planar(Planar::ArcBefore(a, b, _)) = current.relation
             && vertices[a.slot(sketch)] == vertices[b.slot(sketch)]
         {

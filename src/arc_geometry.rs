@@ -1,5 +1,5 @@
 use super::{Geometry, Position, SolvedArc};
-use std::f64::consts::TAU;
+use std::f64::consts::{PI, TAU};
 
 impl SolvedArc {
     /// Start bearing in radians, measured counterclockwise from the positive X axis.
@@ -38,4 +38,12 @@ pub(crate) fn outside_sweep(from: Position, radial: Position, sweep: f64) -> f64
 pub(crate) fn directed_tangent(radial: Position, direction: f64) -> Position {
     let radial = radial.unit();
     Position::new(-radial.y, radial.x).scaled(direction)
+}
+
+pub(crate) fn shortest_turn(cosine: f64, sine: f64) -> f64 {
+    if sine.abs() < 1e-9 {
+        if cosine < 0.0 { -PI } else { 0.0 }
+    } else {
+        sine.atan2(cosine)
+    }
 }

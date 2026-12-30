@@ -325,18 +325,23 @@ fn planar_operands(planar: &Planar, push: &mut impl FnMut(Option<Entity>)) -> Co
                 _ => Kind::Distance,
             }
         }
-        P::Angle(_, target) | P::ContactAngle(_, _, _, target) => {
-            let angle = match *planar {
-                P::Angle(angle, _) => angle,
-                P::ContactAngle(from, to, point, _) => {
+        P::Angle(..) | P::ContactAngle(..) | P::AngleBound(..) | P::ContactAngleBound(..) => {
+            let (angle, target) = match *planar {
+                P::Angle(angle, target) => (angle, Some(target)),
+                P::AngleBound(angle, _, _) => (angle, None),
+                P::ContactAngle(from, to, point, target) => {
                     push(point_entity(point));
-                    Angle { from, to }
+                    (Angle { from, to }, Some(target))
+                }
+                P::ContactAngleBound(from, to, point, _, _) => {
+                    push(point_entity(point));
+                    (Angle { from, to }, None)
                 }
                 _ => unreachable!(),
             };
             for direction in std::iter::once(angle).chain(match target {
-                AngleTarget::Angle(angle) => Some(angle),
-                AngleTarget::Degrees(_) => None,
+                Some(AngleTarget::Angle(angle)) => Some(angle),
+                _ => None,
             }) {
                 measured_entities(DimensionMeasure::Angular(AngularMeasure::Angle(direction)))
                     .into_iter()

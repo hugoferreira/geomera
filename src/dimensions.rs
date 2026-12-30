@@ -1,6 +1,8 @@
 //! Shared graphical layout for sketch dimensions in y-up drawing coordinates.
 
-use crate::arc_geometry::{angle_travel, directed_tangent, outside_sweep, point_on_circle};
+use crate::arc_geometry::{
+    angle_travel, directed_tangent, outside_sweep, point_on_circle, shortest_turn,
+};
 use crate::planar::{Angle, AngleTarget, Locus, Measure, MeasureTarget, Measurements, PointRef};
 use crate::{
     Bounds, Diagnostic, Geometry, Planar, Position, Relation, SourceEntity, diagnostic, view_bounds,
@@ -789,14 +791,6 @@ enum AngularSource {
 
 fn directed_sweep(a: Position, b: Position) -> f64 {
     shortest_turn(a.dot(b), a.cross(b))
-}
-
-fn shortest_turn(cosine: f64, sine: f64) -> f64 {
-    if sine.abs() < 1e-9 {
-        if cosine < 0.0 { -PI } else { 0.0 }
-    } else {
-        sine.atan2(cosine)
-    }
 }
 
 pub(crate) fn angular_value(geometry: &Geometry, measure: AngularMeasure) -> Option<f64> {

@@ -1045,6 +1045,17 @@ impl OperandReader<'_> {
         direction: BoundDirection,
         rhs: &[Token<'_>],
     ) -> Result<Relation, Diagnostic> {
+        if matches!(lhs.first(), Some(Word(K::Angle))) {
+            let degrees = self.scalar(rhs, QuantityKind::Angle)?;
+            let relation = match self.angular_measure(lhs)? {
+                AngularMeasure::Angle(angle) => Planar::AngleBound(angle, direction, degrees),
+                AngularMeasure::Contact(a, b, point) => {
+                    Planar::ContactAngleBound(a, b, point, direction, degrees)
+                }
+                AngularMeasure::Sweep(_) => unreachable!("angle statements have directed operands"),
+            };
+            return Ok(Relation::Planar(relation));
+        }
         if let [token] = lhs
             && let Some((name, Property::Sweep)) = Property::split(token.text())
         {

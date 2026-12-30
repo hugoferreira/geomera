@@ -816,3 +816,46 @@ fn a_disabled_guide_does_not_infer_an_arc_center() {
     .unwrap_err();
     assert!(error.message.contains("around CENTER"), "{error}");
 }
+
+#[rstest]
+#[case("angle Rail Slope >= -50 deg", true)]
+#[case("angle Rail Slope <= -40 deg", true)]
+#[case("angle Rail Slope <= -50 deg", false)]
+#[case("angle Rail Slope at A >= -50 deg", true)]
+#[case("angle Rail Slope at A >= -40 deg", false)]
+#[case("angle Rail Slope at B <= 30 deg", false)]
+fn angle_bounds_respect_signed_direction_and_contact(
+    #[case] constraint: &str,
+    #[case] feasible: bool,
+) {
+    let source = format!(
+        "sketch angle_range
+    point A, B, C
+    line Rail = A -- B
+    line Slope = A -- C
+    constrain
+        A = origin
+        B = (10, 0)
+        C = (5, 5)
+        {constraint}"
+    );
+    let report = solve_body(&source);
+    assert_eq!(report.status.is_feasible(), feasible, "{report:?}");
+}
+
+#[rstest]
+#[case("angle Rail >= 181")]
+#[case("angle Rail <= -180")]
+#[case("angle Rail >= 30\n        angle Rail <= 20")]
+#[case("angle Rail = -180\n        angle Rail <= 0")]
+fn impossible_shortest_turn_ranges_are_inconsistent(#[case] bounds: &str) {
+    let report = solve_body(&format!(
+        "sketch impossible_turn
+    point A, B
+    line Rail = A -- B
+    constrain
+        {bounds}"
+    ));
+    assert_eq!(report.status, SolveStatus::Inconsistent);
+    assert!(report.diagnostics[0].line.is_some());
+}

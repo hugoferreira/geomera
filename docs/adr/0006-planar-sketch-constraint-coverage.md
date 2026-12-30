@@ -16,8 +16,8 @@ contact, signed offsets, and internal and external circle branches.
 reuse coordinates and circle dimensions to describe an absolute or reference pose.
 The second milestone implements [circular arcs](../language.md#entities)
 with signed sweeps, bounded incidence and contact, dimensions, and connected
-profiles. Arc point references resolve to named points. Conics, splines, and
-the later constraint modes remain open.
+profiles. Arc point references resolve to named points. The conic and spline
+entity work remains open.
 
 Named parameters now supply [driving dimensions](../language.md#named-parameters).
 They resolve forward references and check units before lowering targets to the
@@ -29,8 +29,8 @@ analytic line, arc, and circle geometry.
 [Bounds](../language.md#bounds) compare linear measurements and gaps with
 lower or upper targets. A pair of rows sets a range. Signed bounds express
 half-plane clearance and projected ordering without adding equality rank.
-Signed sweep bounds and strict order on a bounded arc select admissible
-arc configurations.
+Bearing, contact-angle, and signed sweep bounds constrain angular ranges.
+Strict order on a bounded arc selects admissible arc configurations.
 [Disabled constraints](../language.md#disabled-constraints) retain their typed
 operands and source links while leaving solver dependencies inactive. The
 editor's point context menu can lock mobile axes at their solved position
@@ -80,7 +80,7 @@ constraint ranks feasible configurations.
 
 ### Points, lines, and circles
 
-| Missing or partial constraint | Geomera coverage and proposed meaning |
+| Baseline gap | Coverage defined by this ADR |
 | --- | --- |
 | Point coincidence | A shared name connects segments, and a circle center can reference a point. Add equality of positions for distinct points, including endpoint and center references. Define how explicit coincidence joins profiles while preserving the original identities in the IR. |
 | Incidence on an axis, line, or circle | Add point-on-axis, point-on-supporting-line, point-on-segment, and point-on-circle. Support a point at the intersection of two entities by applying incidence twice. |
@@ -104,7 +104,7 @@ Circular arcs add endpoints, a center, a radius, and a signed sweep. A
 point on an arc must satisfy the chosen arc interval when the operand
 denotes the bounded arc. Arc length measures the curve rather than the chord.
 
-| Missing constraint | Required coverage |
+| Baseline gap | Coverage defined by this ADR |
 | --- | --- |
 | Arc incidence and midpoint | Constrain a point to the arc or to its halfway point along the sweep. Support coincidence of arc endpoints with other point references. |
 | Arc dimensions | Drive radius, diameter, sweep angle, and arc length. Chord length follows from endpoint distance. |
@@ -123,7 +123,7 @@ preserving stable references. Scope these as geometry operations over
 existing relations. Hand-authored segments and tangent arcs remain
 available.
 
-A taper can already be shaped by fixing or relating its flank angle and
+Taper measurement is deferred. A taper can already be shaped by fixing or relating its flank angle and
 axial span. A reusable taper ratio needs a unitless measurement derived
 from the signed change in full diameter over axial run. Specify the
 axis, ordered stations, and behavior for zero axial run. Define driving
@@ -143,6 +143,36 @@ placement problem for [ADR 0010](0010-graphical-dimensions.md#mechanical-section
 | Spline control and continuity | Pin control points, expose rational spline weights and eligible knot parameters, and define endpoint position and tangent continuity. Consider curvature continuity where the curve type exposes a well-defined curvature. |
 | Refraction | [Straight-interface refraction](../language.md#refraction) uses Snell’s law, a shared contact, and an outgoing-to-incoming index ratio. The interface can be bounded or supporting. |
 
+#### Acceptance fixtures for advanced curves
+
+Use the following dimensioned cases to implement and verify the curve
+families. Their numeric values specify expected behavior for future tests.
+Start with full and bounded ellipses, then use the same branch and endpoint
+rules for the other conics. Verify a polynomial cubic before allowing
+general rational weights and knots.
+
+| Sketch | Required behavior |
+| --- | --- |
+| Oblique bore | A closed ellipse with semi-axes 4 and 2 has area `8π`. A concentric circular hole of radius 1 leaves `7π` of material. A hatch through the center along the major axis clips to `[-4,-1]` and `[1,4]` in local coordinates. A quarter ellipse closed by the axes has area `2π`. The opposite major-axis endpoint is on the supporting ellipse and outside the quarter arc. |
+| Reflector section | The parabola `y = x²/4` has focus `(0,1)` and directrix `y = -1`. Its trim from `x = -2` to `x = 2`, closed by the chord at `y = 1`, has area `8/3`. The point `(3,9/4)` is on the support and outside the trim. |
+| Hyperbolic section | The positive branch `(3 cosh t, 2 sinh t)`, trimmed between `y = -2` and `y = 2`, has foci `(±√13,0)`. Closing it with the vertical chord gives area `6(√2 − asinh 1)`. The negative vertex `(-3,0)` belongs to the other branch, including when using the positive branch’s support. |
+| Smooth transition | Cubic controls `(0,0), (2,4), (4,2), (6,0)` give midpoint parameter position `(3,2.25)` and tangent slope `-1/4`. A closing chord gives area 9. At a successive segment, verify that collinear tangents of unequal magnitude satisfy geometric tangency and fail first-derivative continuity. |
+| Rational quarter circle | Degree-2 controls `(2,0), (2,2), (0,2)`, weights `1, √2/2, 1`, and clamped knots `0,0,0,1,1,1` give `(√2,√2)` at the half parameter. Closing with the axes gives area `π` and perimeter `4 + π`. Inserting a knot at the half parameter must preserve the curve. |
+
+Keep finite trims and named branches in the IR. Supporting operands extend
+the selected conic branch, while unbounded supports are excluded from
+drawing and topology. Budget solver parameters for incidence and contact,
+including their bounded domains, and normalize rational weights to remove
+the common-scale ambiguity. Distinguish positional, tangent, derivative,
+and curvature continuity. Exercise reversed intervals, zero derivatives,
+tangent intersections, and singular or invalid parameter sets.
+
+A curve milestone includes typed operands and source ranges, feasible branch
+and rank tests, mixed-profile connectivity and clipping, native preview
+picking, and CAD JSON. Render with native primitives where representable.
+When a renderer requires approximation, make the error tolerance explicit
+and keep the authored curve in CAD sketch JSON.
+
 ### Constraint modes and Geomera extensions
 
 These gaps affect how constraints or measurements are applied. Most do not
@@ -151,11 +181,11 @@ need new geometry types.
 | Missing capability | Required coverage |
 | --- | --- |
 | Named driving dimensions and expressions | Named parameters provide unit-checked scalar expressions and cycle diagnostics. During parsing, resolved values become constraint targets so the solver can identify which constraints changed after a parameter edit. |
-| Reference dimensions | Display selected solved measurements with the existing dimension rows. Named reference values and drafting presentation of reference status remain open. |
-| Disabled constraints and drag locks | Preserve an explicitly disabled constraint without adding it to the solve. Model SolveSpace's lock-where-dragged workflow separately from a literal coordinate lock when Geomera supports direct manipulation. |
-| Upper bounds and ranges | Expand beyond minimum line length to upper and two-sided bounds on dimensions. Keep hard feasibility distinct from preferences. |
-| Sidedness, directional order, and clearance | Add branch conditions such as left/right of a directed line, clockwise/counterclockwise order, and minimum separation. Consider containment and non-overlap for profiles once bounded profile predicates are supported. |
-| Profile measurements | Consider area and perimeter as reference dimensions before allowing them to drive geometry. |
+| Reference dimensions | Named reference values follow the selected solution. A named graphical dimension renders in parentheses and is read-only. |
+| Disabled constraints and drag locks | Disabled rows retain typed source records and are excluded from solving. The editor can write a hard position constraint for mobile axes from a solved point. |
+| Upper bounds and ranges | Two ordinary comparison rows define a range for a supported linear, gap, or angular measurement. |
+| Sidedness, directional order, and clearance | Use half-planes, signed projection bounds, arc order, and gap bounds. Profile containment and non-overlap require separate bounded-profile predicates. |
+| Profile measurements | Net area and total boundary length are available as read-only reference measurements. |
 
 The last three rows extend the CAD comparison. Helper tools such as
 automatic snapping, profile editing operations, dimension visibility,
@@ -197,5 +227,9 @@ The [CLI and MCP tests](../../tests/interfaces.rs) solve and export a
 closed profile, and CAD sketch JSON relations. See the
 [solver guide](../solver.md#topology) for profile construction rules.
 
-Verify that a reference dimension leaves feasibility and degrees of freedom
-unchanged when reference dimensions are implemented.
+[Reference measurement tests](../../tests/reference_measurements.rs) cover
+read-only source links, measurements on alternative branches, profile
+metrics, and refresh after a preview edit. [Profile tests](../../tests/arc_topology.rs)
+cover analytic measurements of mixed line and arc boundaries.
+[Refraction tests](../../tests/refraction.rs) cover Snell’s law, contact
+identity, bounded interfaces, and rejected transmission.
