@@ -412,6 +412,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn split_pane_frames_share_vertical_bounds_and_corners() {
+        let ctx = egui::Context::default();
+        let mut editor = Editor::new(geomera::BRACKET.into(), None, &ctx);
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1000.0, 620.0),
+                )),
+                ..Default::default()
+            },
+            |ui| editor.show_workspace(ui),
+        );
+        output.textures_delta.clear();
+        let mut frames = output.shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Rect(frame)
+                if frame.stroke.width > 0.0
+                    && frame.rect.width() > 200.0
+                    && frame.rect.height() > 300.0 =>
+            {
+                Some(frame)
+            }
+            _ => None,
+        });
+        let source = frames.next().expect("source frame");
+        let preview = frames.next().expect("preview frame");
+        assert!(source.rect.right() < preview.rect.left());
+        assert_eq!(source.rect.y_range(), preview.rect.y_range());
+        assert_eq!(source.corner_radius, preview.corner_radius);
+        assert!(frames.next().is_none());
+    }
+
+    #[test]
     fn save_shortcut_works_with_the_source_pane_hidden() {
         use std::io::Write;
         let file = std::env::temp_dir().join(format!(

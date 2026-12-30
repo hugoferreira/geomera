@@ -282,7 +282,7 @@ pub(super) fn paint(
         };
         painter.rect_filled(
             glyph,
-            4.0,
+            tokens.radius.widget,
             if selected || active {
                 tokens.surface.hover
             } else {
@@ -291,7 +291,7 @@ pub(super) fn paint(
         );
         painter.rect_stroke(
             glyph,
-            4.0,
+            tokens.radius.widget,
             Stroke::new(
                 1.0,
                 if active {

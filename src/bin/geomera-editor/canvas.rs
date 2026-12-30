@@ -2,7 +2,10 @@ use crate::{
     constraint_overlay::{self, Overlay},
     links::CanvasSelection,
 };
-use eframe::egui::{self, Align2, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2};
+use eframe::egui::{
+    self, Align2, CornerRadius, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2,
+};
+use egui_pop_core::kit::{Kit, State};
 use egui_pop_core::theme::Tokens;
 use geomera::{
     DimensionDrawing, DimensionId, Geometry, LineStyle, Position, SolvedArc, SourceEntity,
@@ -94,8 +97,11 @@ impl View {
         let tokens = Tokens::of(ui.ctx());
         let rect = response.rect;
         let background = tokens.surface.sunken;
-        painter.rect_filled(rect, 8.0, background);
-        let drawing = painter.with_clip_rect(rect.shrink(1.0));
+        let frame = Kit::of(ui.ctx())
+            .editor_frame
+            .frame(State::REST, ui.ctx().pixels_per_point());
+        painter.rect_filled(rect, frame.corner_radius, background);
+        let drawing = painter.with_clip_rect(rect.shrink(frame.stroke.width));
         if let Some(geometry) = geometry {
             let transform = Transform::fit(rect, geometry, self.zoom, self.pan);
             let spacing = draw_grid(&drawing, rect, &transform, &tokens, self.grid);
@@ -210,6 +216,7 @@ impl View {
                     &legend,
                     tokens.text.muted,
                     background,
+                    tokens.radius.widget,
                 );
             }
             if let Some(pointer) = pointer {
@@ -227,6 +234,7 @@ impl View {
                     &coordinates,
                     tokens.text.muted,
                     background,
+                    tokens.radius.widget,
                 );
             }
         } else {
@@ -238,12 +246,7 @@ impl View {
                 tokens.text.muted,
             );
         }
-        painter.rect_stroke(
-            rect,
-            8.0,
-            Stroke::new(1.0, tokens.border.default),
-            StrokeKind::Inside,
-        );
+        painter.rect_stroke(rect, frame.corner_radius, frame.stroke, StrokeKind::Inside);
         picked
     }
 }
@@ -352,6 +355,7 @@ fn draw_grid(
             "X",
             tokens.status.danger,
             background,
+            tokens.radius.widget,
         );
     }
     if rect.x_range().contains(origin.x) {
@@ -363,6 +367,7 @@ fn draw_grid(
             "Y",
             tokens.status.success,
             background,
+            tokens.radius.widget,
         );
     }
     Some(spacing)
@@ -521,6 +526,7 @@ fn draw_dimensions(
             &drawing.label,
             text,
             background,
+            tokens.radius.widget,
         );
     }
 }
@@ -697,6 +703,7 @@ fn draw_selection(
                     &point.name,
                     color,
                     tokens.surface.sunken,
+                    tokens.radius.widget,
                 );
             }
         }
@@ -736,10 +743,15 @@ fn draw_label(
     text: &str,
     color: egui::Color32,
     background: egui::Color32,
+    radius: f32,
 ) {
     let label = painter.layout_no_wrap(text.into(), FontId::monospace(12.0), color);
     let text_rect = align.anchor_size(position, label.size());
-    painter.rect_filled(text_rect.expand2(Vec2::new(4.0, 2.0)), 3.0, background);
+    painter.rect_filled(
+        text_rect.expand2(Vec2::new(4.0, 2.0)),
+        CornerRadius::from(radius),
+        background,
+    );
     painter.galley(text_rect.min, label, color);
 }
 

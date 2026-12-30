@@ -67,7 +67,7 @@ fn study_toolbar(ui: &mut Ui, tokens: &Tokens) {
     egui::Frame::new()
         .fill(tokens.surface.panel)
         .inner_margin(egui::Margin::symmetric(10, 8))
-        .corner_radius(5.0)
+        .corner_radius(tokens.radius.widget)
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label("Branch 1 / 4");
@@ -94,7 +94,7 @@ fn specimen(ui: &mut Ui, tokens: &Tokens, icon: Icon, name: &str, marker: bool) 
     const CELL: f32 = 126.0;
     let (response, painter) = ui.allocate_painter(Vec2::new(CELL, 69.0), egui::Sense::hover());
     let bounds = response.rect.shrink(3.0);
-    painter.rect_filled(bounds, 5.0, tokens.surface.sunken);
+    painter.rect_filled(bounds, tokens.radius.widget, tokens.surface.sunken);
     for (index, size) in [Icon::TOOL_SIZE, Icon::TOOL_SIZE * 2.0]
         .into_iter()
         .enumerate()
@@ -103,7 +103,7 @@ fn specimen(ui: &mut Ui, tokens: &Tokens, icon: Icon, name: &str, marker: bool) 
         let grid = Rect::from_center_size(center, Vec2::splat(size + 5.0));
         painter.rect_stroke(
             grid,
-            3.0,
+            tokens.radius.widget,
             Stroke::new(1.0, tokens.border.default),
             StrokeKind::Inside,
         );
