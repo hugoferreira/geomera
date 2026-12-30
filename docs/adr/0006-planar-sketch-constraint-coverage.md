@@ -95,6 +95,27 @@ denotes the bounded arc. Arc length measures the curve rather than the chord.
 | Arc contact | Tangency and prescribed contact angle at a shared endpoint or named point for arc–line, arc–circle, and arc–arc pairs. Distinguish inside and outside contact, and test that the contact belongs to the intended sweep. |
 | Arc alignment and gap | Apply concentricity, symmetry, fixed geometry, and edge distance to arcs. Distinguish a bounded arc from its supporting circle when selecting candidate contacts. |
 
+### Mechanical section geometry
+
+A manually authored stepped section and end view can use the existing
+lines, arcs, circles, point symmetry, and tangent constraints. Repeated
+end-view details and symmetric section features would be more concise
+with reusable mirrored or rotated geometry groups. A derived fillet or
+chamfer would create and trim the relevant boundary segments while
+preserving stable references. Scope these as geometry operations over
+existing relations. Hand-authored segments and tangent arcs remain
+available.
+
+A taper can already be shaped by fixing or relating its flank angle and
+axial span. A reusable taper ratio needs a unitless measurement derived
+from the signed change in full diameter over axial run. Specify the
+axis, ordered stations, and behavior for zero axial run. Define driving
+semantics with named, unit-checked expressions if the same measurement
+later controls the sketch. An included groove angle can be constrained
+with two line directions, using contact when the flanks meet at a named
+point. A drawn interior angle spanning separated flank extensions is a
+placement problem for [ADR 0010](0010-graphical-dimensions.md#mechanical-section-notation).
+
 ### Conics, splines, and specialized relations
 
 | Missing constraint | Required coverage |
@@ -113,7 +134,7 @@ need new geometry types.
 | Missing capability | Required coverage |
 | --- | --- |
 | Named driving dimensions and expressions | Reuse a dimension through names and unit-checked scalar expressions. Define evaluation order and cycle diagnostics. Support ratios and differences through typed expressions where they can be lowered without changing the meaning. |
-| Reference dimensions | Name or display selected measurements such as length, signed distance, angle, and radius from a solved sketch. Current render options label computed lengths and diameters globally. |
+| Reference dimensions | Display selected solved measurements with the existing dimension rows. Named reference values and drafting presentation of reference status remain open. |
 | Disabled constraints and drag locks | Preserve an explicitly disabled constraint without adding it to the solve. Model SolveSpace's lock-where-dragged workflow separately from a literal coordinate lock when Geomera supports direct manipulation. |
 | Upper bounds and ranges | Expand beyond minimum line length to upper and two-sided bounds on dimensions. Keep hard feasibility distinct from preferences. |
 | Sidedness, directional order, and clearance | Add branch conditions such as left/right of a directed line, clockwise/counterclockwise order, and minimum separation. Consider containment and non-overlap for profiles once bounded profile predicates are supported. |

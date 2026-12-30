@@ -87,6 +87,27 @@ determines feasible branches, degrees of freedom, and geometry.
 [Dimension modes](0006-planar-sketch-constraint-coverage.md#constraint-modes-and-geomera-extensions) ·
 [Direct edits](0007-linked-source-and-canvas-editing.md#direct-edits)
 
+### Mechanical section notation
+
+The reference section uses diameter spans across a centerline, a ratio
+leader on a tapered surface, a parenthesized reference angle, a groove
+angle above the opening, and aligned axial dimension chains. Add these
+presentation forms over typed measurement references.
+
+| Required notation | Proposed coverage |
+| --- | --- |
+| Diameter across a section | Reference the opposite edges or stations of the same circular feature in the section and show their projected width as a `Ø` span with extension lines. Preserve the existing circle and arc diameter leaders. |
+| Taper ratio | Attach a leader and taper symbol to a flank. Format the typed change in full diameter over axial run as a ratio such as `1:9.98`. Compute the value from geometry. [Taper measurement](0006-planar-sketch-constraint-coverage.md#mechanical-section-geometry) |
+| Parenthesized reference value | Allow an explicit reference presentation such as `(2.87°)`. Support specified precision and trailing zeroes per label while keeping the underlying value and units. |
+| Included groove angle | Choose the rays that bound the physical opening, including extensions of separated flanks. Place the arc on the chosen interior side and retain the existing signed direction semantics for ordinary angle rows. |
+| Axial chain and overall dimensions | Allow shared baselines and explicit offsets for chained spans and place overall spans on their own lanes. Keep the ordering and alignment stable in fixed-scale exports. |
+
+Keep geometry, value formatting, and placement as distinct fields. Continue
+to derive labels by default and add syntax only for choices that the
+renderer cannot infer. Verify the new forms in one section view before
+reusing them across coordinated views.
+[Drawing views and drafting strokes](0003-profile-topology-and-cad-exchange.md#drawing-views-and-drafting-strokes)
+
 ### Placement and rendering
 
 Share a library layout pass that consumes solved anchors, annotation intent,

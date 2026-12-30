@@ -13,6 +13,10 @@
    [ADR 0007](adr/0007-linked-source-and-canvas-editing.md) for linked
    selection and direct geometry editing in the desktop editor, and
    [ADR 0010](adr/0010-graphical-dimensions.md) for graphical dimensions.
+5. Verify clipped [section hatching](adr/0011-section-hatching.md) on a
+   manually authored section. Use the same reference to exercise
+   [mechanical dimension notation](adr/0010-graphical-dimensions.md#mechanical-section-notation)
+   before adding [coordinated views](adr/0003-profile-topology-and-cad-exchange.md#drawing-views-and-drafting-strokes).
 
 See [ADR 0002](adr/0002-sampled-constraint-solver.md) for the current solver
 boundary and backend alternatives, and [ADR 0003](adr/0003-profile-topology-and-cad-exchange.md)
