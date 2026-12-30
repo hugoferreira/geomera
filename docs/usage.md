@@ -105,6 +105,10 @@ its name in **Source**. Point handles take priority over strokes. Click again
 to cycle through overlapping entities. Select an entity name or an endpoint
 reference in a declaration to highlight its geometry.
 
+When dimensions do not fit in the preview, the canvas counts the hidden
+annotations. Automatic linear dimensions can move to the other side of
+their span. Explicit sides stay fixed. Exports use drawing-space layout.
+
 ## MCP server
 
 Build `geomera` and configure your MCP client to start it with `mcp` as the

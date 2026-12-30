@@ -5,8 +5,9 @@
 Proposed.
 
 Automatic and selective linear dimensions and radial leaders use shared
-layout in the editor, SVG, and DXF. Angular graphics, fixed offsets,
-viewport-aware overflow handling, and driving-dimension links remain pending.
+layout in the editor, SVG, and DXF. The preview retries automatic linear
+dimensions on the other side of the span and reports hidden labels.
+Angular graphics, fixed offsets, and driving-dimension links remain pending.
 
 ## Context
 

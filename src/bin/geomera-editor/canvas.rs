@@ -83,7 +83,7 @@ impl View {
         if let Some(geometry) = geometry {
             let transform = Transform::fit(rect, geometry, self.zoom, self.pan);
             let spacing = draw_grid(&drawing, rect, &transform, &tokens, self.grid);
-            draw_geometry(&drawing, geometry, &transform, &tokens);
+            let hidden_dimensions = draw_geometry(&drawing, geometry, &transform, &tokens);
             if let Some(selection) = selection {
                 draw_selection(&drawing, geometry, &transform, &tokens, selection);
             }
@@ -106,8 +106,22 @@ impl View {
                     }
                 }
             }
-            if let Some(spacing) = spacing {
-                let legend = format!("Grid {} {}", readable_number(spacing), geometry.units);
+            let grid_legend = spacing
+                .map(|spacing| format!("Grid {} {}", readable_number(spacing), geometry.units));
+            let dimension_notice = (hidden_dimensions > 0).then(|| {
+                let noun = if hidden_dimensions == 1 {
+                    "dimension"
+                } else {
+                    "dimensions"
+                };
+                format!("{hidden_dimensions} {noun} hidden")
+            });
+            let legend = grid_legend
+                .into_iter()
+                .chain(dimension_notice)
+                .collect::<Vec<_>>()
+                .join(" · ");
+            if !legend.is_empty() {
                 draw_label(
                     &drawing,
                     rect.left_bottom() + Vec2::new(12.0, -12.0),
@@ -273,7 +287,12 @@ fn draw_grid(
     Some(spacing)
 }
 
-fn draw_geometry(painter: &Painter, geometry: &Geometry, transform: &Transform, tokens: &Tokens) {
+fn draw_geometry(
+    painter: &Painter,
+    geometry: &Geometry,
+    transform: &Transform,
+    tokens: &Tokens,
+) -> usize {
     let outline = Stroke::new(2.0, tokens.accent.default);
     let guide = Stroke::new(1.25, tokens.text.muted);
     let stroke = |construction| if construction { guide } else { outline };
@@ -352,14 +371,26 @@ fn draw_geometry(painter: &Painter, geometry: &Geometry, transform: &Transform, 
         }
     }
     let dimension = tokens.color("gold.9").unwrap_or(tokens.text.strong);
-    let layout = geomera::dimension_drawings(geometry, 12.0 / transform.scale, |label| {
-        let galley = painter.layout_no_wrap(label.into(), FontId::monospace(12.0), dimension);
-        let size = galley.size() + Vec2::new(8.0, 4.0);
-        (
-            f64::from(size.x) / transform.scale,
-            f64::from(size.y) / transform.scale,
-        )
-    });
+    let clip = painter.clip_rect();
+    let mut label_area = clip.shrink(8.0);
+    label_area.max.y -= 24.0;
+    let to_bounds = |rect: Rect| geomera::Bounds {
+        min: transform.to_world(rect.left_bottom()),
+        max: transform.to_world(rect.right_top()),
+    };
+    let viewport = geomera::DimensionViewport {
+        canvas: to_bounds(clip),
+        labels: to_bounds(label_area),
+    };
+    let (layout, hidden) =
+        geomera::preview_dimension_drawings(geometry, 12.0 / transform.scale, viewport, |label| {
+            let galley = painter.layout_no_wrap(label.into(), FontId::monospace(12.0), dimension);
+            let size = galley.size() + Vec2::new(8.0, 4.0);
+            (
+                f64::from(size.x) / transform.scale,
+                f64::from(size.y) / transform.scale,
+            )
+        });
     for drawing in &layout {
         for stroke in &drawing.strokes {
             painter.line_segment(
@@ -378,6 +409,7 @@ fn draw_geometry(painter: &Painter, geometry: &Geometry, transform: &Transform, 
             tokens.surface.sunken,
         );
     }
+    hidden
 }
 
 fn arc_screen_points(geometry: &Geometry, arc: &SolvedArc, transform: &Transform) -> Vec<Pos2> {
