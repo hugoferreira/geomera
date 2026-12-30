@@ -147,7 +147,7 @@ impl Editor {
     }
 
     fn copy_menu(&mut self, ui: &mut Ui, tokens: &Tokens) {
-        let export_ready = !self.busy() && self.geometry().is_some();
+        let export_ready = !self.busy() && self.current_geometry().is_some();
         let feedback = self
             .workspace
             .copied
@@ -163,7 +163,7 @@ impl Editor {
             ui.separator();
             let svg = ui.add_enabled(export_ready, egui::Button::new("Copy drawing as SVG"));
             let dxf = ui.add_enabled(export_ready, egui::Button::new("Copy drawing as DXF"));
-            if let Some(geometry) = self.geometry() {
+            if let Some(geometry) = self.current_geometry() {
                 if svg.clicked() {
                     ui.ctx().copy_text(geomera::render_svg(geometry));
                     ui.close();
@@ -348,8 +348,13 @@ impl Editor {
 
     fn solve_status(&self, ui: &mut Ui, tokens: &Tokens) {
         let preview = self.status_preview();
+        let showing_last =
+            self.drag.is_none() && self.geometry().is_some() && self.current_geometry().is_none();
         if preview.is_none() && self.busy() {
             ui.label("Solving…");
+            if showing_last {
+                ui.weak("Last solved drawing");
+            }
             return;
         }
         let report = match preview {
@@ -357,6 +362,9 @@ impl Editor {
             Some(Err(diagnostic)) => {
                 ui.label(RichText::new("Source error").color(tokens.status.danger))
                     .on_hover_text(diagnostic.to_string());
+                if showing_last {
+                    ui.weak("Last solved drawing");
+                }
                 return;
             }
             None => return,
@@ -368,6 +376,9 @@ impl Editor {
             SolveStatus::Unresolved => ("Unresolved", tokens.status.danger),
         };
         ui.label(RichText::new(label).strong().color(color));
+        if showing_last {
+            ui.weak("Last solved drawing");
+        }
         if let Some(degrees) = report.degrees_of_freedom {
             ui.label(format!("{degrees} DoF"))
                 .on_hover_text("Degrees of freedom");

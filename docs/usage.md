@@ -86,7 +86,11 @@ file and enables **Save** when the source changes. Use Ctrl+S, or Command+S
 on macOS, to save from either pane. If a file changed on disk, the editor keeps
 the source in memory and shows the conflict in **Diagnostics**.
 
-Editing the source updates the preview in the background. On a narrow window,
+Editing the source updates the preview in the background. While a solve is
+pending, or while the source has no solution, the canvas keeps the last
+solved drawing visible. The status bar shows the current solve or diagnostics.
+Canvas edits and drawing exports become available when the current source
+solves again. On a narrow window,
 switch between **Source** and **Preview** using the workspace tabs. On a wider
 window, drag the divider to resize the panes. Use Ctrl+F, or Command+F on macOS,
 to find text in **Source**, which also supports replace, undo, and folding by

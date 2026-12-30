@@ -66,9 +66,11 @@ no change to exported CAD sketch JSON.
   [Icon design system](0008-editor-icon-design-system.md)
 
 Source links use typed source identities, including for coincident points
-that share a profile vertex. When edits make the preview stale, it may
-remain visible with an updating indication. Start a canvas edit only when
-matching source ranges and feasible geometry are available.
+that share a profile vertex. Keep the last solved drawing visible while
+the source is being solved or has no feasible geometry. The status bar
+identifies the retained drawing and reports diagnostics for the current
+source. Canvas edits and drawing exports require matching source ranges
+and feasible geometry.
 
 ### Direct edits
 

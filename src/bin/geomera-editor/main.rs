@@ -6,6 +6,7 @@ mod icons;
 mod keyword_help;
 mod links;
 mod point_drag;
+mod preview;
 mod source_editor;
 mod workspace;
 
@@ -14,35 +15,9 @@ use egui_pop_core::theme::{self, ThemeSpec};
 use egui_pop_editors::markers::{Diagnostic as SourceDiagnostic, Severity};
 use egui_pop_editors::{EditorState, Signal};
 use geomera::{Diagnostic, Geometry, PreviewSolver, SolveReport, SourceEntity, SourceMap};
+use preview::{Preview, PreviewJob, PreviewRequest};
 use std::path::PathBuf;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-    mpsc::{self, Receiver, TryRecvError},
-};
-
-type Preview = Result<(Arc<SolveReport>, SourceMap), Diagnostic>;
-type CompletedPreview = (Option<Preview>, PreviewSolver);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PreviewRequest {
-    Source(u64),
-    Drag { id: u64, revision: u64 },
-}
-
-struct PreviewJob {
-    result: Receiver<CompletedPreview>,
-    obsolete: Arc<AtomicBool>,
-    request: PreviewRequest,
-}
-
-struct RepaintAfterPreview(egui::Context);
-
-impl Drop for RepaintAfterPreview {
-    fn drop(&mut self) {
-        self.0.request_repaint();
-    }
-}
+use std::sync::{Arc, mpsc::TryRecvError};
 
 struct DragPreview {
     edit: point_drag::PointDrag,
@@ -51,18 +26,13 @@ struct DragPreview {
     point: usize,
 }
 
-impl Drop for PreviewJob {
-    fn drop(&mut self) {
-        self.obsolete.store(true, Ordering::Relaxed);
-    }
-}
-
 struct Editor {
     source: EditorState,
     path: Option<PathBuf>,
     disk_source: String,
     file_error: Option<String>,
     preview: Option<(u64, Preview)>,
+    last_solved: Option<Arc<SolveReport>>,
     saved_revision: u64,
     pending: bool,
     worker: Option<PreviewJob>,
@@ -86,6 +56,7 @@ impl Editor {
             path,
             file_error: None,
             preview: None,
+            last_solved: None,
             pending: true,
             worker: None,
             preview_solver: PreviewSolver::default(),
@@ -152,37 +123,18 @@ impl Editor {
             })
         };
         if let Some((request, source)) = next {
-            let (send, receive) = mpsc::channel();
-            let ctx = ctx.clone();
-            let mut solver = std::mem::take(&mut self.preview_solver);
-            let obsolete = Arc::new(AtomicBool::new(false));
-            self.worker = Some(PreviewJob {
-                result: receive,
-                obsolete: Arc::clone(&obsolete),
+            self.worker = Some(PreviewJob::start(
                 request,
-            });
-            std::thread::spawn(move || {
-                let _repaint = RepaintAfterPreview(ctx);
-                // Drop the sender before waking the UI, including on panic.
-                let send = send;
-                let cancelled = || obsolete.load(Ordering::Relaxed);
-                let preview = match geomera::parse_with_source_map(&source) {
-                    Ok((sketch, map)) => solver
-                        .solve_until(sketch, cancelled)
-                        .map(|report| Ok((report, map))),
-                    Err(diagnostic) => Some(Err(diagnostic)),
-                };
-                let _ = send.send((preview, solver));
-            });
+                source,
+                std::mem::take(&mut self.preview_solver),
+                ctx.clone(),
+            ));
         }
     }
 
     fn accept_preview(&mut self, request: PreviewRequest, result: Preview) {
         match request {
             PreviewRequest::Source(revision) if revision == self.source.version() => {
-                self.branch = result
-                    .as_ref()
-                    .map_or(0, |(report, _)| self.branch.min(report.alternatives.len()));
                 self.publish_preview(revision, result);
             }
             PreviewRequest::Drag { id, revision } => {
@@ -200,6 +152,13 @@ impl Editor {
     }
 
     fn publish_preview(&mut self, revision: u64, preview: Preview) {
+        if revision == self.source.version()
+            && let Ok((report, _)) = &preview
+            && drawable_geometry(report, 0).is_some()
+        {
+            self.branch = self.branch.min(report.alternatives.len());
+            self.last_solved = Some(Arc::clone(report));
+        }
         self.preview = Some((revision, preview));
         self.update_source_diagnostics();
     }
@@ -252,7 +211,8 @@ impl Editor {
         if *revision != version {
             return None;
         }
-        preview.as_ref().ok().map(|(_, map)| map)
+        let (report, map) = preview.as_ref().ok()?;
+        drawable_geometry(report, 0).map(|_| map)
     }
 
     fn reveal_constraint(&self, line: usize) {
@@ -303,7 +263,15 @@ impl Editor {
     }
 
     fn geometry(&self) -> Option<&Geometry> {
-        self.current_report()?.branch_geometry(self.branch)
+        self.last_solved.as_ref()?.branch_geometry(self.branch)
+    }
+
+    fn current_geometry(&self) -> Option<&Geometry> {
+        let (revision, preview) = self.preview.as_ref()?;
+        if *revision != self.source.version() {
+            return None;
+        }
+        drawable_geometry(&preview.as_ref().ok()?.0, self.branch)
     }
 
     fn busy(&self) -> bool {
@@ -318,7 +286,7 @@ impl Editor {
 
     fn cancel_preview_job(&self, ctx: &egui::Context) {
         if let Some(worker) = &self.worker {
-            worker.obsolete.store(true, Ordering::Relaxed);
+            worker.cancel();
         }
         ctx.request_repaint();
     }
@@ -457,12 +425,9 @@ impl Editor {
             .as_ref()
             .and_then(|drag| drag.preview.as_ref()?.as_ref().ok())
             .and_then(|(report, _)| {
-                report.branch_geometry(self.branch.min(report.alternatives.len()))
+                drawable_geometry(report, self.branch.min(report.alternatives.len()))
             })
-            .or_else(|| {
-                let (_, preview) = self.preview.as_ref()?;
-                preview.as_ref().ok()?.0.branch_geometry(self.branch)
-            });
+            .or_else(|| self.last_solved.as_ref()?.branch_geometry(self.branch));
         if let Some(pick) = self.view.show(ui, geometry, &selection, source_map) {
             match pick {
                 canvas::Pick::Entity(entity) => self.reveal_entity(entity),
@@ -497,6 +462,12 @@ impl eframe::App for Editor {
             frame.set_traffic_lights_position(ui.ctx(), bar.y_range(), 12.0);
         }
     }
+}
+
+fn drawable_geometry(report: &SolveReport, branch: usize) -> Option<&Geometry> {
+    report
+        .branch_geometry(branch)
+        .filter(|geometry| !geometry.points.is_empty() || !geometry.circles.is_empty())
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -535,7 +506,51 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
     use std::io::Write;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    };
     use std::time::Duration;
+
+    #[test]
+    fn unavailable_geometry_keeps_the_last_selected_drawing_without_source_links() {
+        let ctx = egui::Context::default();
+        let mut editor = Editor::new(geomera::BRACKET.into(), None, &ctx);
+        let (sketch, map) = geomera::parse_with_source_map(geomera::BRACKET).unwrap();
+        editor.publish_preview(
+            editor.source.version(),
+            Ok((geomera::solve(&sketch).into(), map)),
+        );
+        editor.branch = 2;
+        let old = editor.geometry().unwrap().points[1].position;
+
+        for text in [
+            "",
+            "sketch empty\n",
+            "sketch broken\n    not-a-declaration\n",
+            "sketch inconsistent\n    point A\n    constrain\n        A = (0, 0)\n        A = (5, 0)\n",
+        ] {
+            let revision = editor.source.set_text(None, text, "test").unwrap();
+            let result = geomera::parse_with_source_map(text)
+                .map(|(sketch, map)| (geomera::solve(&sketch).into(), map));
+            editor.accept_preview(PreviewRequest::Source(revision), result);
+            assert_eq!(editor.geometry().unwrap().points[1].position, old, "{text}");
+            assert!(editor.current_geometry().is_none());
+            assert!(editor.current_source_map().is_none());
+            assert_eq!(editor.branch, 2);
+        }
+
+        let text = "sketch recovered\n    point A\n    constrain\n        A = (7, 0)\n";
+        let revision = editor.source.set_text(None, text, "test").unwrap();
+        let (sketch, map) = geomera::parse_with_source_map(text).unwrap();
+        editor.accept_preview(
+            PreviewRequest::Source(revision),
+            Ok((geomera::solve(&sketch).into(), map)),
+        );
+        assert_eq!(editor.current_geometry().unwrap().name, "recovered");
+        assert_eq!(editor.geometry().unwrap().name, "recovered");
+        assert_eq!(editor.branch, 0);
+    }
 
     #[test]
     fn pane_names_are_navigation_only_in_compact_windows() {
