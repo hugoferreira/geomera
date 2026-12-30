@@ -66,6 +66,7 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
 pub fn parse_with_source_map(source: &str) -> Result<(Sketch, SourceMap), Diagnostic> {
     let mut map = SourceMap::default();
     let sketch = parse_sketch(source, Some(&mut map))?;
+    map.map_ellipse_drag_axes(&sketch);
     Ok((sketch, map))
 }
 

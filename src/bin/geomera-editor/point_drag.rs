@@ -34,7 +34,8 @@ fn targets(map: &SourceMap, point: usize) -> [&[PointPositionTarget]; 2] {
 pub(super) fn editable_axes(map: &SourceMap, point: usize) -> [bool; 2] {
     let targets = targets(map, point);
     let placement = placement_axes(map, point);
-    [0, 1].map(|axis| literal(targets[axis]).is_some() || placement[axis])
+    let ellipse_axes = map.ellipse_drag_axes(point);
+    [0, 1].map(|axis| ellipse_axes[axis] && (literal(targets[axis]).is_some() || placement[axis]))
 }
 
 fn placement_axes(map: &SourceMap, point: usize) -> [bool; 2] {
@@ -221,7 +222,9 @@ impl PointDrag {
         start: Position,
         precision: Precision,
     ) -> Option<Self> {
-        let prefer_axes = placement_axes(map, point);
+        let available = editable_axes(map, point);
+        let placement = placement_axes(map, point);
+        let prefer_axes = [0, 1].map(|axis| available[axis] && placement[axis]);
         let preference = prefer_axes
             .contains(&true)
             .then(|| Preference::new(source, map, point, prefer_axes))
@@ -229,7 +232,11 @@ impl PointDrag {
         let mut coordinates = [Axis::X, Axis::Y]
             .into_iter()
             .zip(targets(map, point))
-            .filter_map(|(axis, targets)| {
+            .zip(available)
+            .filter_map(|((axis, targets), available)| {
+                if !available {
+                    return None;
+                }
                 let span = literal(targets)?;
                 let line = source.lines(span.line, span.line + 1);
                 let original = line.get(span.bytes.clone())?.to_owned();

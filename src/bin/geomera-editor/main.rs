@@ -113,6 +113,10 @@ impl Editor {
                 }
             }
         }
+        self.start_preview(ctx);
+    }
+
+    fn start_preview(&mut self, ctx: &egui::Context) {
         if self.worker.is_some() {
             return;
         }
@@ -438,8 +442,8 @@ impl Editor {
         } else if changed {
             drag.pending = true;
             let _ = drag.edit.draft.set_diagnostics(None, Vec::new());
-            // Let one solve finish and retain only the newest queued draft.
-            ctx.request_repaint();
+            // The canvas already painted the target. The worker will wake
+            // the next frame when solved geometry becomes available.
         }
     }
 
@@ -575,6 +579,8 @@ impl eframe::App for Editor {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.poll_preview(ui.ctx());
         let bar = self.show_workspace(ui);
+        // Input handled during the canvas pass can start its worker now.
+        self.start_preview(ui.ctx());
         if cfg!(target_os = "macos") {
             frame.set_traffic_lights_position(ui.ctx(), bar.y_range(), 12.0);
         }

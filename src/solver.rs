@@ -566,7 +566,7 @@ fn squared_norm(values: &[f64]) -> f64 {
 }
 
 impl Relation {
-    fn point_locks(&self) -> Vec<(PointRef, Position)> {
+    pub(crate) fn point_locks(&self) -> Vec<(PointRef, Position)> {
         match self {
             Self::Fix(index, position) => vec![(PointRef::Point(*index), *position)],
             Self::Planar(Planar::FixPoint(point, position)) => vec![(*point, *position)],

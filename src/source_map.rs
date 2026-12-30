@@ -1,5 +1,6 @@
 //! Source identities for consumers that present a sketch beside its solved geometry.
 
+use crate::curve_geometry::CurveDefinition;
 use crate::dimensions::{AngularMeasure, DimensionMeasure};
 use crate::planar::{Axis, Locus, Measure, PointRef};
 use crate::syntax::{self, Property, Symbol, Token};
@@ -95,6 +96,7 @@ pub struct SourceMap {
     dimensions: Vec<DimensionSource>,
     constraints: Vec<ConstraintSource>,
     point_positions: HashMap<usize, PointPositionSource>,
+    ellipse_drag_axes: HashMap<usize, [bool; 2]>,
     soft_origins: HashMap<usize, SourceSpan>,
     pub(crate) constraint_insertion: Option<ConstraintInsertion>,
     pub(crate) mobility: SketchMobility,
@@ -151,6 +153,58 @@ impl SourceMap {
     /// List source constraints in their original order.
     pub fn constraints(&self) -> &[ConstraintSource] {
         &self.constraints
+    }
+
+    /// Coordinate axes available to an ellipse tip whose perpendicular axis is fixed.
+    pub fn ellipse_drag_axes(&self, point: usize) -> [bool; 2] {
+        self.ellipse_drag_axes
+            .get(&point)
+            .copied()
+            .unwrap_or([true; 2])
+    }
+
+    pub(crate) fn map_ellipse_drag_axes(&mut self, sketch: &Sketch) {
+        let frames = sketch
+            .curves
+            .iter()
+            .filter_map(|curve| match curve.definition {
+                CurveDefinition::Ellipse {
+                    center,
+                    major,
+                    minor,
+                } => Some((center, major, minor)),
+                _ => None,
+            });
+        if frames.clone().next().is_none() {
+            return;
+        }
+        let locks: HashMap<_, _> = sketch
+            .active_constraints()
+            .filter(|constraint| !constraint.soft)
+            .flat_map(|constraint| constraint.relation.point_locks())
+            .filter_map(|(reference, position)| match reference {
+                PointRef::Point(point) => Some((point, position)),
+                _ => None,
+            })
+            .collect();
+        for (center, major, minor) in frames {
+            let Some(center) = locks.get(&center) else {
+                continue;
+            };
+            for (tip, other) in [(major, minor), (minor, major)] {
+                let Some(other) = locks.get(&other) else {
+                    continue;
+                };
+                let axes = [center.x == other.x, center.y == other.y];
+                // A fixed horizontal axis leaves vertical movement on the
+                // other tip, and vice versa. Oblique frames use the regular solve.
+                if axes[0] != axes[1] {
+                    let available = self.ellipse_drag_axes.entry(tip).or_insert([true; 2]);
+                    available[0] &= axes[0];
+                    available[1] &= axes[1];
+                }
+            }
+        }
     }
 
     /// Find a declared point's absolute coordinate targets by its entity index.
@@ -552,6 +606,18 @@ fn measured_entities(measure: DimensionMeasure) -> Vec<SourceEntity> {
 mod tests {
     use super::*;
     use crate::parse_with_source_map;
+
+    #[test]
+    fn ellipse_tip_drag_uses_a_hard_locked_axis_aligned_frame() {
+        let source = include_str!("../examples/elliptic-trim.geom");
+        let (_, map) = parse_with_source_map(source).unwrap();
+        assert_eq!(map.ellipse_drag_axes(2), [false, true]);
+        assert_eq!(map.ellipse_drag_axes(1), [true, false]);
+        for anchor in ["prefer A = (4, 0)", "A = (4, 1)"] {
+            let (_, map) = parse_with_source_map(&source.replace("A = (4, 0)", anchor)).unwrap();
+            assert_eq!(map.ellipse_drag_axes(2), [true, true]);
+        }
+    }
 
     #[test]
     fn point_coordinates_keep_literal_ranges_and_competing_absolute_targets() {

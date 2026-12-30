@@ -1692,7 +1692,8 @@ mod tests {
             )
         };
         frame(vec![egui::Event::PointerMoved(from), press(from)], None);
-        let output = frame(vec![egui::Event::PointerMoved(to)], None);
+        let pointer = to + Vec2::new(3.0, 0.0);
+        let output = frame(vec![egui::Event::PointerMoved(pointer)], None);
         assert!(output.shapes.iter().any(|item| {
             matches!(&item.shape, egui::Shape::Circle(circle) if circle.radius == 6.0 && circle.center.distance(to) < 0.1)
         }));

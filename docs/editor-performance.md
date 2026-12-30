@@ -239,3 +239,29 @@ The editor regression draws the target at point B's requested position in
 the elliptic-trim example with the solver held at the original geometry.
 Separate tests cover superseded drafts, cancellation, and release while the
 final solve is in flight.
+
+A native ARM64 macOS debug build replayed pointer events through eframe's
+`raw_input_hook` while dragging B in [Elliptic trim](../examples/elliptic-trim.geom).
+The probe timed each event until the first native WGPU present call for
+the frame containing the new ellipse and hatch strokes. This measures
+application input through surface presentation. Display scanout is outside
+the measurement.
+
+Three runs per version each used 20 vertical moves followed by four moves
+with three logical pixels of sideways offset. Curve and hatch painting
+took about 0.06 ms per updated frame. Most of the latency came from
+scheduling the solve and presenting its result. Starting the worker in the
+input frame removes a wait for another redraw. Constraining B's edit to
+the perpendicular axis, while the center and other tip are hard locked,
+keeps sideways pointer motion from invalidating the ellipse.
+
+| Native measurement | Before | After |
+| --- | ---: | ---: |
+| Input to present, median | 24.52 ms | 16.19 ms |
+| Input to present, 95th percentile | 33.21 ms | 40.59 ms |
+| Vertical moves presented within 16.67 ms | 0 / 60 | 53 / 60 |
+| Sideways-offset sequences | Stalled at first offset in all three runs | 12 / 12 redrawn, 15.56–16.70 ms |
+
+Tail latency remained variable across runs. The probe replayed input and
+observed real native rendering without relying on wall-clock timings of
+the desktop automation commands.
