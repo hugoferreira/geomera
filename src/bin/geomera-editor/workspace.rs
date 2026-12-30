@@ -272,18 +272,20 @@ impl Editor {
         if branch_count > 1 {
             let previous = self.branch;
             ui.add_enabled_ui(!self.busy(), |ui| {
-                egui::ComboBox::from_id_salt("branch")
-                    .width(96.0)
-                    .selected_text(format!("Branch {} / {branch_count}", self.branch + 1))
+                egui::ComboBox::from_id_salt("solution")
+                    .width(112.0)
+                    .selected_text(format!("Solution {} / {branch_count}", self.branch + 1))
                     .show_ui(ui, |ui| {
                         for branch in 0..branch_count {
                             ui.selectable_value(
                                 &mut self.branch,
                                 branch,
-                                format!("Branch {}", branch + 1),
+                                format!("Solution {}", branch + 1),
                             );
                         }
-                    });
+                    })
+                    .response
+                    .on_hover_text("The same constraints can allow several shapes or orientations. Choose which solution to display.");
             });
             if previous != self.branch {
                 self.update_source_diagnostics();

@@ -99,8 +99,9 @@ Use **Grid** in the top toolbar to show **Lines**, **Points**, or **Off**.
 editor session. At 0%, only the axes remain. The grid is anchored at the sketch
 origin. **Off** hides the grid and axes while
 keeping the pointer coordinates visible. Drag to pan, scroll to zoom around
-the pointer, or use the zoom controls and **Fit sketch to view**. A branch selector appears
-when alternatives are available. Use **Copy source or preview** in the top toolbar to copy
+the pointer, or use the zoom controls and **Fit sketch to view**. When the same constraints
+allow several configurations, the **Solution** selector switches between the ones the
+solver found. Use **Copy source or preview** in the top toolbar to copy
 the sketch source or the selected preview as SVG or DXF.
 
 Click a point or the stroke of a line, arc, or circle in **Preview** to select

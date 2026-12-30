@@ -23,7 +23,7 @@ drawing grid and 28 × 26 point toolbar targets.
 | Fit sketch | Frame corners around an outline. This separates fit from entering fullscreen or resetting zoom. | Tooltip names the affected sketch. |
 | Grid | Lines, a dot array, or a crossed grid. The visual state follows the chosen menu item. | Tooltip names the grid mode. |
 | Constraints | Sliders for visibility and filters. The active control uses the accent color. | The menu shows the active relation and strength filters. |
-| Branch | Text and a dropdown. A branching glyph communicates the concept, while the index and total communicate which solution is displayed. | Current index and total in text. |
+| Solution | The label and count show which valid configuration is displayed. | Current index and total in text. |
 | Copy and Save | Overlapping sheets and disk outlines. These stay together at the right end of the toolbar. | Copy confirmation and unsaved status in text. |
 
 The document title anchors the left end of the toolbar. Preview controls

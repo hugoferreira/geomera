@@ -70,7 +70,7 @@ fn study_toolbar(ui: &mut Ui, tokens: &Tokens) {
         .corner_radius(tokens.radius.widget)
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.label("Branch 1 / 4");
+                ui.label("Solution 1 / 4");
                 for (icon, label, selected) in [
                     (Icon::Constraints, "Constraints", true),
                     (Icon::GridLines, "Grid: Lines", false),

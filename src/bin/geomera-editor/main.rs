@@ -406,7 +406,7 @@ mod tests {
                 .any(|label| matches!(label.as_str(), "Source" | "Preview"))
         );
         assert!(wide.iter().any(|label| label == "100%"));
-        assert!(wide.iter().any(|label| label.starts_with("Branch ")));
+        assert!(wide.iter().any(|label| label.starts_with("Solution 1 / ")));
         let compact = labels_at(590.0);
         assert!(compact.iter().any(|label| label == "Source"));
         assert!(compact.iter().any(|label| label == "Preview"));
