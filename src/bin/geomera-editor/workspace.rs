@@ -198,26 +198,24 @@ impl Editor {
 
     fn workspace_pane(&mut self, ui: &mut Ui, tokens: &Tokens, pane: Pane, split: bool) {
         let mut active = pane;
-        ui.horizontal(|ui| {
-            ui.set_min_height(CONTROL_HEIGHT);
-            if split {
-                let title = match pane {
-                    Pane::Source => "Source",
-                    Pane::Preview => "Preview",
-                };
-                ui.label(RichText::new(title).strong().color(tokens.text.strong));
-            } else {
-                ui.selectable_value(&mut active, Pane::Source, "Source");
-                ui.selectable_value(&mut active, Pane::Preview, "Preview");
-                self.workspace.active_pane = active;
-            }
-            if active == Pane::Preview {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    self.preview_controls(ui, tokens);
-                });
-            }
-        });
-        ui.add_space(8.0);
+        if !split || pane == Pane::Preview {
+            ui.horizontal(|ui| {
+                ui.set_min_height(CONTROL_HEIGHT);
+                if split {
+                    ui.label(RichText::new("Preview").strong().color(tokens.text.strong));
+                } else {
+                    ui.selectable_value(&mut active, Pane::Source, "Source");
+                    ui.selectable_value(&mut active, Pane::Preview, "Preview");
+                    self.workspace.active_pane = active;
+                }
+                if active == Pane::Preview {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        self.preview_controls(ui, tokens);
+                    });
+                }
+            });
+            ui.add_space(8.0);
+        }
         match active {
             Pane::Source => self.source_panel(ui),
             Pane::Preview => self.preview_panel(ui),
