@@ -118,7 +118,13 @@ fn mcp_initializes_lists_tools_and_calls_them_over_stdio() {
     assert_eq!(responses.len(), 5);
     assert_eq!(responses[0]["id"], "init");
     assert_eq!(responses[0]["result"]["protocolVersion"], "2025-11-25");
-    assert_eq!(responses[1]["result"]["tools"][1]["name"], "export_sketch");
+    let tools = &responses[1]["result"]["tools"];
+    assert_eq!(tools[0]["name"], "solve_sketch");
+    assert_eq!(tools[1]["name"], "export_sketch");
+    assert_eq!(
+        tools[1]["inputSchema"]["properties"]["format"]["enum"],
+        json!(["svg", "dxf", "cad-json"])
+    );
     let solve: Value = serde_json::from_str(
         responses[2]["result"]["content"][0]["text"]
             .as_str()

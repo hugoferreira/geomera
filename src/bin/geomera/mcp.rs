@@ -36,6 +36,66 @@ pub fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> 
     }
 }
 
+enum Method {
+    Initialize,
+    Initialized,
+    Ping,
+    ListTools,
+    CallTool,
+    Unknown,
+}
+
+impl From<&str> for Method {
+    fn from(name: &str) -> Self {
+        match name {
+            "initialize" => Self::Initialize,
+            "notifications/initialized" => Self::Initialized,
+            "ping" => Self::Ping,
+            "tools/list" => Self::ListTools,
+            "tools/call" => Self::CallTool,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Tool {
+    #[value(name = "solve_sketch")]
+    SolveSketch,
+    #[value(name = "export_sketch")]
+    ExportSketch,
+}
+
+impl Tool {
+    fn describe(self) -> Value {
+        let mut properties = json!({ "source": { "type": "string" } });
+        let mut required = vec!["source"];
+        let description = match self {
+            Self::SolveSketch => {
+                "Solve Geomera source and return degrees of freedom, diagnostics and geometry."
+            }
+            Self::ExportSketch => {
+                properties["format"] =
+                    json!({ "type": "string", "enum": Format::value_variants() });
+                properties["branch"] = json!({ "type": "integer", "minimum": 0, "default": 0 });
+                required.push("format");
+                "Solve Geomera source and return an SVG, DXF or CAD sketch JSON artifact as text."
+            }
+        };
+        json!({
+            "name": self.to_possible_value().expect("discoverable tool").get_name(),
+            "description": description,
+            "inputSchema": {
+                "type": "object",
+                "properties": properties,
+                "required": required,
+                "additionalProperties": false
+            },
+            "annotations": { "readOnlyHint": true, "openWorldHint": false }
+        })
+    }
+}
+
 enum Session {
     New,
     Initializing,
@@ -52,16 +112,16 @@ impl Session {
         {
             return Some(error(Value::Null, -32600, "Invalid Request"));
         }
-        let method = method.unwrap_or_default();
+        let method = Method::from(method.unwrap_or_default());
         let params = &request["params"];
         match (method, id) {
-            ("notifications/initialized", None) if matches!(self, Self::Initializing) => {
+            (Method::Initialized, None) if matches!(self, Self::Initializing) => {
                 *self = Self::Ready;
                 None
             }
             (_, None) => None,
-            ("ping", Some(id)) => Some(result(id, json!({}))),
-            ("initialize", Some(id)) if matches!(self, Self::New) => {
+            (Method::Ping, Some(id)) => Some(result(id, json!({}))),
+            (Method::Initialize, Some(id)) if matches!(self, Self::New) => {
                 let Some(version) = params["protocolVersion"].as_str() else {
                     return Some(error(id.clone(), -32602, "Expected protocolVersion"));
                 };
@@ -92,38 +152,11 @@ impl Session {
             (_, Some(id)) if !matches!(self, Self::Ready) => {
                 Some(error(id.clone(), -32002, "Server is not initialized"))
             }
-            ("tools/list", Some(id)) => Some(result(
+            (Method::ListTools, Some(id)) => Some(result(
                 id,
-                json!({"tools": [
-                    {
-                        "name": "solve_sketch",
-                        "description": "Solve Geomera source and return degrees of freedom, diagnostics and geometry.",
-                        "inputSchema": {
-                            "type": "object",
-                            "properties": {"source": {"type": "string"}},
-                            "required": ["source"],
-                            "additionalProperties": false
-                        },
-                        "annotations": {"readOnlyHint": true, "openWorldHint": false}
-                    },
-                    {
-                        "name": "export_sketch",
-                        "description": "Solve Geomera source and return an SVG, DXF or CAD sketch JSON artifact as text.",
-                        "inputSchema": {
-                            "type": "object",
-                            "properties": {
-                                "source": {"type": "string"},
-                                "format": {"type": "string", "enum": ["svg", "dxf", "cad-json"]},
-                                "branch": {"type": "integer", "minimum": 0, "default": 0}
-                            },
-                            "required": ["source", "format"],
-                            "additionalProperties": false
-                        },
-                        "annotations": {"readOnlyHint": true, "openWorldHint": false}
-                    }
-                ]}),
+                json!({ "tools": Tool::value_variants().iter().copied().map(Tool::describe).collect::<Vec<_>>() }),
             )),
-            ("tools/call", Some(id)) => Some(call(id, params)),
+            (Method::CallTool, Some(id)) => Some(call(id, params)),
             (_, Some(id)) => Some(error(id.clone(), -32601, "Method not found")),
         }
     }
@@ -145,17 +178,22 @@ struct ExportInput {
 }
 
 fn call(id: &Value, params: &Value) -> Value {
+    let Some(tool) = params["name"]
+        .as_str()
+        .and_then(|name| Tool::from_str(name, false).ok())
+    else {
+        return error(id.clone(), -32602, "Unknown tool");
+    };
     let arguments = params["arguments"].clone();
-    let (source, export) = match params["name"].as_str() {
-        Some("solve_sketch") => match serde_json::from_value::<SolveInput>(arguments) {
+    let (source, export) = match tool {
+        Tool::SolveSketch => match serde_json::from_value::<SolveInput>(arguments) {
             Ok(input) => (input.source, None),
             Err(detail) => return error(id.clone(), -32602, &detail.to_string()),
         },
-        Some("export_sketch") => match serde_json::from_value::<ExportInput>(arguments) {
+        Tool::ExportSketch => match serde_json::from_value::<ExportInput>(arguments) {
             Ok(input) => (input.source, Some((input.format, input.branch))),
             Err(detail) => return error(id.clone(), -32602, &detail.to_string()),
         },
-        _ => return error(id.clone(), -32602, "Unknown tool"),
     };
     let sketch = match geomera::parse(&source) {
         Ok(sketch) => sketch,

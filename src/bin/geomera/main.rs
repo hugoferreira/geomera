@@ -43,7 +43,7 @@ enum Command {
     Mcp,
 }
 
-#[derive(Clone, Copy, ValueEnum, serde::Deserialize)]
+#[derive(Clone, Copy, ValueEnum, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum Format {
     Svg,
