@@ -1,5 +1,6 @@
 //! Typed operands and residuals for planar sketch relations.
 use super::*;
+use crate::solver::Residuals;
 use std::cell::RefCell;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -214,37 +215,6 @@ pub(super) enum Planar {
 }
 
 impl Planar {
-    pub(super) fn equality_rows(&self, total: usize) -> usize {
-        match self {
-            Self::On(_, Locus::Segment(_)) => 1,
-            Self::ContactAngle(a, b, _, _) => {
-                total
-                    - 2 * usize::from(matches!(a, Locus::Segment(_)))
-                    - 2 * usize::from(matches!(b, Locus::Segment(_)))
-            }
-            Self::Gap(
-                Gap::LineCircle {
-                    side: Side::Left | Side::Right,
-                    ..
-                },
-                _,
-            )
-            | Self::Gap(
-                Gap::Circles {
-                    branch: CircleBranch::Internal,
-                    ..
-                },
-                _,
-            ) => total - 1,
-            Self::Tangent {
-                pair: Gap::LineCircle { .. },
-                bounded: true,
-                ..
-            } => total - 2,
-            _ => total,
-        }
-    }
-
     pub(super) fn dimension_scale(&self) -> Option<f64> {
         let value = match self {
             Self::Measure(_, target) => target.offset,
@@ -292,10 +262,10 @@ impl Planar {
         parameters.into_inner()
     }
 
-    pub(super) fn residual(&self, state: &Evaluation<'_>) -> Vec<f64> {
+    pub(super) fn residual(&self, state: &Evaluation<'_>) -> Residuals {
         let point = |reference| state.point(reference);
         let pair = |p: Position| vec![p.x, p.y];
-        match self {
+        let equalities = match self {
             Self::Measure(Measure::Distance(a, b), target)
                 if target.measure.is_none() && target.offset == 0.0 =>
             {
@@ -320,38 +290,39 @@ impl Planar {
                 );
                 let a_rows = state.incidence(p, *a);
                 let b_rows = state.incidence(p, *b);
-                rows.extend([a_rows[0], b_rows[0]]);
-                rows.extend(&a_rows[1..]);
-                rows.extend(&b_rows[1..]);
-                rows
+                rows.extend(a_rows.equalities_slice());
+                rows.extend(b_rows.equalities_slice());
+                return Residuals::equalities(rows).with_bounds(
+                    a_rows
+                        .bounds_slice()
+                        .iter()
+                        .chain(b_rows.bounds_slice())
+                        .copied(),
+                );
             }
             Self::Gap(gap, value) => {
                 let mut rows = state.gap(*gap);
-                match *gap {
+                let bound = match *gap {
                     Gap::LineCircle {
                         circle,
                         side: Side::Left | Side::Right,
                         ..
-                    } => {
-                        rows.push((rows[0] + state.radius(circle)).min(0.0));
-                    }
+                    } => Some((rows[0] + state.radius(circle)).min(0.0)),
                     Gap::Circles {
                         first,
                         second,
                         branch: CircleBranch::Internal,
-                    } => {
-                        rows.push((state.radius(first) - state.radius(second)).min(0.0));
-                    }
-                    _ => {}
-                }
+                    } => Some((state.radius(first) - state.radius(second)).min(0.0)),
+                    _ => None,
+                };
                 rows[0] -= value / state.scale;
-                rows
+                return Residuals::equalities(rows).with_bounds(bound);
             }
             Self::Tangent {
                 pair,
                 contact,
                 bounded,
-            } => state.tangent(*pair, *contact, *bounded),
+            } => return state.tangent(*pair, *contact, *bounded),
             Self::Fixed(pose) => {
                 let mut rows = state.radii_residual(pose);
                 for &(reference, target) in &pose.points {
@@ -366,7 +337,7 @@ impl Planar {
             Self::FixPoint(p, target) => pair(point(*p).minus(target.scaled(1.0 / state.scale))),
             Self::Coincident(a, b) => pair(point(*a).minus(point(*b))),
             Self::Midpoint(p, a, b) => pair(point(*p).minus(point(*a).midpoint(point(*b)))),
-            Self::On(p, locus) => state.incidence(point(*p), *locus),
+            Self::On(p, locus) => return state.incidence(point(*p), *locus),
             Self::CoordinateDifference(axis, a, b, value) => {
                 let delta = point(*b).minus(point(*a));
                 let component = match axis {
@@ -403,7 +374,8 @@ impl Planar {
                     .flat_map(|&(a, b)| pair(point(b).minus(reflect(point(a)))))
                     .collect()
             }
-        }
+        };
+        Residuals::equalities(equalities)
     }
 }
 
@@ -533,7 +505,7 @@ impl Evaluation<'_> {
         }
     }
 
-    fn tangent(&self, pair: Gap, contact: Option<PointRef>, bounded: bool) -> Vec<f64> {
+    fn tangent(&self, pair: Gap, contact: Option<PointRef>, bounded: bool) -> Residuals {
         let mut rows = self.gap(pair);
         match pair {
             Gap::LineCircle { line, circle, .. } => {
@@ -546,7 +518,8 @@ impl Evaluation<'_> {
                     rows.extend([delta.x, delta.y]);
                 }
                 if bounded {
-                    rows.extend([along.min(0.0), (along - edge.norm()).max(0.0)]);
+                    return Residuals::equalities(rows)
+                        .with_bounds([along.min(0.0), (along - edge.norm()).max(0.0)]);
                 }
             }
             Gap::Circles { first, second, .. } => {
@@ -561,11 +534,11 @@ impl Evaluation<'_> {
             }
             Gap::Lines { .. } => unreachable!("line-line tangency uses collinearity"),
         }
-        rows
+        Residuals::equalities(rows)
     }
 
-    fn incidence(&self, point: Position, locus: Locus) -> Vec<f64> {
-        match locus {
+    fn incidence(&self, point: Position, locus: Locus) -> Residuals {
+        let equalities = match locus {
             Locus::Circle(circle) => {
                 let center = self.point(PointRef::Center(circle));
                 vec![point.minus(center).norm() - self.radius(circle)]
@@ -576,17 +549,15 @@ impl Evaluation<'_> {
                 let direction = edge.unit();
                 let delta = point.minus(a);
                 let along = direction.dot(delta);
-                vec![
-                    direction.cross(delta),
-                    along.min(0.0),
-                    (along - edge.norm()).max(0.0),
-                ]
+                return Residuals::equalities(vec![direction.cross(delta)])
+                    .with_bounds([along.min(0.0), (along - edge.norm()).max(0.0)]);
             }
             _ => {
                 let (start, direction) = self.frame(locus);
                 vec![direction.cross(point.minus(start))]
             }
-        }
+        };
+        Residuals::equalities(equalities)
     }
 }
 

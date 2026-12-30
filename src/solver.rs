@@ -3,8 +3,43 @@ use planar::PointRef;
 
 const FEASIBILITY: f64 = 1e-9;
 
+/// Equality rows precede inequality violations in the same allocation.
+pub(super) struct Residuals {
+    values: Vec<f64>,
+    equality_count: usize,
+}
+
+impl Residuals {
+    pub(super) fn equalities(values: Vec<f64>) -> Self {
+        Self {
+            equality_count: values.len(),
+            values,
+        }
+    }
+
+    pub(super) fn with_bounds(mut self, bounds: impl IntoIterator<Item = f64>) -> Self {
+        self.values.extend(bounds);
+        self
+    }
+
+    pub(super) fn equalities_slice(&self) -> &[f64] {
+        &self.values[..self.equality_count]
+    }
+
+    pub(super) fn bounds_slice(&self) -> &[f64] {
+        &self.values[self.equality_count..]
+    }
+}
+
+struct Metrics {
+    hard_max: f64,
+    soft_cost: f64,
+    cost: f64,
+}
+
 struct Graph<'a> {
     sketch: &'a Sketch,
+    point_vertices: &'a [usize],
     scale: f64,
     edges: Vec<Edge<'a>>,
 }
@@ -15,7 +50,7 @@ struct Edge<'a> {
 }
 
 impl<'a> Graph<'a> {
-    fn new(sketch: &'a Sketch) -> Self {
+    fn new(sketch: &'a Sketch, vertices: &'a [usize]) -> Self {
         let mut dimensions: Vec<_> = sketch
             .constraints
             .iter()
@@ -72,12 +107,13 @@ impl<'a> Graph<'a> {
             .collect();
         Self {
             sketch,
+            point_vertices: &vertices[..sketch.points.len()],
             scale,
             edges,
         }
     }
 
-    fn residual(&self, relation: &Relation, x: &[f64]) -> Vec<f64> {
+    fn residual(&self, relation: &Relation, x: &[f64]) -> Residuals {
         let point = |index| position(x, 2 * index);
         let line = |index: usize| {
             let line = &self.sketch.lines[index];
@@ -85,12 +121,14 @@ impl<'a> Graph<'a> {
         };
         let circle = |index| position(x, self.sketch.circle_offset(index));
         let pair = |position: Position| vec![position.x, position.y];
-        match *relation {
-            Relation::Planar(ref relation) => relation.residual(&planar::Evaluation {
-                sketch: self.sketch,
-                scale: self.scale,
-                read: &|index| x[index],
-            }),
+        let equalities = match *relation {
+            Relation::Planar(ref relation) => {
+                return relation.residual(&planar::Evaluation {
+                    sketch: self.sketch,
+                    scale: self.scale,
+                    read: &|index| x[index],
+                });
+            }
             Relation::Fix(index, target) => pair(
                 point(index).minus(Position::new(target.x / self.scale, target.y / self.scale)),
             ),
@@ -112,9 +150,13 @@ impl<'a> Graph<'a> {
             }
             Relation::MinLength(index, size) => {
                 let gap = line(index).norm() - size / self.scale;
-                vec![gap.min(0.0)]
+                return Residuals {
+                    values: vec![gap.min(0.0)],
+                    equality_count: 0,
+                };
             }
-        }
+        };
+        Residuals::equalities(equalities)
     }
 
     fn linearize(&self, x: &[f64], soft_weight: f64) -> (Vec<f64>, Vec<Vec<f64>>) {
@@ -129,21 +171,33 @@ impl<'a> Graph<'a> {
             if weight == 0.0 {
                 continue;
             }
-            let (residual, jacobian) = self.differentiate(edge, x);
-            residuals.extend(residual.into_iter().map(|value| value * weight));
-            rows.extend(
-                jacobian
-                    .into_iter()
-                    .map(|row| row.into_iter().map(|value| value * weight).collect()),
-            );
+            let (residual, mut jacobian) = self.differentiate(edge, x, false);
+            residuals.extend(residual.values.into_iter().map(|value| value * weight));
+            for value in jacobian.iter_mut().flatten() {
+                *value *= weight;
+            }
+            rows.extend(jacobian);
         }
         (residuals, rows)
     }
 
-    fn differentiate(&self, edge: &Edge<'_>, x: &[f64]) -> (Vec<f64>, Vec<Vec<f64>>) {
+    fn differentiate(
+        &self,
+        edge: &Edge<'_>,
+        x: &[f64],
+        equalities_only: bool,
+    ) -> (Residuals, Vec<Vec<f64>>) {
         let relation = &edge.constraint.relation;
         let residual = self.residual(relation, x);
-        let mut rows = vec![vec![0.0; x.len()]; residual.len()];
+        let row_count = if equalities_only {
+            residual.equality_count
+        } else {
+            residual.values.len()
+        };
+        if row_count == 0 {
+            return (residual, Vec::new());
+        }
+        let mut rows = vec![vec![0.0; x.len()]; row_count];
         let mut probe = x.to_vec();
         for &index in &edge.parameters {
             let step = (x[index].abs() * 1e-12).max(1e-6);
@@ -152,19 +206,19 @@ impl<'a> Graph<'a> {
             probe[index] = x[index] - step;
             let minus = self.residual(relation, &probe);
             probe[index] = x[index];
-            for ((row, plus), minus) in rows.iter_mut().zip(plus).zip(minus) {
+            for ((row, plus), minus) in rows.iter_mut().zip(plus.values).zip(minus.values) {
                 row[index] = (plus - minus) / (2.0 * step);
             }
         }
         (residual, rows)
     }
 
-    fn metrics(&self, x: &[f64], soft_weight: f64) -> (f64, f64, f64) {
+    fn metrics(&self, x: &[f64], soft_weight: f64) -> Metrics {
         let mut hard = 0.0_f64;
         let mut hard_cost = 0.0;
         let mut soft_cost = 0.0;
         for edge in &self.edges {
-            let residuals = self.residual(&edge.constraint.relation, x);
+            let residuals = self.residual(&edge.constraint.relation, x).values;
             if edge.constraint.soft {
                 soft_cost += squared_norm(&residuals);
             } else {
@@ -176,7 +230,11 @@ impl<'a> Graph<'a> {
                 hard_cost += squared_norm(&residuals);
             }
         }
-        (hard, soft_cost, hard_cost + soft_weight.powi(2) * soft_cost)
+        Metrics {
+            hard_max: hard,
+            soft_cost,
+            cost: hard_cost + soft_weight.powi(2) * soft_cost,
+        }
     }
 
     fn valid_geometry(&self, x: &[f64]) -> bool {
@@ -252,16 +310,15 @@ impl<'a> Graph<'a> {
             profiles: Vec::new(),
             point_vertices: Vec::new(),
         };
-        let mut vertices = planar::coincident_vertices(sketch);
-        vertices.truncate(sketch.points.len());
-        let (profiles, diagnostics) = topology::profiles(&geometry, &vertices);
-        if vertices
+        let (profiles, diagnostics) = topology::profiles(&geometry, self.point_vertices);
+        if self
+            .point_vertices
             .iter()
             .copied()
             .enumerate()
             .any(|(point, vertex)| point != vertex)
         {
-            geometry.point_vertices = vertices;
+            geometry.point_vertices = self.point_vertices.to_vec();
         }
         geometry.profiles = profiles;
         (geometry, diagnostics)
@@ -351,7 +408,7 @@ fn improve(graph: &Graph<'_>, mut x: Vec<f64>, weight: f64, iterations: usize) -
     let mut damping: f64 = 1e-3;
     let mut metrics = graph.metrics(&x, weight);
     for _ in 0..iterations {
-        if (weight == 0.0 && metrics.0 <= FEASIBILITY / 8.0) || metrics.2 <= 1e-28 {
+        if (weight == 0.0 && metrics.hard_max <= FEASIBILITY / 8.0) || metrics.cost <= 1e-28 {
             break;
         }
         let (residuals, rows) = graph.linearize(&x, weight);
@@ -376,7 +433,7 @@ fn improve(graph: &Graph<'_>, mut x: Vec<f64>, weight: f64, iterations: usize) -
         };
         let candidate: Vec<_> = x.iter().zip(delta.iter()).map(|(a, b)| a + b).collect();
         let next = graph.metrics(&candidate, weight);
-        if next.2 < metrics.2 && candidate.iter().all(|value| value.is_finite()) {
+        if next.cost < metrics.cost && candidate.iter().all(|value| value.is_finite()) {
             x = candidate;
             metrics = next;
             damping = (damping / 4.0).max(1e-12);
@@ -429,13 +486,10 @@ fn rank(graph: &Graph<'_>, x: &[f64]) -> (usize, Vec<Diagnostic>) {
     let mut basis: Vec<Vec<f64>> = Vec::new();
     let mut diagnostics = Vec::new();
     for edge in graph.edges.iter().filter(|edge| !edge.constraint.soft) {
-        // Inequalities bound motion on one side and leave the local dimension intact.
-        if matches!(edge.constraint.relation, Relation::MinLength(..)) {
+        // Only the equality rows remove local degrees of freedom.
+        let (_, rows) = graph.differentiate(edge, x, true);
+        if rows.is_empty() {
             continue;
-        }
-        let (_, mut rows) = graph.differentiate(edge, x);
-        if let Relation::Planar(ref relation) = edge.constraint.relation {
-            rows.truncate(relation.equality_rows(rows.len()));
         }
         let previous = basis.len();
         for mut row in rows {
@@ -465,8 +519,7 @@ fn rank(graph: &Graph<'_>, x: &[f64]) -> (usize, Vec<Diagnostic>) {
     (basis.len(), diagnostics)
 }
 
-fn contradiction(sketch: &Sketch) -> Option<Diagnostic> {
-    let vertices = planar::coincident_vertices(sketch);
+fn contradiction(sketch: &Sketch, vertices: &[usize]) -> Option<Diagnostic> {
     for line in &sketch.lines {
         if vertices[line.start] == vertices[line.end] {
             return Some(diagnostic(
@@ -546,7 +599,8 @@ fn contradiction(sketch: &Sketch) -> Option<Diagnostic> {
 
 /// Solve and rank a small constraint graph, using deterministic initial samples.
 pub fn solve(sketch: &Sketch) -> SolveReport {
-    if let Some(conflict) = contradiction(sketch) {
+    let vertices = planar::coincident_vertices(sketch);
+    if let Some(conflict) = contradiction(sketch, &vertices) {
         return SolveReport {
             status: SolveStatus::Inconsistent,
             degrees_of_freedom: None,
@@ -556,29 +610,35 @@ pub fn solve(sketch: &Sketch) -> SolveReport {
             alternatives: Vec::new(),
         };
     }
-    let graph = Graph::new(sketch);
+    let graph = Graph::new(sketch, &vertices);
     let has_preferences = sketch.constraints.iter().any(|constraint| constraint.soft);
     let mut candidates: Vec<(Vec<f64>, f64)> = Vec::new();
     let mut best_trial = (f64::INFINITY, Vec::new());
     for attempt in 0..8 {
         let mut x = improve(&graph, seed(&graph, attempt), 0.0, 80);
+        let mut metrics = graph.metrics(&x, 0.0);
         if has_preferences {
             let mut preferred = x.clone();
             for weight in [0.2, 0.02, 0.002] {
                 preferred = improve(&graph, preferred, weight, 50);
             }
             preferred = improve(&graph, preferred, 0.0, 60);
-            let (residual, cost, _) = graph.metrics(&preferred, 0.0);
-            if residual <= FEASIBILITY
+            let preferred_metrics = graph.metrics(&preferred, 0.0);
+            if preferred_metrics.hard_max <= FEASIBILITY
                 && graph.valid_geometry(&preferred)
-                && (graph.metrics(&x, 0.0).0 > FEASIBILITY
+                && (metrics.hard_max > FEASIBILITY
                     || !graph.valid_geometry(&x)
-                    || cost < graph.metrics(&x, 0.0).1)
+                    || preferred_metrics.soft_cost < metrics.soft_cost)
             {
                 x = preferred;
+                metrics = preferred_metrics;
             }
         }
-        let (residual, cost, _) = graph.metrics(&x, 0.0);
+        let Metrics {
+            hard_max: residual,
+            soft_cost: cost,
+            ..
+        } = metrics;
         if residual < best_trial.0 {
             best_trial = (residual, x.clone());
         }
@@ -605,6 +665,7 @@ pub fn solve(sketch: &Sketch) -> SolveReport {
         for edge in graph.edges.iter().filter(|edge| !edge.constraint.soft) {
             let max = graph
                 .residual(&edge.constraint.relation, &best_trial.1)
+                .values
                 .into_iter()
                 .fold(0.0_f64, |max, value| max.max(value.abs()));
             if max > FEASIBILITY {
@@ -651,7 +712,7 @@ pub fn solve(sketch: &Sketch) -> SolveReport {
     SolveReport {
         status,
         degrees_of_freedom: Some(degrees),
-        max_residual: Some(graph.metrics(x, 0.0).0),
+        max_residual: Some(graph.metrics(x, 0.0).hard_max),
         diagnostics,
         geometry: Some(geometry),
         alternatives,

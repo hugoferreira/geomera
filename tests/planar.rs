@@ -312,6 +312,11 @@ fn line_tangency_chooses_a_side_and_checks_the_contact() {
         solve_body(&extended).geometry.unwrap().points[2].position.x,
         7.0,
     );
+
+    let endpoint = source.replace("H.center.x=2", "prefer H.center=(-5,3)");
+    let report = solve_body(&endpoint);
+    assert_eq!(report.degrees_of_freedom, Some(1));
+    near(report.geometry.unwrap().points[2].position.x, -5.0);
 }
 
 #[test]
