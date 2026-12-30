@@ -1,11 +1,14 @@
 use super::*;
+use std::cell::Cell;
 use std::collections::HashMap;
 
 /// Keeps the last solved document for incremental preview edits.
 #[derive(Default)]
 pub struct PreviewSolver {
     cached: Option<(Sketch, Arc<SolveReport>)>,
+    failed: Option<(Sketch, Arc<SolveReport>)>,
     point_mobility: Vec<[bool; 2]>,
+    current_feasible: bool,
 }
 
 impl PreviewSolver {
@@ -21,33 +24,65 @@ impl PreviewSolver {
         sketch: Sketch,
         cancelled: impl Fn() -> bool,
     ) -> Option<Arc<SolveReport>> {
-        if cancelled() {
-            return None;
-        }
-        let reused = self
-            .cached
-            .as_ref()
-            .and_then(|(previous, report)| reuse_report(report, previous, &sketch));
-        let (report, new_mobility) = if let Some(report) = reused {
-            (report, None)
-        } else {
-            let mut point_mobility = Vec::new();
-            let report = Arc::new(solve_until(&sketch, &cancelled, Some(&mut point_mobility))?);
-            (report, Some(point_mobility))
+        let stopped = Cell::new(false);
+        let cancelled = || {
+            if stopped.get() || cancelled() {
+                stopped.set(true);
+                return true;
+            }
+            false
         };
         if cancelled() {
             return None;
         }
-        if let Some(point_mobility) = new_mobility {
-            self.point_mobility = point_mobility;
+        let reused = self
+            .failed
+            .iter()
+            .chain(&self.cached)
+            .find_map(|(previous, report)| reuse_report(report, previous, &sketch));
+        let (report, new_mobility) = match reused {
+            Some(report) => (report, None),
+            None => {
+                let updated = self.cached.as_ref().and_then(|(previous, report)| {
+                    if previous.units == sketch.units && same_entity_slots(previous, &sketch) {
+                        incremental::refine(previous, &sketch, report, &cancelled)
+                    } else {
+                        None
+                    }
+                });
+                if let Some((report, mobility)) = updated {
+                    (Arc::new(report), Some(mobility))
+                } else {
+                    let mut point_mobility = Vec::new();
+                    let report =
+                        Arc::new(solve_until(&sketch, &cancelled, Some(&mut point_mobility))?);
+                    (report, Some(point_mobility))
+                }
+            }
+        };
+        if cancelled() {
+            return None;
         }
-        self.cached = Some((sketch, Arc::clone(&report)));
+        self.current_feasible = report.status.is_feasible();
+        if self.current_feasible {
+            if let Some(point_mobility) = new_mobility {
+                self.point_mobility = point_mobility;
+            }
+            self.cached = Some((sketch, Arc::clone(&report)));
+            self.failed = None;
+        } else {
+            self.failed = Some((sketch, Arc::clone(&report)));
+        }
         Some(report)
     }
 
     /// Attach local point mobility from the latest completed preview solve.
     pub fn populate_source_mobility(&self, map: &mut SourceMap) {
-        map.point_mobility.clone_from(&self.point_mobility);
+        if self.current_feasible {
+            map.point_mobility.clone_from(&self.point_mobility);
+        } else {
+            map.point_mobility.clear();
+        }
     }
 }
 
@@ -120,15 +155,11 @@ fn same_entity_metadata(a: &Sketch, b: &Sketch) -> bool {
 
 fn same_parameter_layout(a: &Sketch, b: &Sketch) -> bool {
     // Geometry indices must retain their roles. Check relation inputs separately.
-    a.units == b.units
-        && a.points.len() == b.points.len()
-        && a.circles.len() == b.circles.len()
-        && a.lines.len() == b.lines.len()
+    same_entity_counts(a, b)
         && a.lines
             .iter()
             .zip(&b.lines)
             .all(|(a, b)| (a.start, a.end) == (b.start, b.end))
-        && a.arcs.len() == b.arcs.len()
         && a.arcs
             .iter()
             .zip(&b.arcs)
@@ -136,19 +167,54 @@ fn same_parameter_layout(a: &Sketch, b: &Sketch) -> bool {
         && a.constraints.len() == b.constraints.len()
 }
 
-fn entity_names(sketch: &Sketch) -> impl Iterator<Item = (&str, usize)> {
-    // Counts and entity-kind order are checked by same_parameter_layout.
+fn same_entity_counts(a: &Sketch, b: &Sketch) -> bool {
+    a.units == b.units
+        && a.points.len() == b.points.len()
+        && a.circles.len() == b.circles.len()
+        && a.lines.len() == b.lines.len()
+        && a.arcs.len() == b.arcs.len()
+}
+
+fn entity_names(sketch: &Sketch) -> impl Iterator<Item = (&str, SourceEntity)> {
     sketch
         .points
         .iter()
-        .chain(&sketch.circles)
-        .chain(sketch.lines.iter().map(|line| &line.declaration))
-        .chain(sketch.arcs.iter().map(|arc| &arc.declaration))
         .enumerate()
-        .map(|(slot, declaration)| (declaration.name.as_str(), slot))
+        .map(|(index, point)| (point.name.as_str(), SourceEntity::Point(index)))
+        .chain(
+            sketch
+                .circles
+                .iter()
+                .enumerate()
+                .map(|(index, circle)| (circle.name.as_str(), SourceEntity::Circle(index))),
+        )
+        .chain(
+            sketch
+                .lines
+                .iter()
+                .enumerate()
+                .map(|(index, line)| (line.declaration.name.as_str(), SourceEntity::Line(index))),
+        )
+        .chain(
+            sketch
+                .arcs
+                .iter()
+                .enumerate()
+                .map(|(index, arc)| (arc.declaration.name.as_str(), SourceEntity::Arc(index))),
+        )
 }
 
 fn same_entity_slots(a: &Sketch, b: &Sketch) -> bool {
+    fn unchanged_prefix<T>(a: &[T], b: &[T], name: impl Fn(&T) -> &str) -> bool {
+        a.len() == b.len() || a.iter().zip(b).all(|(a, b)| name(a) == name(b))
+    }
+    if !unchanged_prefix(&a.points, &b.points, |point| &point.name)
+        || !unchanged_prefix(&a.circles, &b.circles, |circle| &circle.name)
+        || !unchanged_prefix(&a.lines, &b.lines, |line| &line.declaration.name)
+        || !unchanged_prefix(&a.arcs, &b.arcs, |arc| &arc.declaration.name)
+    {
+        return false;
+    }
     if entity_names(a).eq(entity_names(b)) {
         return true;
     }

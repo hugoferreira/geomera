@@ -1,0 +1,647 @@
+//! Refine connected parameters while preserving geometry outside the edit's dependency scope.
+use super::*;
+
+const BRANCH_LIMIT: usize = 8;
+const BRANCH_TOLERANCE: f64 = 1e-5;
+
+struct ParentSets(Vec<usize>);
+
+impl ParentSets {
+    fn root(&mut self, mut index: usize) -> usize {
+        while self.0[index] != index {
+            let parent = self.0[index];
+            self.0[index] = self.0[parent];
+            index = parent;
+        }
+        index
+    }
+
+    fn link(&mut self, parameters: &[usize]) {
+        let Some((&first, others)) = parameters.split_first() else {
+            return;
+        };
+        let root = self.root(first);
+        for &parameter in others {
+            let other = self.root(parameter);
+            self.0[other] = root;
+        }
+    }
+}
+
+struct Layout {
+    old_to_joint: Vec<usize>,
+    new_to_old: Vec<Option<usize>>,
+    joint_count: usize,
+}
+
+impl Layout {
+    fn new(old: &Sketch, new: &Sketch) -> Self {
+        let new_count = new.arc_offset(new.arcs.len());
+        let mut old_to_joint = vec![usize::MAX; old.arc_offset(old.arcs.len())];
+        let mut new_to_old = vec![None; new_count];
+        let mut bind = |old_start, new_start, count| {
+            for offset in 0..count {
+                let old = old_start + offset;
+                let new = new_start + offset;
+                old_to_joint[old] = new;
+                new_to_old[new] = Some(old);
+            }
+        };
+        bind(0, 0, 2 * old.points.len().min(new.points.len()));
+        bind(
+            old.circle_offset(0),
+            new.circle_offset(0),
+            3 * old.circles.len().min(new.circles.len()),
+        );
+        bind(
+            old.arc_offset(0),
+            new.arc_offset(0),
+            old.arcs.len().min(new.arcs.len()),
+        );
+        // Keep deleted indices in the union so old dependencies through a
+        // removed entity can still invalidate its surviving neighbors.
+        let mut joint_count = new_count;
+        for parameter in &mut old_to_joint {
+            if *parameter == usize::MAX {
+                *parameter = joint_count;
+                joint_count += 1;
+            }
+        }
+        Self {
+            old_to_joint,
+            new_to_old,
+            joint_count,
+        }
+    }
+}
+
+fn link_geometry(sets: &mut ParentSets, sketch: &Sketch, project: impl Fn(usize) -> usize) {
+    // Nondegeneracy checks can couple points even without an explicit relation.
+    for line in &sketch.lines {
+        let [a, b] = [line.start, line.end].map(|point| 2 * point);
+        sets.link(&[a, a + 1, b, b + 1].map(&project));
+    }
+}
+
+fn same_edge(a: &Edge<'_>, b: &Edge<'_>, layout: &Layout) -> bool {
+    a.constraint.soft == b.constraint.soft
+        && a.constraint.relation == b.constraint.relation
+        && a.parameters
+            .iter()
+            .map(|&i| layout.old_to_joint[i])
+            .eq(b.parameters.iter().copied())
+}
+
+// Use both graphs for invalidation: removing the edge that joined two
+// components makes both sides of the former dependency eligible to move.
+fn affected_parameters(old: &Graph<'_>, new: &Graph<'_>, layout: &Layout) -> Vec<bool> {
+    let sketch = new.sketch;
+    let count = layout.new_to_old.len();
+    let mut sets = ParentSets((0..layout.joint_count).collect());
+    let old_parameter = |i: usize| layout.old_to_joint[i];
+    link_geometry(&mut sets, old.sketch, old_parameter);
+    link_geometry(&mut sets, sketch, |i| i);
+    for edge in &old.edges {
+        let parameters: SmallVec<[usize; 8]> =
+            edge.parameters.iter().map(|&i| old_parameter(i)).collect();
+        sets.link(&parameters);
+    }
+    for edge in &new.edges {
+        sets.link(&edge.parameters);
+    }
+
+    let mut roots = vec![false; layout.joint_count];
+    let mut mark = |parameters: &[usize]| {
+        for &parameter in parameters {
+            roots[sets.root(parameter)] = true;
+        }
+    };
+    for (parameter, old) in layout.new_to_old.iter().enumerate() {
+        if old.is_none() {
+            mark(&[parameter]);
+        }
+    }
+
+    let mut matched = vec![false; old.edges.len()];
+    for (index, edge) in new.edges.iter().enumerate() {
+        let same_at_index = old
+            .edges
+            .get(index)
+            .is_some_and(|other| !matched[index] && same_edge(other, edge, layout));
+        let old_index = if same_at_index {
+            Some(index)
+        } else {
+            old.edges
+                .iter()
+                .enumerate()
+                .position(|(i, other)| !matched[i] && same_edge(other, edge, layout))
+        };
+        if let Some(old_index) = old_index {
+            matched[old_index] = true;
+        } else {
+            mark(&edge.parameters);
+        }
+        if old.scale != new.scale && edge.constraint.soft {
+            // A shared scale change can change the relative weight of unlike
+            // preferences even when their source statements are identical.
+            mark(&edge.parameters);
+        }
+    }
+    for (edge, matched) in old.edges.iter().zip(matched) {
+        if !matched {
+            let parameters: SmallVec<[usize; 8]> =
+                edge.parameters.iter().map(|&i| old_parameter(i)).collect();
+            mark(&parameters);
+        }
+    }
+
+    // An operand's stored entity index can stay the same while the entity's
+    // endpoint or center roles change, including orientation reversal.
+    for (old, new) in old.sketch.lines.iter().zip(&sketch.lines) {
+        if (old.start, old.end) != (new.start, new.end) {
+            for point in [old.start, old.end] {
+                mark(&point_pair(2 * point).map(old_parameter));
+            }
+            for point in [new.start, new.end] {
+                mark(&point_pair(2 * point));
+            }
+        }
+    }
+    for line in old.sketch.lines.iter().skip(sketch.lines.len()) {
+        for point in [line.start, line.end] {
+            mark(&point_pair(2 * point).map(old_parameter));
+        }
+    }
+    for line in sketch.lines.iter().skip(old.sketch.lines.len()) {
+        for point in [line.start, line.end] {
+            mark(&point_pair(2 * point));
+        }
+    }
+    for (index, (old, new)) in old.sketch.arcs.iter().zip(&sketch.arcs).enumerate() {
+        if (old.start, old.end, old.center) != (new.start, new.end, new.center) {
+            for point in [old.start, old.end, old.center] {
+                mark(&point_pair(2 * point).map(old_parameter));
+            }
+            for point in [new.start, new.end, new.center] {
+                mark(&point_pair(2 * point));
+            }
+            mark(&[sketch.arc_offset(index)]);
+        }
+    }
+    (0..count)
+        .map(|parameter| roots[sets.root(parameter)])
+        .collect()
+}
+
+struct Candidate<'a> {
+    origin: usize,
+    parameters: Vec<f64>,
+    retained: &'a Geometry,
+    world: Vec<Option<f64>>,
+    cost: f64,
+}
+
+pub(super) fn refine(
+    previous: &Sketch,
+    sketch: &Sketch,
+    report: &SolveReport,
+    cancelled: &impl Fn() -> bool,
+) -> Option<(SolveReport, Vec<[bool; 2]>)> {
+    if cancelled()
+        || !report.status.is_feasible()
+        || previous.has_grid_constraints()
+        || sketch.has_grid_constraints()
+    {
+        return None;
+    }
+    let vertices = planar::coincident_vertices(sketch);
+    if contradiction(sketch, &vertices).is_some() {
+        return None;
+    }
+    let old_vertices = planar::coincident_vertices(previous);
+    let graph = Graph::new(sketch, &vertices);
+    let old_graph = Graph::new(previous, &old_vertices);
+    let layout = Layout::new(previous, sketch);
+    let affected = affected_parameters(&old_graph, &graph, &layout);
+    let parameters: Vec<_> = affected
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &dirty)| dirty.then_some(i))
+        .collect();
+    if parameters.len() == affected.len() {
+        return None;
+    }
+    let mut index = vec![usize::MAX; affected.len()];
+    for (local, &parameter) in parameters.iter().enumerate() {
+        index[parameter] = local;
+    }
+    let active = ActiveColumns { parameters, index };
+    let scoped = Graph {
+        sketch,
+        point_vertices: graph.point_vertices,
+        scale: graph.scale,
+        edges: graph
+            .edges
+            .iter()
+            .filter(|edge| edge.parameters.iter().any(|&index| affected[index]))
+            .cloned()
+            .collect(),
+    };
+    debug_assert!(
+        scoped
+            .edges
+            .iter()
+            .all(|edge| edge.parameters.iter().all(|&index| affected[index]))
+    );
+    let preferences = scoped.edges.iter().any(|edge| edge.constraint.soft);
+    let seeds: Vec<_> = (0..8).map(|attempt| seed(&graph, attempt)).collect();
+    let mut workspace = SolverWorkspace {
+        active: Some(active),
+        ..Default::default()
+    };
+    let mut candidates = Vec::new();
+    let mut prior = Vec::<Vec<Option<f64>>>::new();
+    for (origin, retained) in report
+        .geometry
+        .iter()
+        .chain(&report.alternatives)
+        .enumerate()
+    {
+        let mut prior_world = Vec::new();
+        write_parameters(retained, 1.0, &mut prior_world);
+        let mut initial = seeds[0].clone();
+        let mut world = vec![None; affected.len()];
+        for (i, source) in layout.new_to_old.iter().enumerate() {
+            if let Some(old) = source {
+                initial[i] = if i < sketch.arc_offset(0) {
+                    prior_world[*old] / graph.scale
+                } else {
+                    prior_world[*old]
+                };
+                if !affected[i] {
+                    world[i] = Some(prior_world[*old]);
+                }
+            }
+        }
+        if prior.iter().any(|seen| {
+            seen.iter().zip(&world).enumerate().all(|(i, (a, b))| {
+                a.zip(*b).is_none_or(|(a, b)| {
+                    let scale = if i < sketch.arc_offset(0) {
+                        old_graph.scale
+                    } else {
+                        1.0
+                    };
+                    (a - b).abs() / scale <= BRANCH_TOLERANCE
+                })
+            })
+        }) {
+            continue;
+        }
+        prior.push(world.clone());
+        let before = candidates.len();
+        for sample in std::iter::once(None).chain(seeds.iter().map(Some)).take(
+            if affected.iter().any(|&dirty| dirty) {
+                9
+            } else {
+                1
+            },
+        ) {
+            let mut trial = initial.clone();
+            if let Some(sample) = sample {
+                for (i, &dirty) in affected.iter().enumerate() {
+                    if dirty {
+                        trial[i] = sample[i];
+                    }
+                }
+            }
+            let values = workspace.refine_candidate(&scoped, trial, preferences, cancelled)?;
+            let metrics = graph.metrics(&values, 0.0);
+            if metrics.hard_max <= FEASIBILITY
+                && graph.valid_geometry(&values)
+                && !candidates.iter().any(|candidate: &Candidate<'_>| {
+                    candidate.origin == origin
+                        && candidate
+                            .parameters
+                            .iter()
+                            .zip(&values)
+                            .all(|(a, b)| (a - b).abs() <= BRANCH_TOLERANCE)
+                })
+            {
+                candidates.push(Candidate {
+                    origin,
+                    parameters: values,
+                    retained,
+                    world: world.clone(),
+                    cost: metrics.soft_cost,
+                });
+            }
+        }
+        if candidates.len() == before {
+            // Never discard a previously sampled independent configuration
+            // on the strength of a failed local search.
+            return None;
+        }
+    }
+    assemble_report(&graph, candidates, report.status, cancelled)
+}
+
+fn assemble_report(
+    graph: &Graph<'_>,
+    mut candidates: Vec<Candidate<'_>>,
+    previous_status: SolveStatus,
+    cancelled: &impl Fn() -> bool,
+) -> Option<(SolveReport, Vec<[bool; 2]>)> {
+    let mut uncovered = candidates
+        .iter()
+        .map(|candidate| candidate.origin)
+        .collect::<std::collections::BTreeSet<_>>();
+    candidates.sort_by(|a, b| a.cost.total_cmp(&b.cost));
+    let mut candidates = candidates.into_iter();
+    let primary = candidates.next()?;
+    let (geometry, derived) = graph.geometry(
+        &primary.parameters,
+        &[],
+        Some((primary.retained, &primary.world)),
+    );
+    let mut values = Vec::new();
+    let max_residual = graph.checked_geometry(&geometry, &mut values)?.hard_max;
+    let mut mobility = Vec::new();
+    let (rank_count, mut diagnostics) = rank(graph, &values, Some(&mut mobility));
+    diagnostics.extend(derived);
+    let degrees = values.len() - rank_count;
+    let mut alternatives = Vec::new();
+    let status = if degrees == 0 {
+        // An underdetermined report doesn't retain its discrete alternatives.
+        if previous_status == SolveStatus::Underdetermined {
+            return None;
+        }
+        uncovered.remove(&primary.origin);
+        let mut deferred = Vec::new();
+        for candidate in candidates {
+            if uncovered.contains(&candidate.origin) {
+                let origin = candidate.origin;
+                if let Some(geometry) =
+                    checked_alternative(graph, candidate, &mut values, cancelled)?
+                {
+                    alternatives.push(geometry);
+                    uncovered.remove(&origin);
+                }
+            } else {
+                deferred.push(candidate);
+            }
+        }
+        if !uncovered.is_empty() {
+            return None;
+        }
+        for candidate in deferred {
+            if alternatives.len() == BRANCH_LIMIT - 1 {
+                break;
+            }
+            if let Some(geometry) = checked_alternative(graph, candidate, &mut values, cancelled)? {
+                alternatives.push(geometry);
+            }
+        }
+        SolveStatus::Solved
+    } else {
+        diagnostics.push(diagnostic(
+            "underdetermined",
+            None,
+            format!("{degrees} local degrees of freedom remain"),
+        ));
+        SolveStatus::Underdetermined
+    };
+    Some((
+        SolveReport {
+            status,
+            degrees_of_freedom: Some(degrees),
+            max_residual: Some(max_residual),
+            diagnostics,
+            geometry: Some(geometry),
+            alternatives,
+        },
+        mobility,
+    ))
+}
+
+// Outer None abandons reuse. Inner None skips a candidate with local freedom.
+fn checked_alternative(
+    graph: &Graph<'_>,
+    candidate: Candidate<'_>,
+    values: &mut Vec<f64>,
+    cancelled: &impl Fn() -> bool,
+) -> Option<Option<Geometry>> {
+    if cancelled() {
+        return None;
+    }
+    let (geometry, _) = graph.geometry(
+        &candidate.parameters,
+        &[],
+        Some((candidate.retained, &candidate.world)),
+    );
+    graph.checked_geometry(&geometry, values)?;
+    Some((rank(graph, values, None).0 == values.len()).then_some(geometry))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rstest::rstest;
+
+    const SOURCE: &str = "sketch components
+    point A, B, U, V, O
+    line Beam = A -- B
+    arc Bend = U -- V around O
+    circle H
+    constrain
+        A = origin
+        angle Beam = 0
+        length Beam = 12
+        U = (44, 0)
+        O = (40, 0)
+        Bend.sweep = -90
+        H.center = (90, 20)
+        H.radius = 3
+";
+
+    #[test]
+    fn branch_budget_keeps_each_retained_configuration() {
+        let sketch = parse(
+            "sketch alternatives
+    point A, B, C, D, E, F, U, V
+    line AB = A -- B
+    line CD = C -- D
+    line EF = E -- F
+    line UV = U -- V
+    constrain
+        A = origin
+        C = (10, 0)
+        E = (20, 0)
+        U = (30, 0)
+        horizontal AB
+        horizontal CD
+        horizontal EF
+        horizontal UV
+        length AB = 1
+        length CD = 1
+        length EF = 1
+        length UV = 1",
+        )
+        .unwrap();
+        let vertices = planar::coincident_vertices(&sketch);
+        let graph = Graph::new(&sketch, &vertices);
+        let before = solve(&sketch);
+        let retained = before.geometry.as_ref().unwrap();
+        let candidates = (0..=8)
+            .map(|mask| {
+                let mut world = vec![None; 16];
+                let mut parameters = Vec::new();
+                for line in 0..4 {
+                    let start = f64::from(line) * 10.0;
+                    let direction = if mask & (1 << line) == 0 { 1.0 } else { -1.0 };
+                    parameters.extend([
+                        start / graph.scale,
+                        0.0,
+                        (start + direction) / graph.scale,
+                        0.0,
+                    ]);
+                    if line == 3 {
+                        world[12..].copy_from_slice(&[
+                            Some(start),
+                            Some(0.0),
+                            Some(start + direction),
+                            Some(0.0),
+                        ]);
+                    }
+                }
+                Candidate {
+                    origin: usize::from(mask == 8),
+                    parameters,
+                    retained,
+                    world,
+                    cost: 0.0,
+                }
+            })
+            .collect();
+        let (after, _) = assemble_report(&graph, candidates, before.status, &|| false).unwrap();
+        assert_eq!(after.alternatives.len(), BRANCH_LIMIT - 1);
+        assert!(
+            after
+                .alternatives
+                .iter()
+                .any(|geometry| geometry.points[7].position.x == 29.0)
+        );
+    }
+
+    #[rstest]
+    #[case("A = origin", "A = (2, 3)", &[0, 1, 2, 3])]
+    #[case("length Beam = 12", "length Beam = 18", &[0, 1, 2, 3])]
+    #[case("Bend.sweep = -90", "Bend.sweep = -120", &[4, 5, 6, 7, 8, 9, 13])]
+    #[case("H.center = (90, 20)", "H.center = (100, 30)", &[10, 11])]
+    #[case("H.radius = 3", "H.radius = 14", &[12])]
+    fn numerical_updates_are_scoped_by_dependencies_not_entity_kind(
+        #[case] target: &str,
+        #[case] replacement: &str,
+        #[case] expected_scope: &[usize],
+    ) {
+        let old = parse(SOURCE).unwrap();
+        let new = parse(&SOURCE.replace(target, replacement)).unwrap();
+        let layout = Layout::new(&old, &new);
+        let old_vertices = planar::coincident_vertices(&old);
+        let new_vertices = planar::coincident_vertices(&new);
+        let affected = affected_parameters(
+            &Graph::new(&old, &old_vertices),
+            &Graph::new(&new, &new_vertices),
+            &layout,
+        );
+        assert_eq!(
+            affected
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &dirty)| dirty.then_some(i))
+                .collect::<Vec<_>>(),
+            expected_scope
+        );
+        let before = solve(&old);
+        let (after, _) = refine(&old, &new, &before, &|| false)
+            .expect("the independent geometry should be reused");
+        let fresh = solve(&new);
+        assert_eq!(after.status, SolveStatus::Solved);
+        assert_eq!(after.status, fresh.status);
+        assert_eq!(after.degrees_of_freedom, fresh.degrees_of_freedom);
+        let mut old_world = Vec::new();
+        let mut new_world = Vec::new();
+        let mut fresh_world = Vec::new();
+        write_parameters(before.geometry.as_ref().unwrap(), 1.0, &mut old_world);
+        write_parameters(after.geometry.as_ref().unwrap(), 1.0, &mut new_world);
+        write_parameters(fresh.geometry.as_ref().unwrap(), 1.0, &mut fresh_world);
+        for (index, &dirty) in affected.iter().enumerate() {
+            if !dirty {
+                assert_eq!(
+                    old_world[index].to_bits(),
+                    new_world[index].to_bits(),
+                    "parameter {index}"
+                );
+            }
+            assert!(
+                (new_world[index] - fresh_world[index]).abs() < 1e-6,
+                "parameter {index}"
+            );
+        }
+    }
+
+    #[test]
+    fn adding_and_removing_a_point_preserves_circle_and_arc_parameters() {
+        let old = parse(SOURCE).unwrap();
+        let original = solve(&old);
+        let added = SOURCE.replace("point A, B, U, V, O", "point A, B, U, V, O, Q");
+        let new = parse(&format!("{added}        Q = (71, 9)")).unwrap();
+        let (grown, _) =
+            refine(&old, &new, &original, &|| false).expect("append should keep stable indices");
+        let (shrunk, _) =
+            refine(&new, &old, &grown, &|| false).expect("removal should keep stable indices");
+        let before = original.geometry.as_ref().unwrap();
+        let after = grown.geometry.as_ref().unwrap();
+        assert_eq!(after.points[5].position, Position::new(71.0, 9.0));
+        assert_eq!(after.circles[0].center, before.circles[0].center);
+        assert_eq!(after.arcs[0].sweep, before.arcs[0].sweep);
+        assert_eq!(after.arcs[0].radius, before.arcs[0].radius);
+        assert_eq!(
+            render_svg(shrunk.geometry.as_ref().unwrap()),
+            render_svg(before)
+        );
+    }
+
+    #[test]
+    fn adding_and_removing_a_constraint_invalidates_both_connected_sides() {
+        let split = "sketch joint
+    point A, B, C
+    constrain
+        A.x = 1
+        B.x = 1
+        C = (10, 10)
+";
+        let joined = format!("{split}        A = B\n");
+        for (previous, next) in [(split, joined.as_str()), (joined.as_str(), split)] {
+            let old = parse(previous).unwrap();
+            let new = parse(next).unwrap();
+            let old_vertices = planar::coincident_vertices(&old);
+            let new_vertices = planar::coincident_vertices(&new);
+            assert_eq!(
+                affected_parameters(
+                    &Graph::new(&old, &old_vertices),
+                    &Graph::new(&new, &new_vertices),
+                    &Layout::new(&old, &new)
+                ),
+                [true, true, true, true, false, false]
+            );
+            let before = solve(&old);
+            let (after, _) =
+                refine(&old, &new, &before, &|| false).expect("unrelated point should be reused");
+            assert_eq!(after.degrees_of_freedom, solve(&new).degrees_of_freedom);
+            assert_eq!(
+                after.geometry.unwrap().points[2].position,
+                before.geometry.unwrap().points[2].position
+            );
+        }
+    }
+}

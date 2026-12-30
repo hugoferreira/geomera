@@ -24,6 +24,7 @@ struct DragPreview {
     preview: Option<(u64, Preview)>,
     pending: bool,
     point: usize,
+    branch: usize,
 }
 
 struct Editor {
@@ -40,6 +41,7 @@ struct Editor {
     drag: Option<DragPreview>,
     last_drag_id: u64,
     branch: usize,
+    branch_chosen: bool,
     view: canvas::View,
     workspace: workspace::Workspace,
 }
@@ -63,6 +65,7 @@ impl Editor {
             drag: None,
             last_drag_id: 0,
             branch: 0,
+            branch_chosen: false,
             view: canvas::View::default(),
             workspace: workspace::Workspace::default(),
         }
@@ -138,12 +141,16 @@ impl Editor {
                 self.publish_preview(revision, result);
             }
             PreviewRequest::Drag { id, revision } => {
+                let branch = result
+                    .as_ref()
+                    .map_or(self.branch, |(report, _)| self.branch_for(report));
                 if let Some(drag) = &mut self.drag
                     && drag.edit.source_revision == self.source.version()
                     && drag.edit.id == id
                     && drag.edit.draft.version() == revision
                 {
-                    Self::set_source_diagnostics(&drag.edit.draft, &result, self.branch);
+                    Self::set_source_diagnostics(&drag.edit.draft, &result, branch);
+                    drag.branch = branch;
                     drag.preview = Some((revision, result));
                 }
             }
@@ -156,11 +163,22 @@ impl Editor {
             && let Ok((report, _)) = &preview
             && drawable_geometry(report, 0).is_some()
         {
-            self.branch = self.branch.min(report.alternatives.len());
+            self.branch_chosen |= self.branch != 0;
+            self.branch = self.branch_for(report);
             self.last_solved = Some(Arc::clone(report));
         }
         self.preview = Some((revision, preview));
         self.update_source_diagnostics();
+    }
+
+    fn branch_for(&self, report: &SolveReport) -> usize {
+        if !self.branch_chosen && self.branch == 0 {
+            return 0;
+        }
+        self.geometry().map_or_else(
+            || self.branch.min(report.alternatives.len()),
+            |previous| links::continued_branch(previous, report, self.branch),
+        )
     }
 
     fn update_source_diagnostics(&self) {
@@ -332,6 +350,7 @@ impl Editor {
                 preview: None,
                 pending: false,
                 point,
+                branch: self.branch,
             });
         }
         let drag = self.drag.as_mut().unwrap();
@@ -439,9 +458,9 @@ impl Editor {
         let geometry = self
             .drag
             .as_ref()
-            .and_then(|drag| drag.preview.as_ref()?.1.as_ref().ok())
-            .and_then(|(report, _)| {
-                drawable_geometry(report, self.branch.min(report.alternatives.len()))
+            .and_then(|drag| {
+                let (report, _) = drag.preview.as_ref()?.1.as_ref().ok()?;
+                drawable_geometry(report, drag.branch)
             })
             .or_else(|| self.last_solved.as_ref()?.branch_geometry(self.branch));
         let pick = self
@@ -531,6 +550,52 @@ mod tests {
         mpsc,
     };
     use std::time::Duration;
+
+    #[test]
+    fn component_edits_keep_the_selected_orientation_of_an_independent_line() {
+        let source = "sketch pair
+    point A, B, C, D
+    line AB = A -- B
+    line CD = C -- D
+    constrain
+        A = origin
+        C = (20, 0)
+        horizontal AB
+        horizontal CD
+        length AB = 1
+        length CD = 50
+";
+        let ctx = egui::Context::default();
+        let mut editor = Editor::new(source.into(), None, &ctx);
+        let (sketch, map) = geomera::parse_with_source_map(source).unwrap();
+        let old = editor.preview_solver.solve(sketch);
+        let branch = (1..=old.alternatives.len())
+            .find(|&index| old.branch_geometry(index).unwrap().points[3].position.x > 20.0)
+            .expect("a non-default branch points right");
+        editor.publish_preview(editor.source.version(), Ok((old, map)));
+        editor.branch = branch;
+        editor.branch_chosen = true;
+        let retained = editor.geometry().unwrap().points[3].position;
+        let new = source.replace("length AB = 1", "length AB = 2");
+        let revision = editor.source.set_text(None, &new, "test").unwrap();
+        let (sketch, map) = geomera::parse_with_source_map(&new).unwrap();
+        let mut updated = editor.preview_solver.solve(sketch);
+        if updated.branch_geometry(branch).unwrap().points[3].position == retained {
+            let updated = std::sync::Arc::make_mut(&mut updated);
+            let different = updated
+                .alternatives
+                .iter()
+                .position(|geometry| geometry.points[3].position != retained)
+                .expect("both orientations remain available");
+            updated.alternatives.swap(branch - 1, different);
+        }
+        assert_ne!(
+            updated.branch_geometry(branch).unwrap().points[3].position,
+            retained
+        );
+        editor.publish_preview(revision, Ok((updated, map)));
+        assert_eq!(editor.geometry().unwrap().points[3].position, retained);
+    }
 
     #[test]
     fn unavailable_geometry_keeps_the_last_selected_drawing_without_source_links() {

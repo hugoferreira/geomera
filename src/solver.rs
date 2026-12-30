@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
+mod incremental;
 mod lattice;
 mod preview;
 pub use preview::PreviewSolver;
@@ -56,6 +57,7 @@ struct Graph<'a> {
     edges: Vec<Edge<'a>>,
 }
 
+#[derive(Clone)]
 struct Edge<'a> {
     constraint: Cow<'a, Constraint>,
     parameters: Vec<usize>,
@@ -323,8 +325,18 @@ impl<'a> Graph<'a> {
                 })
     }
 
-    fn geometry(&self, x: &[f64], pins: &[(PointRef, Position)]) -> (Geometry, Vec<Diagnostic>) {
+    fn geometry(
+        &self,
+        x: &[f64],
+        pins: &[(PointRef, Position)],
+        retained: Option<(&Geometry, &[Option<f64>])>,
+    ) -> (Geometry, Vec<Diagnostic>) {
         let sketch = self.sketch;
+        let scalar = |index| {
+            retained
+                .and_then(|(_, world)| world[index])
+                .unwrap_or(x[index] * self.scale)
+        };
         let coordinate = |offset| {
             // Preserve the chosen world-space site through normalization.
             if let Some((_, target)) = pins
@@ -333,8 +345,7 @@ impl<'a> Graph<'a> {
             {
                 return *target;
             }
-            let p = position(x, offset);
-            Position::new(p.x * self.scale, p.y * self.scale)
+            Position::new(scalar(offset), scalar(offset + 1))
         };
         let mut geometry = Geometry {
             name: sketch.name.clone(),
@@ -371,7 +382,7 @@ impl<'a> Graph<'a> {
                         name: entity.name.clone(),
                         construction: entity.construction,
                         center: coordinate(offset),
-                        radius: x[offset + 2] * self.scale,
+                        radius: scalar(offset + 2),
                     }
                 })
                 .collect(),
@@ -387,8 +398,14 @@ impl<'a> Graph<'a> {
                         start: arc.start,
                         end: arc.end,
                         center: arc.center,
-                        radius: from.norm() * self.scale,
-                        sweep: x[sketch.arc_offset(index)],
+                        radius: retained
+                            .filter(|(_, world)| world[sketch.arc_offset(index)].is_some())
+                            .map_or(from.norm() * self.scale, |(previous, _)| {
+                                previous.arcs[index].radius
+                            }),
+                        sweep: retained
+                            .and_then(|(_, world)| world[sketch.arc_offset(index)])
+                            .unwrap_or(x[sketch.arc_offset(index)]),
                         construction: arc.declaration.construction,
                         style: arc.style,
                     }
@@ -417,18 +434,7 @@ impl<'a> Graph<'a> {
     }
 
     fn write_parameters(&self, geometry: &Geometry, result: &mut Vec<f64>) {
-        result.clear();
-        for point in &geometry.points {
-            result.extend([point.position.x / self.scale, point.position.y / self.scale]);
-        }
-        for circle in &geometry.circles {
-            result.extend([
-                circle.center.x / self.scale,
-                circle.center.y / self.scale,
-                circle.radius / self.scale,
-            ]);
-        }
-        result.extend(geometry.arcs.iter().map(|arc| arc.sweep));
+        write_parameters(geometry, self.scale, result);
     }
 
     fn checked_geometry(&self, geometry: &Geometry, parameters: &mut Vec<f64>) -> Option<Metrics> {
@@ -439,6 +445,21 @@ impl<'a> Graph<'a> {
             && lattice::matches_grid(self.sketch, geometry))
         .then_some(metrics)
     }
+}
+
+fn write_parameters(geometry: &Geometry, scale: f64, result: &mut Vec<f64>) {
+    result.clear();
+    for point in &geometry.points {
+        result.extend([point.position.x / scale, point.position.y / scale]);
+    }
+    for circle in &geometry.circles {
+        result.extend([
+            circle.center.x / scale,
+            circle.center.y / scale,
+            circle.radius / scale,
+        ]);
+    }
+    result.extend(geometry.arcs.iter().map(|arc| arc.sweep));
 }
 
 fn point_pair(offset: usize) -> [usize; 2] {
@@ -570,9 +591,44 @@ struct SolverWorkspace {
     rhs: Vec<f64>,
     candidate: Vec<f64>,
     pinned: Vec<usize>,
+    active: Option<ActiveColumns>,
+}
+
+struct ActiveColumns {
+    parameters: Vec<usize>,
+    index: Vec<usize>,
 }
 
 impl SolverWorkspace {
+    fn refine_candidate(
+        &mut self,
+        graph: &Graph<'_>,
+        initial: Vec<f64>,
+        has_preferences: bool,
+        cancelled: &impl Fn() -> bool,
+    ) -> Option<Vec<f64>> {
+        let x = self.improve(graph, initial, 0.0, 80, cancelled)?;
+        if !has_preferences {
+            return Some(x);
+        }
+        let metrics = graph.metrics(&x, 0.0);
+        let mut preferred = x.clone();
+        for weight in [0.2, 0.02, 0.002] {
+            preferred = self.improve(graph, preferred, weight, 50, cancelled)?;
+        }
+        preferred = self.improve(graph, preferred, 0.0, 60, cancelled)?;
+        let best = graph.metrics(&preferred, 0.0);
+        if best.hard_max <= FEASIBILITY
+            && graph.valid_geometry(&preferred)
+            && (metrics.hard_max > FEASIBILITY
+                || !graph.valid_geometry(&x)
+                || best.soft_cost < metrics.soft_cost)
+        {
+            return Some(preferred);
+        }
+        Some(x)
+    }
+
     fn improve(
         &mut self,
         graph: &Graph<'_>,
@@ -581,11 +637,14 @@ impl SolverWorkspace {
         iterations: usize,
         cancelled: &impl Fn() -> bool,
     ) -> Option<Vec<f64>> {
-        let n = x.len();
-        self.probe.resize(n, 0.0);
+        let n = self
+            .active
+            .as_ref()
+            .map_or(x.len(), |active| active.parameters.len());
+        self.probe.resize(x.len(), 0.0);
         self.normal.resize(n * n, 0.0);
         self.rhs.resize(n, 0.0);
-        self.candidate.resize(n, 0.0);
+        self.candidate.resize(x.len(), 0.0);
         let mut damping: f64 = 1e-3;
         let mut metrics = graph.metrics(&x, soft_weight);
         for _ in 0..iterations {
@@ -611,8 +670,17 @@ impl SolverWorkspace {
             if !eliminate(&mut self.normal, &mut self.rhs) {
                 break;
             }
-            for ((candidate, &value), &delta) in self.candidate.iter_mut().zip(&x).zip(&self.rhs) {
-                *candidate = value + delta;
+            if let Some(active) = &self.active {
+                self.candidate.copy_from_slice(&x);
+                for (&index, &delta) in active.parameters.iter().zip(&self.rhs) {
+                    self.candidate[index] += delta;
+                }
+            } else {
+                for ((candidate, &value), &delta) in
+                    self.candidate.iter_mut().zip(&x).zip(&self.rhs)
+                {
+                    *candidate = value + delta;
+                }
             }
             let next = graph.metrics(&self.candidate, soft_weight);
             if next.cost < metrics.cost && self.candidate.iter().all(|value| value.is_finite()) {
@@ -633,7 +701,7 @@ impl SolverWorkspace {
     }
 
     fn assemble(&mut self, graph: &Graph<'_>, x: &[f64], soft_weight: f64, damping: f64) {
-        let n = x.len();
+        let n = self.rhs.len();
         self.probe.copy_from_slice(x);
         self.normal.fill(0.0);
         self.rhs.fill(0.0);
@@ -661,9 +729,11 @@ impl SolverWorkspace {
                     if value == 0.0 {
                         continue;
                     }
+                    let i = self.active.as_ref().map_or(i, |active| active.index[i]);
                     self.rhs[i] -= value * residual;
                     let normal_row = &mut self.normal[i * n..][..n];
                     for (&j, &other) in columns[..=col].iter().zip(&row[..=col]) {
+                        let j = self.active.as_ref().map_or(j, |active| active.index[j]);
                         normal_row[j] += value * other;
                     }
                 }
@@ -963,25 +1033,8 @@ fn solve_continuous(
                 initial[offset + 1] = target.y / graph.scale;
             }
         }
-        let mut x = workspace.improve(&graph, initial, 0.0, 80, cancelled)?;
-        let mut metrics = graph.metrics(&x, 0.0);
-        if has_preferences {
-            let mut preferred = x.clone();
-            for weight in [0.2, 0.02, 0.002] {
-                preferred = workspace.improve(&graph, preferred, weight, 50, cancelled)?;
-            }
-            preferred = workspace.improve(&graph, preferred, 0.0, 60, cancelled)?;
-            let preferred_metrics = graph.metrics(&preferred, 0.0);
-            if preferred_metrics.hard_max <= FEASIBILITY
-                && graph.valid_geometry(&preferred)
-                && (metrics.hard_max > FEASIBILITY
-                    || !graph.valid_geometry(&x)
-                    || preferred_metrics.soft_cost < metrics.soft_cost)
-            {
-                x = preferred;
-                metrics = preferred_metrics;
-            }
-        }
+        let x = workspace.refine_candidate(&graph, initial, has_preferences, cancelled)?;
+        let metrics = graph.metrics(&x, 0.0);
         let Metrics {
             hard_max: residual,
             soft_cost: cost,
@@ -1040,7 +1093,7 @@ fn solve_continuous(
     let (x, _) = &candidates[0];
     let (equality_rank, mut diagnostics) = rank(&graph, x, point_mobility);
     let degrees = x.len() - equality_rank;
-    let (geometry, topology_diagnostics) = graph.geometry(x, pins);
+    let (geometry, topology_diagnostics) = graph.geometry(x, pins, None);
     diagnostics.extend(topology_diagnostics);
     let (status, alternatives) = if degrees == 0 {
         let mut alternatives = Vec::new();
@@ -1049,7 +1102,7 @@ fn solve_continuous(
                 return None;
             }
             if rank(&graph, values, None).0 == values.len() {
-                alternatives.push(graph.geometry(values, pins).0);
+                alternatives.push(graph.geometry(values, pins, None).0);
             }
         }
         (SolveStatus::Solved, alternatives)
@@ -1114,6 +1167,19 @@ mod preview_tests {
         }
         let cleared = reuse_without_search(&mut solver, parse(BRACKET).unwrap());
         assert!(cleared.geometry.as_ref().unwrap().grid.is_none());
+    }
+
+    #[test]
+    fn failed_edits_keep_the_last_feasible_coordinates_for_recovery() {
+        let mut solver = PreviewSolver::default();
+        let old = solver.solve(parse(BRACKET).unwrap());
+        let conflicting = BRACKET.replace("length BC = 40", "length AB = 40");
+        assert_eq!(
+            solver.solve(parse(&conflicting).unwrap()).status,
+            SolveStatus::Inconsistent
+        );
+        let recovered = reuse_without_search(&mut solver, parse(BRACKET).unwrap());
+        assert!(Arc::ptr_eq(&recovered, &old));
     }
 
     #[test]

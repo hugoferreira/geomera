@@ -301,6 +301,7 @@ impl Editor {
                     .on_hover_text("The same constraints can allow several shapes or orientations. Choose which solution to display.");
             });
             if previous != self.branch {
+                self.branch_chosen = true;
                 self.view.cancel_point_drag(ui.ctx());
                 self.update_source_diagnostics();
             }
@@ -314,7 +315,7 @@ impl Editor {
     fn preview_diagnostics(&self) -> Vec<&Diagnostic> {
         match self.status_preview() {
             Some(Ok((report, _))) => report
-                .diagnostics_for_branch(self.branch.min(report.alternatives.len()))
+                .diagnostics_for_branch(self.status_branch().min(report.alternatives.len()))
                 .collect(),
             Some(Err(problem)) => vec![problem],
             None => Vec::new(),
@@ -334,6 +335,13 @@ impl Editor {
             }
         }
         self.preview.as_ref().map(|(_, preview)| preview)
+    }
+
+    fn status_branch(&self) -> usize {
+        self.drag
+            .as_ref()
+            .filter(|drag| drag.preview.is_some())
+            .map_or(self.branch, |drag| drag.branch)
     }
 
     fn workspace_status(&mut self, ui: &mut Ui, tokens: &Tokens) {
@@ -400,7 +408,12 @@ impl Editor {
             ui.label(format!("{degrees} DoF"))
                 .on_hover_text("Degrees of freedom");
         }
-        if let Some(geometry) = report.branch_geometry(self.branch.min(report.alternatives.len())) {
+        let displayed = if showing_last {
+            self.branch
+        } else {
+            self.status_branch()
+        };
+        if let Some(geometry) = report.branch_geometry(displayed.min(report.alternatives.len())) {
             let profiles = geometry.profiles.len();
             let holes: usize = geometry
                 .profiles

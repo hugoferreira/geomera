@@ -2,9 +2,78 @@ use egui_pop_editors::EditorState;
 use egui_pop_editors::buffer::{Pos, byte_at};
 use egui_pop_editors::selection::Selection;
 use geomera::{
-    ConstraintSource, DimensionId, DimensionSource, SourceEntity, SourceMap, SourceSpan,
+    ConstraintSource, DimensionId, DimensionSource, Geometry, SolveReport, SourceEntity, SourceMap,
+    SourceSpan,
 };
 use smallvec::SmallVec;
+
+/// Match an explicitly selected solution after a solve can reorder branches.
+pub(super) fn continued_branch(
+    previous: &Geometry,
+    report: &SolveReport,
+    fallback: usize,
+) -> usize {
+    let Some(primary) = &report.geometry else {
+        return 0;
+    };
+    let points = matched_entities(&previous.points, &primary.points, |point| &point.name);
+    let circles = matched_entities(&previous.circles, &primary.circles, |circle| &circle.name);
+    let arcs = matched_entities(&previous.arcs, &primary.arcs, |arc| &arc.name);
+    if points.is_empty() && circles.is_empty() && arcs.is_empty() {
+        return fallback.min(report.alternatives.len());
+    }
+    std::iter::once(primary)
+        .chain(&report.alternatives)
+        .enumerate()
+        .map(|(index, geometry)| {
+            let mut same = 0;
+            let mut distance = 0.0;
+            let mut measure = |before: f64, after: f64| {
+                same += usize::from(before == after);
+                distance += ((before - after) / before.abs().max(after.abs()).max(1.0)).powi(2);
+            };
+            for &(old, new) in &points {
+                let a = previous.points[old].position;
+                let b = geometry.points[new].position;
+                measure(a.x, b.x);
+                measure(a.y, b.y);
+            }
+            for &(old, new) in &circles {
+                let a = &previous.circles[old];
+                let b = &geometry.circles[new];
+                measure(a.center.x, b.center.x);
+                measure(a.center.y, b.center.y);
+                measure(a.radius, b.radius);
+            }
+            for &(old, new) in &arcs {
+                measure(previous.arcs[old].sweep, geometry.arcs[new].sweep);
+            }
+            (index, same, distance)
+        })
+        .min_by(|a, b| {
+            b.1.cmp(&a.1)
+                .then_with(|| a.2.total_cmp(&b.2))
+                .then_with(|| (a.0 != fallback).cmp(&(b.0 != fallback)))
+        })
+        .map_or(0, |(index, _, _)| index)
+}
+
+fn matched_entities<T>(
+    previous: &[T],
+    current: &[T],
+    name: impl Fn(&T) -> &str,
+) -> Vec<(usize, usize)> {
+    previous
+        .iter()
+        .enumerate()
+        .filter_map(|(old, entity)| {
+            current
+                .iter()
+                .position(|other| name(other) == name(entity))
+                .map(|new| (old, new))
+        })
+        .collect()
+}
 
 #[derive(Default)]
 pub(super) struct CanvasSelection<'a> {

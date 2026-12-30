@@ -4,9 +4,9 @@
 
 Proposed.
 
-Implemented for source metadata, presentation changes, and independent literal
-circle size edits that keep the solver's normalization scale. General
-component solving remains pending.
+Implemented in preview sessions for source metadata, presentation changes,
+and dependency-scoped continuous solving. Discrete grid solving and finer
+invalidation of derived results remain pending.
 
 ## Context
 
@@ -59,27 +59,36 @@ rectangle reusable.
 The circle size milestone uses the solver graph's parameter dependencies to
 identify a radius used only by its own hard size constraint. Substitute the
 new radius in every retained branch, validate each branch against the current
-graph, and rebuild profiles and hatching. A size edit that changes the
-normalization scale or touches a coupled radius currently takes the full-solve
-path.
+graph, and rebuild profiles and hatching. When this shortcut does not apply,
+the same dependency-scoped solve used for other geometry handles the size edit.
+
+The continuous solver tracks dependencies at the scalar parameter level.
+It compares the old and new graphs, including both sides of a changed
+reference. A compact solve varies only the affected parameters and carries
+forward the other coordinates in sketch units. The same path handles
+point assignments, line and arc dimensions, constraints between entities,
+and entity additions and removals when surviving slots can be matched safely.
 
 Keep cached coordinates in sketch units. Today the solver uses a sketch-wide
-normalization scale and ranks candidates across the whole sketch. Component
-reuse needs local normalization with documented tolerances, or a full solve
-when a change to shared solver inputs invalidates reuse. Validate assembled
-geometry against the current hard constraints and validity checks before
-publishing it. Preserve the meaning of soft costs, contradiction diagnostics,
+normalization scale and ranks candidates across the whole sketch. A scale
+change invalidates components with soft constraints because it can change
+their relative weights. Validate assembled geometry against the current hard
+constraints and validity checks before publishing it. Preserve the meaning
+of soft costs, contradiction diagnostics,
 and degrees of freedom when assembling a report. If an affected component has
-multiple candidates, keep ordering deterministic and preserve the selected
-configuration when it can be identified. Use the full solve until composition
-can honor the documented branch behavior within the existing search budget.
+multiple candidates, reserve a branch for each retained independent
+configuration before filling the branch budget. Follow the user's selected
+configuration when it can be identified. Use a full solve when a hard grid
+constraint is present, entity identity is ambiguous, everything is affected,
+or the scoped search cannot validate a configuration with retained geometry.
 
 Analyze topology independently of solver connectivity. Independent circles
 can move into or out of containment, changing profiles, holes, and hatching.
 Recomputing topology from the assembled geometry is the initial correctness
 baseline. Refresh syntax links and diagnostics for the current source revision.
 Keep revision checks and cancellation at publication. If the new revision
-has no feasible geometry, follow the editor's last-solved-drawing behavior.
+has no feasible geometry, keep the last feasible solve available for the next
+revision and follow the editor's last-solved-drawing behavior.
 [Linked source and canvas editing](0007-linked-source-and-canvas-editing.md)
 
 ## Consequences
