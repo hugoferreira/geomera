@@ -52,6 +52,7 @@ no change to exported CAD sketch JSON.
   hard or soft constraint. Filters control the canvas overlay. Source
   selection can still highlight the operands of a filtered constraint.
   Keep overlapping annotations individually selectable.
+  [Icon design system](0008-editor-icon-design-system.md)
 
 Source links use typed source identities, including for coincident points
 that share a profile vertex. When edits make the preview stale, it may

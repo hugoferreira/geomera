@@ -29,3 +29,4 @@
 | Branch condition | A condition that restricts a relation to a valid geometric configuration, such as internal circle tangency. | [Contact and clearance](language.md#contact-and-clearance) |
 | Rigid group | Point references and optional circle sizes whose shape is preserved as the group moves and rotates. | [Fixed entities and rigid groups](language.md#fixed-entities-and-rigid-groups) |
 | Reference pose | The point coordinates and circle sizes that describe a rigid group's shape in source. | [Fixed entities and rigid groups](language.md#fixed-entities-and-rigid-groups) |
+| Constraint icon | An editor glyph that identifies a constraint relation on the canvas or in a filter. | [Editor icon design system](adr/0008-editor-icon-design-system.md) |
