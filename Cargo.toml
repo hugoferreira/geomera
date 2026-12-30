@@ -1,0 +1,28 @@
+[package]
+name = "geomera"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+description = "Text-defined geometric sketches with an embeddable constraint solver"
+default-run = "geomera"
+
+[features]
+default = ["cli"]
+cli = ["dep:clap", "dep:serde_json"]
+editor = ["dep:eframe"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", optional = true }
+clap = { version = "4.6", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"], optional = true }
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "clipboard", "wgpu", "x11", "wayland"], optional = true }
+
+[[bin]]
+name = "geomera"
+path = "src/bin/geomera/main.rs"
+required-features = ["cli"]
+
+[[bin]]
+name = "geomera-editor"
+path = "src/bin/geomera-editor/main.rs"
+required-features = ["editor"]

@@ -1,0 +1,194 @@
+use super::*;
+use std::io::BufRead;
+
+const MAX_MESSAGE: usize = 512 * 1024;
+const PROTOCOL: &str = "2025-11-25";
+
+pub fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
+    let mut session = Session::New;
+    loop {
+        let mut message = Vec::new();
+        // Bound memory even if the client sends a frame without a newline.
+        if input
+            .by_ref()
+            .take(MAX_MESSAGE as u64 + 1)
+            .read_until(b'\n', &mut message)?
+            == 0
+        {
+            return Ok(());
+        }
+        let response = if message.len() > MAX_MESSAGE {
+            if message.last() != Some(&b'\n') {
+                input.skip_until(b'\n')?;
+            }
+            Some(error(Value::Null, -32700, "Message exceeds 512 KiB"))
+        } else {
+            match serde_json::from_slice::<Value>(&message) {
+                Ok(request) => session.handle(request),
+                Err(_) => Some(error(Value::Null, -32700, "Parse error")),
+            }
+        };
+        if let Some(response) = response {
+            serde_json::to_writer(&mut output, &response)?;
+            output.write_all(b"\n")?;
+            output.flush()?;
+        }
+    }
+}
+
+enum Session {
+    New,
+    Initializing,
+    Ready,
+}
+
+impl Session {
+    fn handle(&mut self, request: Value) -> Option<Value> {
+        let id = request.get("id");
+        let method = request["method"].as_str();
+        if request["jsonrpc"] != "2.0"
+            || method.is_none()
+            || id.is_some_and(|id| !id.is_string() && !id.is_i64() && !id.is_u64())
+        {
+            return Some(error(Value::Null, -32600, "Invalid Request"));
+        }
+        let method = method.unwrap_or_default();
+        let params = &request["params"];
+        match (method, id) {
+            ("notifications/initialized", None) if matches!(self, Self::Initializing) => {
+                *self = Self::Ready;
+                None
+            }
+            (_, None) => None,
+            ("ping", Some(id)) => Some(result(id, json!({}))),
+            ("initialize", Some(id)) if matches!(self, Self::New) => {
+                let Some(version) = params["protocolVersion"].as_str() else {
+                    return Some(error(id.clone(), -32602, "Expected protocolVersion"));
+                };
+                if !params["capabilities"].is_object()
+                    || !params["clientInfo"]["name"].is_string()
+                    || !params["clientInfo"]["version"].is_string()
+                {
+                    return Some(error(
+                        id.clone(),
+                        -32602,
+                        "Expected clientInfo and capabilities",
+                    ));
+                }
+                let version = match version {
+                    "2024-11-05" | "2025-03-26" | "2025-06-18" => version,
+                    _ => PROTOCOL,
+                };
+                *self = Self::Initializing;
+                Some(result(
+                    id,
+                    json!({
+                        "protocolVersion": version,
+                        "capabilities": {"tools": {"listChanged": false}},
+                        "serverInfo": {"name": "geomera", "version": env!("CARGO_PKG_VERSION")},
+                    }),
+                ))
+            }
+            (_, Some(id)) if !matches!(self, Self::Ready) => {
+                Some(error(id.clone(), -32002, "Server is not initialized"))
+            }
+            ("tools/list", Some(id)) => Some(result(
+                id,
+                json!({"tools": [
+                    {
+                        "name": "solve_sketch",
+                        "description": "Solve Geomera source and return degrees of freedom, diagnostics and geometry.",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {"source": {"type": "string"}},
+                            "required": ["source"],
+                            "additionalProperties": false
+                        },
+                        "annotations": {"readOnlyHint": true, "openWorldHint": false}
+                    },
+                    {
+                        "name": "export_sketch",
+                        "description": "Solve Geomera source and return an SVG, DXF or CAD sketch JSON artifact as text.",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {
+                                "source": {"type": "string"},
+                                "format": {"type": "string", "enum": ["svg", "dxf", "cad-json"]},
+                                "branch": {"type": "integer", "minimum": 0, "default": 0}
+                            },
+                            "required": ["source", "format"],
+                            "additionalProperties": false
+                        },
+                        "annotations": {"readOnlyHint": true, "openWorldHint": false}
+                    }
+                ]}),
+            )),
+            ("tools/call", Some(id)) => Some(call(id, params)),
+            (_, Some(id)) => Some(error(id.clone(), -32601, "Method not found")),
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SolveInput {
+    source: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExportInput {
+    source: String,
+    format: Format,
+    #[serde(default)]
+    branch: usize,
+}
+
+fn call(id: &Value, params: &Value) -> Value {
+    let arguments = params["arguments"].clone();
+    let (source, export) = match params["name"].as_str() {
+        Some("solve_sketch") => match serde_json::from_value::<SolveInput>(arguments) {
+            Ok(input) => (input.source, None),
+            Err(detail) => return error(id.clone(), -32602, &detail.to_string()),
+        },
+        Some("export_sketch") => match serde_json::from_value::<ExportInput>(arguments) {
+            Ok(input) => (input.source, Some((input.format, input.branch))),
+            Err(detail) => return error(id.clone(), -32602, &detail.to_string()),
+        },
+        _ => return error(id.clone(), -32602, "Unknown tool"),
+    };
+    let sketch = match geomera::parse(&source) {
+        Ok(sketch) => sketch,
+        Err(detail) => return content(id, error_json(&detail).to_string(), true),
+    };
+    let report = geomera::solve(&sketch);
+    if let Some((format, branch)) = export {
+        return match artifact(&sketch, &report, format, branch) {
+            Ok(data) => content(id, data, false),
+            Err(_) if !report.status.is_feasible() => {
+                content(id, report_json(&report).to_string(), true)
+            }
+            Err(detail) => content(id, error_json(&detail).to_string(), true),
+        };
+    }
+    content(
+        id,
+        report_json(&report).to_string(),
+        !report.status.is_feasible(),
+    )
+}
+
+fn content(id: &Value, text: String, failed: bool) -> Value {
+    result(
+        id,
+        json!({"content": [{"type": "text", "text": text}], "isError": failed}),
+    )
+}
+
+fn result(id: &Value, data: Value) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "result": data})
+}
+
+fn error(id: Value, code: i32, message: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+}

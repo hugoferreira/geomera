@@ -1,0 +1,11 @@
+# Architecture decisions
+
+| Record | Status |
+| --- | --- |
+| [0001 Shared typed sketch library](0001-shared-typed-sketch-library.md) | Accepted |
+| [0002 Sampled constraint solver](0002-sampled-constraint-solver.md) | Accepted |
+| [0003 Profile topology and CAD exchange](0003-profile-topology-and-cad-exchange.md) | Accepted |
+| [0004 Local MCP and editor interfaces](0004-local-mcp-and-editor-interfaces.md) | Accepted |
+
+Use the [record template](template.md) and [Geomera vocabulary](../vocabulary.md)
+for new decisions.

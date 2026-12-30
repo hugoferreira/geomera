@@ -1,0 +1,556 @@
+use super::*;
+
+const FEASIBILITY: f64 = 1e-9;
+
+struct Graph<'a> {
+    sketch: &'a Sketch,
+    scale: f64,
+    edges: Vec<Edge<'a>>,
+}
+
+struct Edge<'a> {
+    constraint: &'a Constraint,
+    parameters: Vec<usize>,
+}
+
+impl Sketch {
+    fn circle_offset(&self, circle: usize) -> usize {
+        2 * self.points.len() + 3 * circle
+    }
+}
+
+impl<'a> Graph<'a> {
+    fn new(sketch: &'a Sketch) -> Self {
+        let mut dimensions: Vec<_> = sketch
+            .constraints
+            .iter()
+            .filter_map(|constraint| match constraint.relation {
+                Relation::Length(_, size)
+                | Relation::Diameter(_, size)
+                | Relation::MinLength(_, size) => Some(size),
+                _ => None,
+            })
+            .collect();
+        dimensions.sort_by(f64::total_cmp);
+        let scale = dimensions
+            .get(dimensions.len() / 2)
+            .copied()
+            .unwrap_or(20.0);
+        let edges = sketch
+            .constraints
+            .iter()
+            .map(|constraint| {
+                let point = |index| [2 * index, 2 * index + 1];
+                let line = |index: usize| {
+                    let line = &sketch.lines[index];
+                    [point(line.start), point(line.end)].concat()
+                };
+                let center = |index| {
+                    let offset = sketch.circle_offset(index);
+                    [offset, offset + 1]
+                };
+                let mut parameters = match constraint.relation {
+                    Relation::Fix(index, _) => point(index).to_vec(),
+                    Relation::Horizontal(index)
+                    | Relation::Vertical(index)
+                    | Relation::Length(index, _)
+                    | Relation::MinLength(index, _) => line(index),
+                    Relation::Parallel(a, b) | Relation::Perpendicular(a, b) => {
+                        [line(a), line(b)].concat()
+                    }
+                    Relation::Midpoint(circle, a, b) => {
+                        [center(circle), point(a), point(b)].concat()
+                    }
+                    Relation::Center(circle, p) => [center(circle), point(p)].concat(),
+                    Relation::Diameter(circle, _) => vec![sketch.circle_offset(circle) + 2],
+                };
+                parameters.sort_unstable();
+                parameters.dedup();
+                Edge {
+                    constraint,
+                    parameters,
+                }
+            })
+            .collect();
+        Self {
+            sketch,
+            scale,
+            edges,
+        }
+    }
+
+    fn residual(&self, relation: &Relation, x: &[f64]) -> Vec<f64> {
+        let point = |index| position(x, 2 * index);
+        let line = |index: usize| {
+            let line = &self.sketch.lines[index];
+            point(line.end).minus(point(line.start))
+        };
+        let circle = |index| position(x, self.sketch.circle_offset(index));
+        let pair = |position: Position| vec![position.x, position.y];
+        match *relation {
+            Relation::Fix(index, target) => pair(
+                point(index).minus(Position::new(target.x / self.scale, target.y / self.scale)),
+            ),
+            Relation::Horizontal(index) => vec![line(index).y],
+            Relation::Vertical(index) => vec![line(index).x],
+            Relation::Parallel(a, b) => {
+                let (a, b) = (line(a), line(b));
+                vec![a.cross(b) / a.norm().max(1e-12) / b.norm().max(1e-12)]
+            }
+            Relation::Perpendicular(a, b) => {
+                let (a, b) = (line(a), line(b));
+                vec![a.dot(b) / a.norm().max(1e-12) / b.norm().max(1e-12)]
+            }
+            Relation::Length(index, size) => vec![line(index).norm() - size / self.scale],
+            Relation::Midpoint(index, a, b) => {
+                pair(circle(index).minus(point(a).midpoint(point(b))))
+            }
+            Relation::Center(index, p) => pair(circle(index).minus(point(p))),
+            Relation::Diameter(index, size) => {
+                vec![2.0 * x[self.sketch.circle_offset(index) + 2] - size / self.scale]
+            }
+            Relation::MinLength(index, size) => {
+                let gap = line(index).norm() - size / self.scale;
+                vec![gap.min(0.0)]
+            }
+        }
+    }
+
+    fn linearize(&self, x: &[f64], soft_weight: f64) -> (Vec<f64>, Vec<Vec<f64>>) {
+        let mut residuals = Vec::new();
+        let mut rows = Vec::new();
+        for edge in &self.edges {
+            let weight = if edge.constraint.soft {
+                soft_weight
+            } else {
+                1.0
+            };
+            if weight == 0.0 {
+                continue;
+            }
+            let (residual, jacobian) = self.differentiate(edge, x);
+            residuals.extend(residual.into_iter().map(|value| value * weight));
+            rows.extend(
+                jacobian
+                    .into_iter()
+                    .map(|row| row.into_iter().map(|value| value * weight).collect()),
+            );
+        }
+        (residuals, rows)
+    }
+
+    fn differentiate(&self, edge: &Edge<'_>, x: &[f64]) -> (Vec<f64>, Vec<Vec<f64>>) {
+        let relation = &edge.constraint.relation;
+        let residual = self.residual(relation, x);
+        let mut rows = vec![vec![0.0; x.len()]; residual.len()];
+        let mut probe = x.to_vec();
+        for &index in &edge.parameters {
+            let step = (x[index].abs() * 1e-12).max(1e-6);
+            probe[index] = x[index] + step;
+            let plus = self.residual(relation, &probe);
+            probe[index] = x[index] - step;
+            let minus = self.residual(relation, &probe);
+            probe[index] = x[index];
+            for ((row, plus), minus) in rows.iter_mut().zip(plus).zip(minus) {
+                row[index] = (plus - minus) / (2.0 * step);
+            }
+        }
+        (residual, rows)
+    }
+
+    fn metrics(&self, x: &[f64], soft_weight: f64) -> (f64, f64, f64) {
+        let mut hard = 0.0_f64;
+        let mut hard_cost = 0.0;
+        let mut soft_cost = 0.0;
+        for edge in &self.edges {
+            let residuals = self.residual(&edge.constraint.relation, x);
+            if edge.constraint.soft {
+                soft_cost += squared_norm(&residuals);
+            } else {
+                hard = hard.max(
+                    residuals
+                        .iter()
+                        .fold(0.0_f64, |max, value| max.max(value.abs())),
+                );
+                hard_cost += squared_norm(&residuals);
+            }
+        }
+        (hard, soft_cost, hard_cost + soft_weight.powi(2) * soft_cost)
+    }
+
+    fn valid_geometry(&self, x: &[f64]) -> bool {
+        x.iter().all(|value| value.is_finite())
+            && self.sketch.lines.iter().all(|line| {
+                position(x, 2 * line.start)
+                    .minus(position(x, 2 * line.end))
+                    .norm()
+                    * self.scale
+                    > 1e-9
+            })
+            && (0..self.sketch.circles.len())
+                .all(|index| x[self.sketch.circle_offset(index) + 2] * self.scale > 1e-9)
+    }
+
+    fn geometry(&self, x: &[f64]) -> (Geometry, Vec<Diagnostic>) {
+        let sketch = self.sketch;
+        let coordinate = |offset| {
+            let p = position(x, offset);
+            Position::new(p.x * self.scale, p.y * self.scale)
+        };
+        let mut geometry = Geometry {
+            name: sketch.name.clone(),
+            units: sketch.units,
+            points: sketch
+                .points
+                .iter()
+                .enumerate()
+                .map(|(index, entity)| SolvedPoint {
+                    name: entity.name.clone(),
+                    construction: entity.construction,
+                    position: coordinate(2 * index),
+                })
+                .collect(),
+            lines: sketch
+                .lines
+                .iter()
+                .map(|line| SolvedLine {
+                    name: line.declaration.name.clone(),
+                    construction: line.declaration.construction,
+                    start: line.start,
+                    end: line.end,
+                })
+                .collect(),
+            circles: sketch
+                .circles
+                .iter()
+                .enumerate()
+                .map(|(index, entity)| {
+                    let offset = sketch.circle_offset(index);
+                    SolvedCircle {
+                        name: entity.name.clone(),
+                        construction: entity.construction,
+                        center: coordinate(offset),
+                        radius: x[offset + 2] * self.scale,
+                    }
+                })
+                .collect(),
+            render: sketch.render,
+            profiles: Vec::new(),
+        };
+        let (profiles, diagnostics) = topology::profiles(&geometry);
+        geometry.profiles = profiles;
+        (geometry, diagnostics)
+    }
+}
+
+fn position(x: &[f64], index: usize) -> Position {
+    Position::new(x[index], x[index + 1])
+}
+
+fn squared_norm(values: &[f64]) -> f64 {
+    values.iter().map(|value| value * value).sum()
+}
+
+fn seed(graph: &Graph<'_>, attempt: usize) -> Vec<f64> {
+    let sketch = graph.sketch;
+    let mut x = Vec::with_capacity(sketch.circle_offset(sketch.circles.len()));
+    let count = sketch.points.len().max(3) as f64;
+    let rotation = (attempt / 4) as f64 * 0.49;
+    let sx = if attempt & 1 == 0 { 1.0 } else { -1.0 };
+    let sy = if attempt & 2 == 0 { 1.0 } else { -1.0 };
+    for index in 0..sketch.points.len() {
+        let angle = std::f64::consts::TAU * (index as f64 / count - 0.375) + rotation;
+        x.extend([sx * angle.cos(), sy * angle.sin()]);
+    }
+    for index in 0..sketch.circles.len() {
+        let center_x = if index == 0 { 0.0 } else { index as f64 * 0.7 };
+        x.extend([center_x, 0.0, 0.25]);
+    }
+    for constraint in sketch
+        .constraints
+        .iter()
+        .filter(|constraint| !constraint.soft)
+    {
+        match constraint.relation {
+            Relation::Fix(p, target) => {
+                x[2 * p] = target.x / graph.scale;
+                x[2 * p + 1] = target.y / graph.scale;
+            }
+            Relation::Diameter(c, size) => {
+                x[sketch.circle_offset(c) + 2] = size / graph.scale / 2.0
+            }
+            _ => {}
+        }
+    }
+    x
+}
+
+fn improve(graph: &Graph<'_>, mut x: Vec<f64>, weight: f64, iterations: usize) -> Vec<f64> {
+    let mut damping: f64 = 1e-3;
+    let mut metrics = graph.metrics(&x, weight);
+    for _ in 0..iterations {
+        if (weight == 0.0 && metrics.0 <= FEASIBILITY / 8.0) || metrics.2 <= 1e-28 {
+            break;
+        }
+        let (residuals, rows) = graph.linearize(&x, weight);
+        let mut normal = vec![vec![0.0; x.len()]; x.len()];
+        let mut rhs = vec![0.0; x.len()];
+        for (residual, row) in residuals.into_iter().zip(rows) {
+            for (i, &value) in row.iter().enumerate().filter(|(_, value)| **value != 0.0) {
+                rhs[i] -= value * residual;
+                for (j, &other) in row[..=i].iter().enumerate() {
+                    normal[i][j] += value * other;
+                }
+            }
+        }
+        for i in 0..x.len() {
+            for j in 0..i {
+                normal[j][i] = normal[i][j];
+            }
+            normal[i][i] += damping * (1.0 + normal[i][i]);
+        }
+        let Some(delta) = eliminate(normal, rhs) else {
+            break;
+        };
+        let candidate: Vec<_> = x.iter().zip(delta.iter()).map(|(a, b)| a + b).collect();
+        let next = graph.metrics(&candidate, weight);
+        if next.2 < metrics.2 && candidate.iter().all(|value| value.is_finite()) {
+            x = candidate;
+            metrics = next;
+            damping = (damping / 4.0).max(1e-12);
+            if squared_norm(&delta) < 1e-24 {
+                break;
+            }
+        } else {
+            damping *= 8.0;
+            if damping > 1e12 {
+                break;
+            }
+        }
+    }
+    x
+}
+
+fn eliminate(mut matrix: Vec<Vec<f64>>, mut rhs: Vec<f64>) -> Option<Vec<f64>> {
+    let size = rhs.len();
+    for col in 0..size {
+        let pivot =
+            (col..size).max_by(|&a, &b| matrix[a][col].abs().total_cmp(&matrix[b][col].abs()))?;
+        matrix.swap(col, pivot);
+        rhs.swap(col, pivot);
+        let (head, tail) = matrix.split_at_mut(col + 1);
+        let pivot_row = &head[col];
+        if pivot_row[col].abs() < 1e-15 {
+            return None;
+        }
+        for (offset, row) in tail.iter_mut().enumerate() {
+            let factor = row[col] / pivot_row[col];
+            for (value, pivot) in row[col..].iter_mut().zip(&pivot_row[col..]) {
+                *value -= factor * pivot;
+            }
+            rhs[col + 1 + offset] -= factor * rhs[col];
+        }
+    }
+    for i in (0..size).rev() {
+        rhs[i] = (rhs[i]
+            - matrix[i][i + 1..]
+                .iter()
+                .zip(&rhs[i + 1..])
+                .map(|(a, b)| a * b)
+                .sum::<f64>())
+            / matrix[i][i];
+    }
+    Some(rhs)
+}
+
+fn rank(graph: &Graph<'_>, x: &[f64]) -> (usize, Vec<Diagnostic>) {
+    let mut basis: Vec<Vec<f64>> = Vec::new();
+    let mut diagnostics = Vec::new();
+    for edge in graph.edges.iter().filter(|edge| !edge.constraint.soft) {
+        // Inequalities bound motion on one side and leave the local dimension intact.
+        if matches!(edge.constraint.relation, Relation::MinLength(..)) {
+            continue;
+        }
+        let (_, rows) = graph.differentiate(edge, x);
+        let previous = basis.len();
+        for mut row in rows {
+            let initial = squared_norm(&row).sqrt();
+            for _ in 0..2 {
+                for direction in &basis {
+                    let projection: f64 = row.iter().zip(direction).map(|(a, b)| a * b).sum();
+                    for (a, b) in row.iter_mut().zip(direction) {
+                        *a -= projection * b;
+                    }
+                }
+            }
+            let norm = squared_norm(&row).sqrt();
+            if norm > 1e-7 * initial.max(1.0) {
+                row.iter_mut().for_each(|value| *value /= norm);
+                basis.push(row);
+            }
+        }
+        if previous == basis.len() {
+            diagnostics.push(diagnostic(
+                "redundant",
+                Some(edge.constraint.line),
+                "constraint adds no independent local equality",
+            ));
+        }
+    }
+    (basis.len(), diagnostics)
+}
+
+fn contradiction(sketch: &Sketch) -> Option<Diagnostic> {
+    let mut earlier: Vec<&Constraint> = Vec::new();
+    for current in sketch
+        .constraints
+        .iter()
+        .filter(|constraint| !constraint.soft)
+    {
+        for previous in &earlier {
+            use Relation::*;
+            let conflicts = match (&previous.relation, &current.relation) {
+                (Fix(a, p), Fix(b, q)) => a == b && p != q,
+                (Length(a, p), Length(b, q)) | (Diameter(a, p), Diameter(b, q)) => a == b && p != q,
+                (Length(a, p), MinLength(b, q)) | (MinLength(b, q), Length(a, p)) => {
+                    a == b && p < q
+                }
+                (Horizontal(a), Vertical(b)) | (Vertical(b), Horizontal(a)) => a == b,
+                (Parallel(a, b), Perpendicular(c, d)) | (Perpendicular(c, d), Parallel(a, b)) => {
+                    (a == c && b == d) || (a == d && b == c)
+                }
+                _ => false,
+            };
+            if conflicts {
+                return Some(diagnostic(
+                    "inconsistent",
+                    Some(current.line),
+                    format!("constraint conflicts with line {}", previous.line),
+                ));
+            }
+        }
+        if matches!(current.relation, Relation::Perpendicular(a, b) if a == b) {
+            return Some(diagnostic(
+                "inconsistent",
+                Some(current.line),
+                "a nonzero line cannot be perpendicular to itself",
+            ));
+        }
+        earlier.push(current);
+    }
+    None
+}
+
+/// Solve and rank a small constraint graph, using deterministic initial samples.
+pub fn solve(sketch: &Sketch) -> SolveReport {
+    if let Some(conflict) = contradiction(sketch) {
+        return SolveReport {
+            status: SolveStatus::Inconsistent,
+            degrees_of_freedom: None,
+            max_residual: None,
+            diagnostics: vec![conflict],
+            geometry: None,
+            alternatives: Vec::new(),
+        };
+    }
+    let graph = Graph::new(sketch);
+    let has_preferences = sketch.constraints.iter().any(|constraint| constraint.soft);
+    let mut candidates: Vec<(Vec<f64>, f64)> = Vec::new();
+    let mut best_trial = (f64::INFINITY, Vec::new());
+    for attempt in 0..8 {
+        let mut x = improve(&graph, seed(&graph, attempt), 0.0, 80);
+        if has_preferences {
+            let mut preferred = x.clone();
+            for weight in [0.2, 0.02, 0.002] {
+                preferred = improve(&graph, preferred, weight, 50);
+            }
+            preferred = improve(&graph, preferred, 0.0, 60);
+            let (residual, cost, _) = graph.metrics(&preferred, 0.0);
+            if residual <= FEASIBILITY
+                && graph.valid_geometry(&preferred)
+                && (graph.metrics(&x, 0.0).0 > FEASIBILITY
+                    || !graph.valid_geometry(&x)
+                    || cost < graph.metrics(&x, 0.0).1)
+            {
+                x = preferred;
+            }
+        }
+        let (residual, cost, _) = graph.metrics(&x, 0.0);
+        if residual < best_trial.0 {
+            best_trial = (residual, x.clone());
+        }
+        if residual > FEASIBILITY || !graph.valid_geometry(&x) {
+            continue;
+        }
+        let underdetermined = !has_preferences && rank(&graph, &x).0 < x.len();
+        if candidates
+            .iter()
+            .all(|(other, _)| other.iter().zip(&x).any(|(a, b)| (a - b).abs() > 1e-5))
+        {
+            candidates.push((x.clone(), cost));
+        }
+        if underdetermined {
+            break;
+        }
+    }
+    if candidates.is_empty() {
+        let mut diagnostics = vec![diagnostic(
+            "unresolved",
+            None,
+            "no feasible, nondegenerate geometry found by the sampled solver",
+        )];
+        for edge in graph.edges.iter().filter(|edge| !edge.constraint.soft) {
+            let max = graph
+                .residual(&edge.constraint.relation, &best_trial.1)
+                .into_iter()
+                .fold(0.0_f64, |max, value| max.max(value.abs()));
+            if max > FEASIBILITY {
+                diagnostics.push(diagnostic(
+                    "residual",
+                    Some(edge.constraint.line),
+                    format!("normalized residual {max:.3e}"),
+                ));
+            }
+        }
+        return SolveReport {
+            status: SolveStatus::Unresolved,
+            degrees_of_freedom: None,
+            max_residual: Some(best_trial.0),
+            diagnostics,
+            geometry: None,
+            alternatives: Vec::new(),
+        };
+    }
+    candidates.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let (x, _) = &candidates[0];
+    let (equality_rank, mut diagnostics) = rank(&graph, x);
+    let degrees = x.len() - equality_rank;
+    let (geometry, topology_diagnostics) = graph.geometry(x);
+    diagnostics.extend(topology_diagnostics);
+    let (status, alternatives) = if degrees == 0 {
+        (
+            SolveStatus::Solved,
+            candidates
+                .iter()
+                .skip(1)
+                .filter(|(values, _)| rank(&graph, values).0 == values.len())
+                .map(|(values, _)| graph.geometry(values).0)
+                .collect(),
+        )
+    } else {
+        diagnostics.push(diagnostic(
+            "underdetermined",
+            None,
+            format!("{degrees} local degrees of freedom remain"),
+        ));
+        (SolveStatus::Underdetermined, Vec::new())
+    };
+    SolveReport {
+        status,
+        degrees_of_freedom: Some(degrees),
+        max_residual: Some(graph.metrics(x, 0.0).0),
+        diagnostics,
+        geometry: Some(geometry),
+        alternatives,
+    }
+}

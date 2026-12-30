@@ -1,0 +1,112 @@
+# Using Geomera
+
+Run the commands from the directory containing `Cargo.toml`. Use
+`cargo build --locked --bin geomera` to get a CLI binary in `target/debug`.
+For help with the binary, run `geomera --help`, `geomera solve --help`, or
+`geomera export --help`.
+
+## Inspect a solve
+
+```sh
+cargo run --locked -- solve examples/bracket.geom
+cat examples/bracket.geom | cargo run --locked -- solve - --json
+```
+
+`solve --json` emits one object on stdout. It contains numeric
+`schema_version: 1`, a boolean `ok`, and either a `report` or an `error`.
+The report contains `status`, `degrees_of_freedom` (integer or null),
+`max_residual` (number or null when no numerical search ran), `diagnostics`,
+`geometry` (object or null), and `alternatives` (array of geometry objects).
+Each diagnostic and error contains `code`, `line` (one-based or null), and
+`message`. Consumers can ignore unknown fields.
+
+## Export a sketch
+
+```sh
+cargo run --locked -- export examples/bracket.geom --format dxf > bracket.dxf
+cargo run --locked -- export examples/bracket.geom --format cad-json --branch 2 > bracket.json
+```
+
+Exports go to stdout and diagnostics go to stderr. Use `-` as the input
+path to supply sketch source through a pipe. Commands take one sketch per
+invocation and run without prompts. SVG is the default export format.
+
+| Format | Contents |
+| --- | --- |
+| `svg` | A standalone image with line and circle elements, isolated points, and optional dimension labels. |
+| `dxf` | A text drawing with model units, line and circle entities, isolated points, and optional text labels. Construction entities use a separate layer. |
+| `cad-json` | A versioned Geomera interchange object with `schema_version`, `branch`, `sketch` (typed IR), and `geometry`. Geometry includes y-up coordinates, connectivity and profile nesting. The sketch retains the input relations. Import into a particular CAD application requires an adapter. |
+
+Line endpoints and profile boundary members in CAD sketch JSON use zero-based
+indices into their respective geometry arrays. The typed IR stores separate
+point, line, and circle arrays in declaration order, and its constraint operands
+refer to entries by index. Branch zero selects the preferred geometry.
+Positive indices select from the alternatives in report order.
+
+| CLI exit status | Meaning |
+| --- | --- |
+| 0 | Feasible result, including an underdetermined sketch. |
+| 1 | I/O or serialization failure. |
+| 2 | Invalid command or arguments. |
+| 3 | Sketch source failed validation. |
+| 4 | No feasible geometry was found, or an export branch was unavailable. |
+
+## Desktop editor
+
+```sh
+cargo run --locked --features editor --bin geomera-editor
+cargo run --locked --features editor --bin geomera-editor -- examples/bracket.geom
+```
+
+The first command opens the built-in bracket. The second opens a local sketch
+file and enables **Save source**. Edit the left pane to solve in the background
+and update the preview. Drag to pan, scroll to zoom, or select **Fit**. The
+branch selector appears when alternatives are available. **Copy SVG** and
+**Copy DXF** copy the selected branch to the clipboard.
+
+## MCP server
+
+Build `geomera` and configure your MCP client to start it with `mcp` as the
+only argument. A typical stdio configuration looks like this.
+
+```json
+{
+  "mcpServers": {
+    "geomera": {
+      "command": "/absolute/path/to/geomera/target/debug/geomera",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+| Tool | Arguments | Result |
+| --- | --- | --- |
+| `solve_sketch` | `source` string | Versioned solve JSON as text content. |
+| `export_sketch` | `source` string, `format` (`svg`, `dxf`, `cad-json`), optional `branch` integer | The requested artifact as text content. |
+
+Both tools accept source directly and make no filesystem or network calls.
+Sketch errors set `isError` and return JSON diagnostics. The server uses
+newline-delimited JSON-RPC over stdio and supports MCP initialization for
+`2025-11-25`, `2025-06-18`, `2025-03-26` and `2024-11-05`.
+[Model Context Protocol stdio transport](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+
+## Rust library
+
+Add the local package to the consuming project's dependencies and turn off
+the CLI feature if the project only embeds the library.
+
+```toml
+geomera = { path = "../geomera", default-features = false }
+```
+
+```rust
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let sketch = geomera::parse(geomera::BRACKET)?;
+    let report = geomera::solve(&sketch);
+    if let Some(geometry) = &report.geometry {
+        std::fs::write("bracket.svg", geomera::render_svg(geometry))?;
+    }
+    Ok(())
+}
+```

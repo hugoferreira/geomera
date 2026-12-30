@@ -1,0 +1,252 @@
+//! Parse, solve, inspect and render a Geomera sketch.
+mod export;
+mod parser;
+mod solver;
+mod topology;
+
+use serde::Serialize;
+use std::fmt;
+
+pub use export::{dimensions, render_dxf, render_svg, view_bounds, visible_isolated_point};
+pub use parser::parse;
+pub use solver::solve;
+
+pub const BRACKET: &str = include_str!("../examples/bracket.geom");
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Position {
+    pub x: f64,
+    pub y: f64,
+}
+
+impl Position {
+    fn new(x: f64, y: f64) -> Self {
+        Self { x, y }
+    }
+
+    fn minus(self, other: Self) -> Self {
+        Self::new(self.x - other.x, self.y - other.y)
+    }
+
+    fn midpoint(self, other: Self) -> Self {
+        Self::new((self.x + other.x) / 2.0, (self.y + other.y) / 2.0)
+    }
+
+    fn norm(self) -> f64 {
+        self.x.hypot(self.y)
+    }
+
+    fn cross(self, other: Self) -> f64 {
+        self.x * other.y - self.y * other.x
+    }
+
+    fn dot(self, other: Self) -> f64 {
+        self.x * other.x + self.y * other.y
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Units {
+    #[default]
+    Mm,
+    Cm,
+    M,
+    In,
+}
+
+impl fmt::Display for Units {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Mm => "mm",
+            Self::Cm => "cm",
+            Self::M => "m",
+            Self::In => "in",
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize)]
+pub struct RenderOptions {
+    pub dimensions: bool,
+    pub construction: bool,
+}
+
+/// Validated sketch IR. Endpoint and constraint references are resolved during parsing.
+#[derive(Debug, Clone, Serialize)]
+pub struct Sketch {
+    name: String,
+    units: Units,
+    points: Vec<Declaration>,
+    lines: Vec<Line>,
+    circles: Vec<Declaration>,
+    constraints: Vec<Constraint>,
+    render: RenderOptions,
+}
+
+impl Sketch {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn units(&self) -> Units {
+        self.units
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct Declaration {
+    name: String,
+    construction: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct Line {
+    declaration: Declaration,
+    start: usize,
+    end: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct Constraint {
+    line: usize,
+    soft: bool,
+    #[serde(flatten)]
+    relation: Relation,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", content = "operands", rename_all = "snake_case")]
+enum Relation {
+    Fix(usize, Position),
+    Horizontal(usize),
+    Vertical(usize),
+    Parallel(usize, usize),
+    Perpendicular(usize, usize),
+    Length(usize, f64),
+    Midpoint(usize, usize, usize),
+    Center(usize, usize),
+    Diameter(usize, f64),
+    MinLength(usize, f64),
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Diagnostic {
+    pub code: &'static str,
+    pub line: Option<usize>,
+    pub message: String,
+}
+
+impl fmt::Display for Diagnostic {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(line) = self.line {
+            write!(f, "line {line}: ")?;
+        }
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for Diagnostic {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SolveStatus {
+    Solved,
+    Underdetermined,
+    Inconsistent,
+    Unresolved,
+}
+
+impl SolveStatus {
+    pub fn is_feasible(self) -> bool {
+        matches!(self, Self::Solved | Self::Underdetermined)
+    }
+}
+
+impl fmt::Display for SolveStatus {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Solved => "solved",
+            Self::Underdetermined => "underdetermined",
+            Self::Inconsistent => "inconsistent",
+            Self::Unresolved => "unresolved",
+        })
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SolvedPoint {
+    pub name: String,
+    pub position: Position,
+    pub construction: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SolvedLine {
+    pub name: String,
+    pub start: usize,
+    pub end: usize,
+    pub construction: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SolvedCircle {
+    pub name: String,
+    pub center: Position,
+    pub radius: f64,
+    pub construction: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Boundary {
+    Lines {
+        points: Vec<usize>,
+        lines: Vec<usize>,
+    },
+    Circle {
+        circle: usize,
+    },
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Profile {
+    pub boundary: Boundary,
+    pub holes: Vec<Boundary>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Geometry {
+    pub name: String,
+    pub units: Units,
+    pub points: Vec<SolvedPoint>,
+    pub lines: Vec<SolvedLine>,
+    pub circles: Vec<SolvedCircle>,
+    pub profiles: Vec<Profile>,
+    pub render: RenderOptions,
+}
+
+/// A feasible candidate selected by the solver, with other sampled branches when available.
+#[derive(Debug, Clone, Serialize)]
+pub struct SolveReport {
+    pub status: SolveStatus,
+    pub degrees_of_freedom: Option<usize>,
+    pub max_residual: Option<f64>,
+    pub diagnostics: Vec<Diagnostic>,
+    pub geometry: Option<Geometry>,
+    pub alternatives: Vec<Geometry>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Bounds {
+    pub min: Position,
+    pub max: Position,
+}
+
+fn diagnostic(code: &'static str, line: Option<usize>, message: impl Into<String>) -> Diagnostic {
+    Diagnostic {
+        code,
+        line,
+        message: message.into(),
+    }
+}

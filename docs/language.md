@@ -1,0 +1,56 @@
+# Sketch language
+
+A document starts with `sketch NAME` at column 1. Indent the body and indent
+the entries in `constrain` and `render` a second time. Use spaces. Entries
+within a block use the same indentation. Blank lines and comments beginning
+with `#` are ignored.
+
+Names are case sensitive and start with an ASCII letter or underscore.
+Subsequent characters can also include digits. All entities share one namespace.
+References can point forward within the sketch.
+
+`units mm`, `units cm`, `units m`, and `units in` set the document's
+coordinate and dimension units. The default is `mm`. Values use decimal or
+scientific notation without unit suffixes. The input magnitude is limited to
+`1e9`, and dimensions must be at least `1e-6` in sketch units.
+
+## Entities
+
+| Declaration | Meaning |
+| --- | --- |
+| `point A, B` | Declare two points with initially unknown coordinates. |
+| `line AB = A -- B` | Declare a segment with two distinct point names. Reusing a point name connects segments in the topology. |
+| `circle H` | Declare a circle with unknown center and radius. Lists such as `circle H, J` also work. |
+| `construction line Diagonal = A -- C` | Mark the line as construction geometry. The prefix also works with points and circles. |
+
+## Hard constraints
+
+| Entry within `constrain` | Effect |
+| --- | --- |
+| `A = origin` or `A = (3, -2)` | Fix the coordinates of a point. |
+| `horizontal AB` or `vertical AB` | Align the segment with a sketch axis. |
+| `parallel AB CD` or `perpendicular AB BC` | Constrain the segment directions. |
+| `length AB = 80` | Set a segment length. |
+| `length AB >= 80` | Set a lower bound on a segment length. |
+| `H.center = A` | Center a circle on a point. |
+| `H.center = midpoint(A, C)` | Center a circle halfway between two points. |
+| `H.diameter = 10` | Set a circle diameter. |
+
+## Soft constraints
+
+Prefix any constraint with `prefer` to make it soft. For example, adding
+`prefer C = (80, 40)` to the [bracket](../examples/bracket.geom) favors the
+branch extending right and up from the origin. Preferences can also place
+entities where hard constraints leave room for movement.
+
+## Rendering
+
+Both render options default to `off`.
+
+| Entry within `render` | Effect |
+| --- | --- |
+| `dimensions on` | Show computed lengths of visible segments and diameters of visible circles. |
+| `construction on` | Show construction entities. A visible segment uses both endpoints even when one of them is a construction point. |
+
+See [topology](solver.md#topology) for how connected lines and nested
+boundaries become profiles.
