@@ -1,4 +1,5 @@
 use super::*;
+mod parameters;
 mod relations;
 
 use crate::SourceEntity as Entity;
@@ -104,6 +105,7 @@ fn parse_sketch(
         hatch_annotations: Vec::new(),
     };
     let mut entities = HashMap::new();
+    let mut bindings = parameters::Bindings::default();
     let mut pending_lines = Vec::new();
     let mut pending_arcs = Vec::new();
     let mut pending_constraints = Vec::new();
@@ -224,12 +226,21 @@ fn parse_sketch(
                 }
             }
             [Word(K::Render)] if !construction => block = Some(Block::Render { indent: None }),
+            [Word(K::Param), name, Punct(S::Equal), expression @ ..]
+                if !construction && !expression.is_empty() =>
+            {
+                bindings.collect(line, name.text(), expression)?;
+            }
+            [Word(K::Param), ..] if !construction => {
+                return Err(syntax(line, "expected 'param NAME = EXPRESSION'"));
+            }
             [Word(K::Grid), args @ ..] if !construction => {
                 if sketch.grid.is_some() {
                     return Err(syntax(line, "duplicate grid declaration"));
                 }
                 let reader = OperandReader {
                     entities: &entities,
+                    parameters: &parameters::Values::new(),
                     sketch: &sketch,
                     line,
                 };
@@ -381,7 +392,7 @@ fn parse_sketch(
             _ => {
                 return Err(syntax(
                     line,
-                    "expected units, point, line, circle, arc, constrain or render",
+                    "expected units, param, point, line, circle, arc, constrain or render",
                 ));
             }
         }
@@ -451,9 +462,11 @@ fn parse_sketch(
     let source_lines =
         (source_map.is_some() || link_dimensions).then(|| source.lines().collect::<Vec<_>>());
     let mut dimension_targets = Vec::new();
+    let parameters = bindings.resolve(sketch.units, &entities)?;
     for (line, pending) in pending_constraints {
         let reader = OperandReader {
             entities: &entities,
+            parameters: &parameters,
             sketch: &sketch,
             line,
         };
@@ -498,26 +511,36 @@ fn parse_sketch(
     for (line, tokens) in pending_dimensions {
         let reader = OperandReader {
             entities: &entities,
+            parameters: &parameters,
             sketch: &sketch,
             line,
         };
         let mut dimension = reader.dimension_annotation(&tokens[1..])?;
         dimension.driver = unique_dimension_target(&dimension_targets, dimension.measure)
             .map(|target| target.driver());
-        if let Some(driver) = dimension.driver.filter(|driver| driver.literal.is_none()) {
-            dimension.expression = sketch
+        if let Some(driver) = dimension.driver.filter(|driver| driver.literal.is_none())
+            && let Some(constraint) = sketch
                 .constraints
                 .iter()
                 .find(|constraint| constraint.line == driver.constraint_line)
-                .and_then(|constraint| {
-                    dimensions::DimensionExpression::from_relation(&constraint.relation)
-                });
+            && let Some(lines) = &source_lines
+        {
+            let driver_reader = OperandReader {
+                line: driver.constraint_line,
+                ..reader
+            };
+            dimension.expression = driver_reader.dimension_expression(
+                &constraint.relation,
+                dimension.measure,
+                lines[driver.constraint_line - 1],
+            )?;
         }
         sketch.dimension_annotations.push(dimension);
     }
     for (line, tokens) in pending_hatches {
         let reader = OperandReader {
             entities: &entities,
+            parameters: &parameters,
             sketch: &sketch,
             line,
         };
@@ -528,6 +551,7 @@ fn parse_sketch(
     for (line, tokens) in pending_drafting {
         let reader = OperandReader {
             entities: &entities,
+            parameters: &parameters,
             sketch: &sketch,
             line,
         };
@@ -695,21 +719,26 @@ fn identifier(text: &str) -> bool {
         && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
+fn validate_name(name: &str, kind: &str, line: usize) -> Result<(), Diagnostic> {
+    if !identifier(name) {
+        return Err(syntax(line, format!("invalid {kind} name '{name}'")));
+    }
+    if matches!(K::parse(name), Some(K::Origin | K::XAxis | K::YAxis)) {
+        return Err(syntax(
+            line,
+            format!("'{name}' is a built-in sketch reference. Choose another {kind} name."),
+        ));
+    }
+    Ok(())
+}
+
 fn declare(
     entities: &mut HashMap<String, Entity>,
     name: &str,
     entity: Entity,
     line: usize,
 ) -> Result<(), Diagnostic> {
-    if !identifier(name) {
-        return Err(syntax(line, format!("invalid entity name '{name}'")));
-    }
-    if matches!(K::parse(name), Some(K::Origin | K::XAxis | K::YAxis)) {
-        return Err(syntax(
-            line,
-            format!("'{name}' is a built-in sketch reference. Choose another entity name."),
-        ));
-    }
+    validate_name(name, "entity", line)?;
     if entities.len() == MAX_DECLARATIONS {
         return Err(diagnostic(
             "sketch_limit",

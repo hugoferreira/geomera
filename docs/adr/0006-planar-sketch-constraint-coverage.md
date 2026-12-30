@@ -19,6 +19,11 @@ with signed sweeps, bounded incidence and contact, dimensions, and connected
 profiles. Arc point references resolve to named points. Conics, splines, and
 the later constraint modes remain open.
 
+Named parameters now supply [driving dimensions](../language.md#named-parameters).
+They resolve forward references and check units before lowering targets to the
+existing constraint relations. Referencing a parameter does not add solver
+variables. Named measurements derived from solved geometry remain open.
+
 ## Context
 
 Geomera supports points, finite line segments, and circles. At `e677ad1`,
@@ -133,7 +138,7 @@ need new geometry types.
 
 | Missing capability | Required coverage |
 | --- | --- |
-| Named driving dimensions and expressions | Reuse a dimension through names and unit-checked scalar expressions. Define evaluation order and cycle diagnostics. Support ratios and differences through typed expressions where they can be lowered without changing the meaning. |
+| Named driving dimensions and expressions | Named parameters provide unit-checked scalar expressions and cycle diagnostics. During parsing, resolved values become constraint targets so the solver can identify which constraints changed after a parameter edit. |
 | Reference dimensions | Display selected solved measurements with the existing dimension rows. Named reference values and drafting presentation of reference status remain open. |
 | Disabled constraints and drag locks | Preserve an explicitly disabled constraint without adding it to the solve. Model SolveSpace's lock-where-dragged workflow separately from a literal coordinate lock when Geomera supports direct manipulation. |
 | Upper bounds and ranges | Expand beyond minimum line length to upper and two-sided bounds on dimensions. Keep hard feasibility distinct from preferences. |

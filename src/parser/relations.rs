@@ -1,8 +1,9 @@
 //! Resolve constraint operands and lower source forms into the typed IR.
+use super::parameters::{self, QuantityKind};
 use super::{Entity, syntax};
 use crate::dimensions::{
-    AngularMeasure, DimensionAnnotation, DimensionFormat, DimensionMeasure, DimensionPlacement,
-    DimensionSide,
+    AngularMeasure, DimensionAnnotation, DimensionExpression, DimensionFormat, DimensionMeasure,
+    DimensionPlacement, DimensionSide,
 };
 use crate::drafting::{CutSide, DraftingAnnotation, DraftingFeature};
 use crate::syntax::{
@@ -19,11 +20,39 @@ use std::collections::{HashMap, HashSet};
 
 pub(super) struct OperandReader<'a> {
     pub(super) entities: &'a HashMap<String, Entity>,
+    pub(super) parameters: &'a parameters::Values<'a>,
     pub(super) sketch: &'a Sketch,
     pub(super) line: usize,
 }
 
 impl OperandReader<'_> {
+    pub(super) fn dimension_expression(
+        &self,
+        relation: &Relation,
+        measure: DimensionMeasure,
+        source: &str,
+    ) -> Result<Option<DimensionExpression>, Diagnostic> {
+        if matches!(
+            relation,
+            Relation::Planar(
+                Planar::Angle(_, AngleTarget::Degrees(_))
+                    | Planar::ContactAngle(_, _, _, AngleTarget::Degrees(_))
+            )
+        ) {
+            // Solver angles are normalized. Keep the author's signed target for display.
+            let text = source.split('#').next().unwrap_or_default();
+            let expression: Vec<_> = crate::syntax::tokens(text)
+                .map(|(token, _)| token)
+                .skip_while(|token| *token != Punct(S::Equal))
+                .skip(1)
+                .collect();
+            let value = self.scalar(&expression, QuantityKind::Angle)?;
+            Ok(Some(DimensionExpression::Constant(value)))
+        } else {
+            Ok(DimensionExpression::from_relation(relation, measure))
+        }
+    }
+
     pub(super) fn drafting_annotation(
         &self,
         tokens: &[Token<'_>],
@@ -193,11 +222,30 @@ impl OperandReader<'_> {
     }
 
     fn dimension(&self, text: &str) -> Result<f64, Diagnostic> {
-        let number = self.number(text)?;
+        self.positive_dimension(self.number(text)?)
+    }
+
+    fn positive_dimension(&self, number: f64) -> Result<f64, Diagnostic> {
         if number < 1e-6 {
             return Err(self.error("dimensions must be at least 0.000001"));
         }
         Ok(number)
+    }
+
+    fn scalar(&self, tokens: &[Token<'_>], kind: QuantityKind) -> Result<f64, Diagnostic> {
+        // The single-literal form remains the common path for sketches.
+        if let [token] = tokens
+            && !super::identifier(token.text())
+        {
+            return self.number(token.text());
+        }
+        parameters::evaluate(tokens, self.sketch.units, self.line, |name| {
+            self.parameters
+                .get(name)
+                .copied()
+                .ok_or_else(|| parameters::unknown(name, self.line, self.entities))
+        })?
+        .as_target(kind, self.line)
     }
 
     pub(super) fn grid(&self, tokens: &[Token<'_>]) -> Result<Grid, Diagnostic> {
@@ -482,13 +530,22 @@ impl OperandReader<'_> {
 
     fn target_measure(&self, tokens: &[Token<'_>]) -> Result<MeasureTarget, Diagnostic> {
         let (tokens, factor) = match tokens {
-            [factor, Punct(S::Multiply), rest @ ..] => (rest, self.number(factor.text())?),
+            [factor, Punct(S::Multiply), rest @ ..] => (
+                rest,
+                self.scalar(std::slice::from_ref(factor), QuantityKind::Scalar)?,
+            ),
             _ => (tokens, 1.0),
         };
-        let (tokens, offset) = match tokens {
-            [rest @ .., Punct(S::Add), value] => (rest, self.number(value.text())?),
-            [rest @ .., Punct(S::Subtract), value] => (rest, -self.number(value.text())?),
-            _ => (tokens, 0.0),
+        let offset_at = tokens.iter().position(|token| {
+            matches!(token, Punct(S::Add | S::Subtract | S::Line | S::DashedLine))
+        });
+        let (tokens, offset) = if let Some(index) = offset_at {
+            (
+                &tokens[..index],
+                self.scalar(&tokens[index..], QuantityKind::Length)?,
+            )
+        } else {
+            (tokens, 0.0)
         };
         Ok(MeasureTarget {
             measure: Some(self.measure(tokens)?),
@@ -503,39 +560,41 @@ impl OperandReader<'_> {
         rhs: &[Token<'_>],
     ) -> Result<Relation, Diagnostic> {
         let measure = self.measure(lhs)?;
-        let target = match rhs {
-            [number] if Property::circle_size(number.text()).is_none() => {
-                match measure {
-                    Measure::Length(line) => {
-                        return Ok(Relation::Length(line, self.dimension(number.text())?));
-                    }
-                    Measure::Diameter(circle) => {
-                        return Ok(Relation::Diameter(circle, self.dimension(number.text())?));
-                    }
-                    Measure::Radius(circle) => {
-                        return Ok(Relation::Diameter(
-                            circle,
-                            2.0 * self.dimension(number.text())?,
-                        ));
-                    }
-                    _ => {}
+        let target = if starts_measure(rhs)
+            || matches!(rhs, [_, Punct(S::Multiply), rest @ ..] if starts_measure(rest))
+        {
+            self.target_measure(rhs)?
+        } else {
+            let number = self.scalar(rhs, QuantityKind::Length)?;
+            match measure {
+                Measure::Length(line) => {
+                    return Ok(Relation::Length(line, self.positive_dimension(number)?));
                 }
-                let value = match measure {
-                    Measure::ArcLength(_) | Measure::ArcRadius(_) | Measure::ArcDiameter(_) => {
-                        self.dimension(number.text())?
-                    }
-                    _ => self.number(number.text())?,
-                };
-                if matches!(measure, Measure::Distance(..)) && value < 0.0 {
-                    return Err(self.error("point distance must be nonnegative"));
+                Measure::Diameter(circle) => {
+                    return Ok(Relation::Diameter(circle, self.positive_dimension(number)?));
                 }
-                MeasureTarget {
-                    measure: None,
-                    factor: 0.0,
-                    offset: value,
+                Measure::Radius(circle) => {
+                    return Ok(Relation::Diameter(
+                        circle,
+                        2.0 * self.positive_dimension(number)?,
+                    ));
                 }
+                _ => {}
             }
-            tokens => self.target_measure(tokens)?,
+            let value = match measure {
+                Measure::ArcLength(_) | Measure::ArcRadius(_) | Measure::ArcDiameter(_) => {
+                    self.positive_dimension(number)?
+                }
+                _ => number,
+            };
+            if matches!(measure, Measure::Distance(..)) && value < 0.0 {
+                return Err(self.error("point distance must be nonnegative"));
+            }
+            MeasureTarget {
+                measure: None,
+                factor: 0.0,
+                offset: value,
+            }
         };
         Ok(Relation::Planar(Planar::Measure(measure, target)))
     }
@@ -554,8 +613,12 @@ impl OperandReader<'_> {
 
     fn angle_relation(&self, lhs: &[Token<'_>], rhs: &[Token<'_>]) -> Result<Relation, Diagnostic> {
         let target = match rhs {
-            [number] => AngleTarget::Degrees((-self.number(number.text())?).rem_euclid(360.0)),
-            tokens => AngleTarget::Angle(self.angle(tokens)?),
+            [Word(K::Angle), direction, ..] if !matches!(direction, Punct(_)) => {
+                AngleTarget::Angle(self.angle(rhs)?)
+            }
+            tokens => {
+                AngleTarget::Degrees((-self.scalar(tokens, QuantityKind::Angle)?).rem_euclid(360.0))
+            }
         };
         let relation = match self.angular_measure(lhs)? {
             AngularMeasure::Contact(a, b, point) => Planar::ContactAngle(a, b, point, target),
@@ -701,8 +764,9 @@ impl OperandReader<'_> {
         })
     }
 
-    fn position(&self, x: &str, y: &str) -> Result<Position, Diagnostic> {
-        Ok(Position::new(self.number(x)?, self.number(y)?))
+    fn position(&self, x: &Token<'_>, y: &Token<'_>) -> Result<Position, Diagnostic> {
+        let coordinate = |value| self.scalar(std::slice::from_ref(value), QuantityKind::Length);
+        Ok(Position::new(coordinate(x)?, coordinate(y)?))
     }
 
     fn fixed_entity(&self, name: &str, values: &[Token<'_>]) -> Result<Planar, Diagnostic> {
@@ -716,7 +780,7 @@ impl OperandReader<'_> {
                 Punct(S::Comma),
                 y,
                 Punct(S::Close),
-            ] => (rest, Some(self.position(x.text(), y.text())?)),
+            ] => (rest, Some(self.position(x, y)?)),
             _ => (values, None),
         };
         match values {
@@ -733,8 +797,8 @@ impl OperandReader<'_> {
                 v,
                 Punct(S::Close),
             ] => {
-                let a = self.position(x.text(), y.text())?;
-                let b = self.position(u.text(), v.text())?;
+                let a = self.position(x, y)?;
+                let b = self.position(u, v)?;
                 let (start, end) = if let Some(center) = center {
                     let arc = &self.sketch.arcs[self.arc(name)?];
                     let ra = a.minus(center).norm();
@@ -765,8 +829,9 @@ impl OperandReader<'_> {
             ] if center.is_none() => {
                 let circle = self.circle(name)?;
                 pose.points
-                    .push((PointRef::Center(circle), self.position(x.text(), y.text())?));
-                pose.radii.push((circle, self.dimension(radius.text())?));
+                    .push((PointRef::Center(circle), self.position(x, y)?));
+                let radius = self.scalar(std::slice::from_ref(radius), QuantityKind::Length)?;
+                pose.radii.push((circle, self.positive_dimension(radius)?));
             }
             _ => {
                 return Err(self.error("expected line endpoints, arc endpoints and center, or a circle center and radius"));
@@ -808,8 +873,7 @@ impl OperandReader<'_> {
                             reader.error(format!("duplicate rigid group point '{}'", name.text()))
                         );
                     }
-                    pose.points
-                        .push((point, reader.position(x.text(), y.text())?));
+                    pose.points.push((point, reader.position(x, y)?));
                 }
                 [property, Punct(S::Equal), value]
                     if Property::circle_size(property.text()).is_some() =>
@@ -821,7 +885,8 @@ impl OperandReader<'_> {
                             reader.error(format!("duplicate rigid group size for '{name}'"))
                         );
                     }
-                    let size = reader.dimension(value.text())?;
+                    let size = reader.scalar(std::slice::from_ref(value), QuantityKind::Length)?;
+                    let size = reader.positive_dimension(size)?;
                     pose.radii.push((
                         circle,
                         if kind == Property::Diameter {
@@ -861,12 +926,9 @@ impl OperandReader<'_> {
             let (lhs, rhs) = (&tokens[..equal], &tokens[equal + 1..]);
             match lhs {
                 [Word(K::Gap), _, ..] => {
-                    let [value] = rhs else {
-                        return Err(self.error("expected a numeric gap"));
-                    };
                     return Ok(Relation::Planar(Planar::Gap(
                         self.contact_pair(&lhs[1..], false)?.0,
-                        self.number(value.text())?,
+                        self.scalar(rhs, QuantityKind::Length)?,
                     )));
                 }
                 [Word(K::Angle), _, ..] => return self.angle_relation(lhs, rhs),
@@ -880,16 +942,29 @@ impl OperandReader<'_> {
                     if let Some((name, Property::Sweep)) = Property::split(property.text()) =>
                 {
                     let index = self.arc(name)?;
-                    let [sweep] = rhs else {
-                        return Err(self.error("expected a signed sweep angle in degrees"));
-                    };
-                    let degrees = self.number(sweep.text())?;
+                    let degrees = self.scalar(rhs, QuantityKind::Angle)?;
                     if !(0.0 < degrees.abs() && degrees.abs() < 360.0) {
                         return Err(
                             self.error("the sweep magnitude must be between 0 and 360 degrees")
                         );
                     }
                     return Ok(Relation::Planar(Planar::Sweep(index, -degrees)));
+                }
+                [attribute]
+                    if let Some((point, property @ (Property::X | Property::Y))) =
+                        Property::split(attribute.text()) =>
+                {
+                    let axis = if property == Property::X {
+                        Axis::X
+                    } else {
+                        Axis::Y
+                    };
+                    return Ok(Relation::Planar(Planar::CoordinateDifference(
+                        axis,
+                        PointRef::Origin,
+                        self.point_ref(point)?,
+                        self.scalar(rhs, QuantityKind::Length)?,
+                    )));
                 }
                 _ => {}
             }
@@ -935,7 +1010,7 @@ impl OperandReader<'_> {
                 y,
                 Punct(S::Close),
             ] => {
-                return Ok(fixed(p(point)?, self.position(x.text(), y.text())?));
+                return Ok(fixed(p(point)?, self.position(x, y)?));
             }
             [entity, Punct(S::Equal), values @ ..] if matches!(values, [Punct(S::Open), ..]) => {
                 self.fixed_entity(entity.text(), values)?
@@ -948,10 +1023,10 @@ impl OperandReader<'_> {
             [Word(K::Perpendicular), a, b] => {
                 return Ok(Relation::Perpendicular(line(a)?, line(b)?));
             }
-            [Word(K::Length), name, Punct(S::AtLeast), value] => {
+            [Word(K::Length), name, Punct(S::AtLeast), value @ ..] => {
                 return Ok(Relation::MinLength(
                     line(name)?,
-                    self.dimension(value.text())?,
+                    self.positive_dimension(self.scalar(value, QuantityKind::Length)?)?,
                 ));
             }
             [
@@ -977,24 +1052,6 @@ impl OperandReader<'_> {
                 arc,
                 Punct(S::Close),
             ] => Planar::ArcMidpoint(p(target)?, self.arc(arc.text())?),
-            [attribute, Punct(S::Equal), value]
-                if matches!(
-                    Property::split(attribute.text()),
-                    Some((_, Property::X | Property::Y))
-                ) =>
-            {
-                let (point, axis) = Property::split(attribute.text()).unwrap();
-                Planar::CoordinateDifference(
-                    if axis == Property::X {
-                        Axis::X
-                    } else {
-                        Axis::Y
-                    },
-                    PointRef::Origin,
-                    self.point_ref(point)?,
-                    self.number(value.text())?,
-                )
-            }
             [a, Punct(S::Equal), b] => match (p(a)?, p(b)?) {
                 (PointRef::Center(circle), PointRef::Point(point)) => {
                     return Ok(Relation::Center(circle, point));
@@ -1045,5 +1102,13 @@ impl OperandReader<'_> {
             _ => return Err(self.error("unrecognized constraint")),
         };
         Ok(Relation::Planar(relation))
+    }
+}
+
+fn starts_measure(tokens: &[Token<'_>]) -> bool {
+    match tokens {
+        [Word(K::Length | K::Distance), operand, ..] => !matches!(operand, Punct(_)),
+        [property, ..] => Property::circle_size(property.text()).is_some(),
+        [] => false,
     }
 }

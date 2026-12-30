@@ -25,14 +25,14 @@ within a block use the same indentation. Blank lines and comments beginning
 with `#` are ignored.
 
 Names are case sensitive and start with an ASCII letter or underscore.
-Subsequent characters can also include digits. All entities share one namespace.
-The built-in references `origin`, `x_axis`, and `y_axis` are reserved in
-that namespace. Other keywords can be entity names. References can point
+Subsequent characters can also include digits. Entities and named parameters share
+one namespace. The built-in references `origin`, `x_axis`, and `y_axis` are
+reserved in that namespace. Other keywords can be names. References can point
 forward within the sketch.
 
 `units mm`, `units cm`, `units m`, and `units in` set the document's
-coordinate and dimension units. The default is `mm`. Values use decimal or
-scientific notation without unit suffixes. The input magnitude is limited to
+coordinate and dimension units. The default is `mm`. Bare numbers use decimal or
+scientific notation. The input magnitude is limited to
 `1e9`, and dimensions must be at least `1e-6` in sketch units.
 
 ### Grid
@@ -187,8 +187,48 @@ signed perpendicular offset, with the left side of `Edge` positive.
 A length comparison accepts a numeric multiplier and offset around one
 measurement. The offset uses sketch units. Scientific notation works in
 either numeric position, as in `length AB = 2e0*length CD-1e-3`.
-[Named driving dimensions](adr/0006-planar-sketch-constraint-coverage.md#constraint-modes-and-geomera-extensions)
-are proposed.
+
+#### Named parameters
+
+Use `param` in the sketch body to name a value shared by driving dimensions.
+Set the value once and refer to its name in the constraints.
+
+```geomera
+sketch bearing
+    param bore = width/4
+    param width = 40
+    point A, B
+    line Edge = A -- B
+    circle Hole
+    constrain
+        A = origin
+        angle Edge = 0
+        length Edge = width
+        Hole.center = midpoint(A, B)
+        Hole.diameter = bore
+```
+
+A bare number takes its units from the target. In this sketch, both
+`width` and `bore` are used as lengths in millimeters. To declare a length
+in a specific unit, write `param width = 4 cm`. The parser converts it to
+the sketch's units. For an angle, write `param turn = 90 deg`. A typed
+length cannot drive an angle, and a typed angle cannot drive a length.
+
+Use `+`, `-`, `*`, `/`, and parentheses in parameter expressions and
+dimensional targets. Multiplication and division happen first. Spaces
+around operators are optional. Add and subtract values with matching unit
+types. For example, subtract `2 mm` from `4 cm`, or `2` from `40`.
+Multiply a length or angle by a unitless factor. Dividing values with
+matching units gives a unitless ratio. The same scalar values can be used
+as a multiplier or offset around one geometric measurement.
+
+Parameters can refer to other parameters anywhere in the sketch. The
+parser reports unknown names and cycles even in unused definitions.
+Parameter expressions use known values before solving. Use measurement
+comparisons such as `length AB = length CD` for relationships that depend
+on solved geometry. A position tuple can use a parameter name in each
+coordinate slot, as in `A = (width, 0)`.
+[Parametric bracket example](../examples/parametric-bracket.geom)
 
 For sketches written with the earlier angle convention, negate literal
 angles and sweeps to preserve their turns. Remove the old `clockwise`

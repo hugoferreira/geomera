@@ -35,6 +35,7 @@
 | Supporting line | The infinite line through a segment's endpoints. | [Sketch language](language.md#placement-and-connectivity) |
 | Supporting circle | The full circle containing a circular arc. | [Sketch language](language.md#placement-and-connectivity) |
 | Driving dimension | A prescribed value or expression that supplies the target of a dimensional constraint. | [ADR 0006](adr/0006-planar-sketch-constraint-coverage.md#constraint-modes-and-geomera-extensions) |
+| Named parameter | A value or expression declared in sketch source and resolved before solving. | [Named parameters](language.md#named-parameters) |
 | Reference dimension | A proposed measurement of solved geometry that contributes no solver residual. | [ADR 0006](adr/0006-planar-sketch-constraint-coverage.md#constraint-modes-and-geomera-extensions) |
 | Dimension annotation | A drawing element that relates a displayed measurement or driving value to the measured geometry. | [ADR 0010](adr/0010-graphical-dimensions.md) |
 | Dimension line | The line or arc along which arrowheads show the span of a measurement. | [ADR 0010](adr/0010-graphical-dimensions.md) |

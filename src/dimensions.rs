@@ -58,16 +58,27 @@ pub struct DimensionDriver {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum DimensionExpression {
+    Constant(f64),
     Linear(MeasureTarget),
     Angle(Angle),
 }
 
 impl DimensionExpression {
-    pub(crate) fn from_relation(relation: &Relation) -> Option<Self> {
+    pub(crate) fn from_relation(relation: &Relation, measure: DimensionMeasure) -> Option<Self> {
         match *relation {
-            Relation::Planar(Planar::Measure(_, target)) => {
-                target.measure.map(|_| Self::Linear(target))
-            }
+            Relation::Length(_, value) => Some(Self::Constant(value)),
+            Relation::Diameter(_, value) => Some(Self::Constant(
+                if matches!(measure, DimensionMeasure::Linear(Measure::Radius(_))) {
+                    value / 2.0
+                } else {
+                    value
+                },
+            )),
+            Relation::Planar(Planar::Sweep(_, degrees)) => Some(Self::Constant(-degrees)),
+            Relation::Planar(Planar::Measure(_, target)) => Some(match target.measure {
+                Some(_) => Self::Linear(target),
+                None => Self::Constant(target.offset),
+            }),
             Relation::Planar(
                 Planar::Angle(_, AngleTarget::Angle(angle))
                 | Planar::ContactAngle(_, _, _, AngleTarget::Angle(angle)),
@@ -80,6 +91,7 @@ impl DimensionExpression {
 impl DimensionAnnotation {
     fn target(self, geometry: &Geometry) -> Option<f64> {
         let target = match self.expression {
+            Some(DimensionExpression::Constant(value)) => value,
             Some(DimensionExpression::Linear(target)) => {
                 target.factor * geometry.measure(target.measure?) + target.offset
             }

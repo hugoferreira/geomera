@@ -37,6 +37,7 @@ const DIAMETER: &str = "diameter";
 spellings!(Keyword {
     Sketch => "sketch",
     Units => "units",
+    Param => "param",
     Grid => "grid",
     Snap => "snap",
     Square => SQUARE,
@@ -95,6 +96,10 @@ impl Keyword {
     fn help(self) -> (&'static str, &'static str) {
         match self {
             Self::Sketch => ("sketch bracket", "Start a sketch and give it a name."),
+            Self::Param => (
+                "param width = 80",
+                "Name a value or arithmetic expression for reuse in dimensional constraints.",
+            ),
             Self::Units => (
                 "units mm",
                 "Set the units for coordinates and lengths. Choose mm, cm, m, or in.",
@@ -307,6 +312,7 @@ spellings!(Symbol {
     Add => "+",
     Subtract => "-",
     Multiply => "*",
+    Divide => "/",
 }; ALL);
 
 spellings!(Property {
@@ -354,7 +360,7 @@ impl Symbol {
         match bytes {
             [b'-', b'-', b'-', ..] => 3,
             [b'-', b'-', ..] | [b'>', b'=', ..] => 2,
-            [b'=' | b'-' | b'(' | b')' | b',' | b'+' | b'*', ..] => 1,
+            [b'=' | b'-' | b'(' | b')' | b',' | b'+' | b'*' | b'/', ..] => 1,
             _ => 0,
         }
     }
@@ -623,8 +629,11 @@ pub fn source_highlights(line: &str) -> impl Iterator<Item = SourceHighlight> {
     let operation = parts.get(head).copied();
     let assignment = matches!(parts.get(head + 1), Some(Token::Punct(Symbol::Equal)));
     let declares_many = !assignment && matches!(operation, Some(Token::Word(K::Point | K::Circle)));
-    let declares_one =
-        !assignment && matches!(operation, Some(Token::Word(K::Sketch | K::Line | K::Arc)));
+    let declares_one = !assignment
+        && matches!(
+            operation,
+            Some(Token::Word(K::Sketch | K::Param | K::Line | K::Arc))
+        );
     parts
         .into_iter()
         .zip(spans)

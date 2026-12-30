@@ -234,12 +234,22 @@ impl SourceMap {
         text: &str,
         soft: bool,
     ) {
-        let literals = || {
+        let rhs = || {
             syntax::tokens(text)
                 .skip_while(|(token, _)| !matches!(token, Token::Punct(Symbol::Equal)))
                 .skip(1)
-                .filter(|(token, _)| token.text().parse::<f64>().is_ok())
-                .map(|(_, bytes)| bytes)
+        };
+        let literal =
+            |(token, bytes): (Token<'_>, _)| token.text().parse::<f64>().ok().map(|_| bytes);
+        let coordinate_pairs = || {
+            let mut tokens = rhs();
+            std::iter::from_fn(move || {
+                tokens.find(|(token, _)| *token == Token::Punct(Symbol::Open))?;
+                let x = tokens.next()?;
+                tokens.next()?; // comma
+                let y = tokens.next()?;
+                Some([literal(x), literal(y)])
+            })
         };
         let mut target = |point, axis, bytes: Option<Range<usize>>| {
             let position = self.point_positions.entry(point).or_default();
@@ -257,9 +267,9 @@ impl SourceMap {
         };
         match relation {
             Relation::Fix(point, _) => {
-                let mut coordinates = literals();
-                target(*point, Axis::X, coordinates.next());
-                target(*point, Axis::Y, coordinates.next());
+                let [x, y] = coordinate_pairs().next().unwrap_or_default();
+                target(*point, Axis::X, x);
+                target(*point, Axis::Y, y);
                 if soft
                     && let Some((_, bytes)) = syntax::tokens(text)
                         .skip_while(|(token, _)| !matches!(token, Token::Punct(Symbol::Equal)))
@@ -280,7 +290,11 @@ impl SourceMap {
                 PointRef::Origin,
                 PointRef::Point(point),
                 _,
-            )) => target(*point, *axis, literals().next()),
+            )) => {
+                let mut tokens = rhs();
+                let value = tokens.next().and_then(literal);
+                target(*point, *axis, value.filter(|_| tokens.next().is_none()));
+            }
             Relation::Planar(Planar::CoordinateDifference(
                 axis,
                 PointRef::Point(point),
@@ -288,12 +302,12 @@ impl SourceMap {
                 _,
             )) => target(*point, *axis, None),
             Relation::Planar(Planar::Fixed(pose)) => {
-                let mut coordinates = literals();
+                let mut coordinates = coordinate_pairs();
                 // An arc stores its center first in the pose and writes it last in source.
                 let points = &pose.points;
                 let center_first = usize::from(points.len() == 3);
                 for (reference, _) in points[center_first..].iter().chain(&points[..center_first]) {
-                    let (x, y) = (coordinates.next(), coordinates.next());
+                    let [x, y] = coordinates.next().unwrap_or_default();
                     if let PointRef::Point(point) = reference {
                         target(*point, Axis::X, x);
                         target(*point, Axis::Y, y);

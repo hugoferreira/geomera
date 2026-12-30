@@ -88,9 +88,37 @@ pub(super) fn completions(request: &Request) -> Vec<CompletionItem> {
         );
     }
 
-    let mut items = language_items(source_keywords(), prefix, ItemKind::Keyword);
+    let keywords = source_keywords().filter(|word| {
+        *word != "param"
+            || ("param".starts_with(prefix)
+                && !before_word.is_empty()
+                && before_word.bytes().all(|byte| byte == b' ')
+                && request.at.line > 0
+                && at_sketch_body(request, before_word.len()))
+    });
+    let mut items = language_items(keywords, prefix, ItemKind::Keyword);
     items.extend(document_words(request, prefix));
     items
+}
+
+fn at_sketch_body(request: &Request, indent: usize) -> bool {
+    const SEARCH_BATCH: usize = 16;
+    let mut saw_header = false;
+    for start in (0..request.at.line).step_by(SEARCH_BATCH) {
+        let end = (start + SEARCH_BATCH).min(request.at.line);
+        let lines = request.state.lines(start, end);
+        for line in lines.lines() {
+            let code = line.trim_start();
+            if code.is_empty() || code.starts_with('#') {
+                continue;
+            }
+            if saw_header {
+                return line.len() - code.len() == indent;
+            }
+            saw_header = true;
+        }
+    }
+    saw_header
 }
 
 fn document_words(request: &Request, prefix: &str) -> Vec<CompletionItem> {
@@ -214,11 +242,26 @@ mod tests {
     #[test]
     fn preserves_document_words_and_lists_language_keywords_only_once() {
         let items = complete(
-            "sketch demo\n    line panel = A -- B\n    # parallel\n    pa",
+            "sketch demo\n    line panel = A -- B\n    constrain\n        # parallel\n        pa",
             Trigger::Typing,
         );
         let labels: Vec<&str> = items.iter().map(|item| item.label.as_str()).collect();
         assert_eq!(labels, ["parallel", "panel"]);
+    }
+
+    #[test]
+    fn completes_parameter_declarations_at_sketch_body_indent() {
+        let items = complete("sketch demo\n    para", Trigger::Typing);
+        assert!(items.iter().any(|item| item.label == "param"));
+        let items = complete("sketch demo\n    constrain\n        para", Trigger::Typing);
+        assert!(items.iter().all(|item| item.label != "param"));
+        let items = complete("sketch demo\n    param width = para", Trigger::Typing);
+        assert!(items.iter().all(|item| item.label != "param"));
+        let items = complete("sketch demo\npara", Trigger::Typing);
+        assert!(items.iter().all(|item| item.label != "param"));
+        let source = format!("sketch demo\n{}  point A\n  para", "# comment\n".repeat(20));
+        let items = complete(&source, Trigger::Typing);
+        assert!(items.iter().any(|item| item.label == "param"));
     }
 
     #[test]

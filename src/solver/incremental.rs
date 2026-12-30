@@ -505,6 +505,37 @@ mod tests {
         snap B
 ";
 
+    #[test]
+    fn changing_a_named_dimension_preserves_independent_geometry() {
+        let source = SOURCE
+            .replace("length Beam = 12", "length Beam = width")
+            .replace("    point A", "    param width = 12 mm\n    point A");
+        let previous = parse(&source).unwrap();
+        let changed = parse(&source.replace("12 mm", "18 mm")).unwrap();
+        let before = solve(&previous);
+        let fresh = solve(&changed);
+        let (updated, _) = refine(&previous, &changed, &before, &|| false)
+            .expect("editing a named dimension should refine only its component");
+
+        assert_eq!(updated.status, fresh.status);
+        assert_eq!(updated.degrees_of_freedom, fresh.degrees_of_freedom);
+        let before = before.geometry.unwrap();
+        let updated = updated.geometry.unwrap();
+        let fresh = fresh.geometry.unwrap();
+        assert!(
+            updated.points[1]
+                .position
+                .minus(fresh.points[1].position)
+                .norm()
+                < 1e-7
+        );
+        for (old, retained) in before.points[2..].iter().zip(&updated.points[2..]) {
+            assert_eq!(retained.position, old.position);
+        }
+        assert_eq!(updated.circles[0].center, before.circles[0].center);
+        assert_eq!(updated.circles[0].radius, before.circles[0].radius);
+    }
+
     #[rstest]
     #[case("square", "C = (40, 0)", [false, false])]
     #[case("triangular", "C = (40, 0)", [false, false])]
