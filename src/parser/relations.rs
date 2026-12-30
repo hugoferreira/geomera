@@ -127,18 +127,23 @@ impl OperandReader<'_> {
         guide: &str,
         target: &str,
     ) -> Result<Relation, Diagnostic> {
-        use planar::ExtensionTarget;
+        use planar::{ExtensionGuide, ExtensionTarget};
         if [guide, target]
             .iter()
             .any(|name| matches!(Property::split(name), Some((_, Property::Support))))
         {
-            return Err(self.error("'extended' takes a declared line guide and a point or bounded curve; remove '.support'"));
+            return Err(self.error("'extended' takes a declared line or arc guide and a point or bounded curve; remove '.support'"));
         }
-        let guide = self.segment(guide)?;
+        let (guide, end) = match self.entities.get(guide).copied() {
+            Some(Entity::Line(index)) => {
+                (ExtensionGuide::Line(index), self.sketch.lines[index].end)
+            }
+            Some(Entity::Arc(index)) => (ExtensionGuide::Arc(index), self.sketch.arcs[index].end),
+            _ => return Err(self.error(format!("expected a declared line or arc named '{guide}'"))),
+        };
         let hit = self.point_ref(hit)?;
-        let line = &self.sketch.lines[guide];
-        if [PointRef::Point(line.start), PointRef::Point(line.end)].contains(&hit) {
-            return Err(self.error("an extended point must be distinct from both guide endpoints"));
+        if hit == PointRef::Point(end) {
+            return Err(self.error("an extended point must be distinct from the guide end"));
         }
         let target = match self.entities.get(target) {
             Some(Entity::Line(index)) => ExtensionTarget::Path(Locus::Segment(*index)),
@@ -174,16 +179,21 @@ impl OperandReader<'_> {
         }
     }
 
-    pub(super) fn along(&self, operands: &[Token<'_>]) -> Result<Planar, Diagnostic> {
+    pub(super) fn guided(
+        &self,
+        operation: K,
+        operands: &[Token<'_>],
+    ) -> Result<Planar, Diagnostic> {
+        let keyword = Word(operation).text();
         let [part, guide] = operands else {
-            return Err(self.error("expected 'along PART GUIDE'"));
+            return Err(self.error(format!("expected '{keyword} PART GUIDE'")));
         };
         if let Some(token) = operands
             .iter()
             .find(|token| matches!(Property::split(token.text()), Some((_, Property::Support))))
         {
             return Err(self.error(format!(
-                "'along' requires bounded lines or arcs; remove '.support' from '{}'",
+                "'{keyword}' requires bounded lines or arcs; remove '.support' from '{}'",
                 token.text()
             )));
         }
@@ -194,12 +204,20 @@ impl OperandReader<'_> {
         let part = curve(part.text())?;
         let guide = curve(guide.text())?;
         if part == guide {
-            return Err(self.error("'along' requires two distinct entities"));
+            return Err(self.error(format!("'{keyword}' requires two distinct entities")));
         }
-        match (part, guide) {
-            (Entity::Line(part), Entity::Line(guide)) => Ok(Planar::LineAlong(part, guide)),
-            (Entity::Arc(part), Entity::Arc(guide)) => Ok(Planar::ArcAlong(part, guide)),
-            _ => Err(self.error("'along' requires two lines or two arcs")),
+        match (operation, part, guide) {
+            (K::Along, Entity::Line(part), Entity::Line(guide)) => {
+                Ok(Planar::LineAlong(part, guide))
+            }
+            (K::Along, Entity::Arc(part), Entity::Arc(guide)) => Ok(Planar::ArcAlong(part, guide)),
+            (K::Continue, Entity::Line(part), Entity::Line(guide)) => {
+                Ok(Planar::LineContinue(part, guide))
+            }
+            (K::Continue, Entity::Arc(part), Entity::Arc(guide)) => {
+                Ok(Planar::ArcContinue(part, guide))
+            }
+            _ => Err(self.error(format!("'{keyword}' requires two lines or two arcs"))),
         }
     }
 
@@ -1122,7 +1140,9 @@ impl OperandReader<'_> {
                 self.tangent(operands)?
             }
             [Word(K::On), point, name] => Planar::On(p(point)?, self.locus(name.text())?),
-            [Word(K::Along), operands @ ..] => self.along(operands)?,
+            [Word(operation @ (K::Along | K::Continue)), operands @ ..] => {
+                self.guided(*operation, operands)?
+            }
             [Word(K::On), point, Word(K::Supporting), name] => {
                 Planar::On(p(point)?, self.supporting_locus(name.text())?)
             }

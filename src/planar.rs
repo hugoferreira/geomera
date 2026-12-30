@@ -52,6 +52,13 @@ pub(super) enum ExtensionTarget {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", content = "index", rename_all = "snake_case")]
+pub(super) enum ExtensionGuide {
+    Line(usize),
+    Arc(usize),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", content = "target", rename_all = "snake_case")]
 pub(super) enum Symmetry {
     Mirror(Locus),
@@ -306,9 +313,11 @@ pub(super) enum Planar {
     Sweep(usize, f64),
     LineAlong(usize, usize),
     ArcAlong(usize, usize),
+    LineContinue(usize, usize),
+    ArcContinue(usize, usize),
     Extended {
         hit: PointRef,
-        guide: usize,
+        guide: ExtensionGuide,
         target: ExtensionTarget,
     },
     On(PointRef, Locus),
@@ -378,11 +387,12 @@ impl Planar {
                 })
             }
             Self::Rigid(ref pose) => pose.valid(state),
-            Self::LineAlong(part, guide) => {
+            Self::LineAlong(part, guide) | Self::LineContinue(part, guide) => {
                 let (start, end) = state.endpoints(part);
                 let (first, last) = state.endpoints(guide);
                 end.minus(start).dot(last.minus(first)) > 0.0
             }
+            Self::ArcContinue(part, guide) => state.sweep(part) * state.sweep(guide) > 0.0,
             Self::Extended { guide, target, .. } => state.extension_hit(guide, target).is_ok(),
             _ => true,
         }
@@ -488,6 +498,30 @@ impl Planar {
             }
             Self::Extended { hit, guide, target } => {
                 return state.extension_residual(*hit, *guide, *target);
+            }
+            Self::LineContinue(part, guide) => {
+                let (start, end) = state.endpoints(*part);
+                let (first, last) = state.endpoints(*guide);
+                let direction = last.minus(first).unit();
+                let mut rows = pair(start.minus(last));
+                rows.push(direction.cross(end.minus(last)));
+                return Residuals::equalities(rows)
+                    .with_bounds([direction.dot(end.minus(start)).min(0.0)]);
+            }
+            Self::ArcContinue(part, guide) => {
+                let part = state.arc(*part);
+                let guide = state.arc(*guide);
+                let mut rows = pair(part.center.minus(guide.center));
+                let start = part
+                    .center
+                    .plus(part.from)
+                    .minus(guide.center.plus(guide.to));
+                rows.extend([start.x, start.y]);
+                let travel = part.sweep * guide.sweep.signum();
+                return Residuals::equalities(rows).with_bounds([
+                    (-travel).max(0.0),
+                    (travel + guide.sweep.abs() - std::f64::consts::TAU).max(0.0),
+                ]);
             }
             Self::LineAlong(part, guide) => {
                 let (start, end) = state.endpoints(*part);
@@ -1002,6 +1036,14 @@ pub(super) fn coincident_vertices(sketch: &Sketch) -> Vec<usize> {
                 target: ExtensionTarget::Point(point),
                 ..
             }) => (hit, point),
+            Relation::Planar(Planar::LineContinue(part, guide)) => (
+                PointRef::Point(sketch.lines[part].start),
+                PointRef::Point(sketch.lines[guide].end),
+            ),
+            Relation::Planar(Planar::ArcContinue(part, guide)) => (
+                PointRef::Point(sketch.arcs[part].start),
+                PointRef::Point(sketch.arcs[guide].end),
+            ),
             Relation::Center(circle, point) => (PointRef::Center(circle), PointRef::Point(point)),
             _ => continue,
         };

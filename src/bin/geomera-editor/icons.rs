@@ -255,10 +255,17 @@ impl Icon {
                     path(&[(19.0, 18.0), (5.0, 18.0), (15.0, 5.0)]);
                     path(&[(10.0, 12.0), (12.5, 14.0), (13.5, 18.0)]);
                 }
-                Kind::Along | Kind::Extended => {
+                Kind::Along | Kind::Extended | Kind::Continue => {
                     path(&[(3.0, 12.0), (21.0, 12.0)]);
                     path(&[(17.0, 8.0), (21.0, 12.0), (17.0, 16.0)]);
-                    dot(if kind == Kind::Extended { 21.0 } else { 8.0 }, 12.0);
+                    dot(
+                        match kind {
+                            Kind::Extended => 21.0,
+                            Kind::Continue => 3.0,
+                            _ => 8.0,
+                        },
+                        12.0,
+                    );
                 }
                 Kind::Tangent => {
                     circle(12.0, 11.0, 6.0);

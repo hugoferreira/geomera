@@ -20,6 +20,8 @@ cargo run --locked -- export examples/section-hatching.geom --format svg > secti
 | [Trim with guides](trim-with-guides.geom) | `intersection()` locates each cut. `along` keeps both trims on their bounded guides in the guide's direction. | <img src="previews/trim-with-guides.svg" width="230" alt="A segment and an arc ending where they meet vertical cutters"><br>[Preview with construction guides](previews/trim-with-guides-construction.svg) |
 | [Extend to a point](extend-to-point.geom) | `extended()` reaches a named point on the guide's forward ray. | <img src="previews/extend-to-point.svg" width="230" alt="Dashed line guide with a 15 mm solid extension to a point"> |
 | [Extend to a path](extend-to-path.geom) | `extended()` selects the nearer of two forward hits on a circle. | <img src="previews/extend-to-path.svg" width="230" alt="An 11 mm extension reaches the near side of a circle"> |
+| [Extend an arc to a point](extend-arc-to-point.geom) | `continue` shares the guide's center and keeps the tail counterclockwise up to a named point. | <img src="previews/extend-arc-to-point.svg" width="230" alt="A solid arc continues a dashed arc to the stop point"> |
+| [Extend an arc to a path](extend-arc-to-path.geom) | `extended()` selects the first crossing of a segment along the guide's remaining sweep. | <img src="previews/extend-arc-to-path.svg" width="230" alt="An arc extension ends at the upper crossing of a vertical line"> |
 | [Triangular grid](triangular-grid.geom) | An equilateral triangle whose vertices are constrained to an 8 mm grid. Open in the editor to see the grid. | <img src="previews/triangular-grid.svg" width="230" alt="Equilateral triangle with a dimensioned base"> |
 
 ## Drawing annotations

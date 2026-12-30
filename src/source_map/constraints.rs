@@ -2,7 +2,8 @@ use super::{SourceEntity as Entity, SourceSpan, locus_entity, measured_entities,
 use crate::Relation;
 use crate::dimensions::{AngularMeasure, DimensionMeasure};
 use crate::planar::{
-    Angle, AngleTarget, ExtensionTarget, Gap, Measure, Planar, Pose, RoundCurve, Symmetry,
+    Angle, AngleTarget, ExtensionGuide, ExtensionTarget, Gap, Measure, Planar, Pose, RoundCurve,
+    Symmetry,
 };
 use crate::syntax::{Keyword, Property, Token, tokens};
 use std::collections::HashMap;
@@ -31,6 +32,7 @@ constraint_kinds! {
     Midpoint => "Midpoint",
     Incidence => "Point on geometry",
     Along => "Along guide",
+    Continue => "Continuation",
     Extended => "Extended point",
     Horizontal => "Horizontal",
     Vertical => "Vertical",
@@ -245,12 +247,25 @@ fn planar_operands(planar: &Planar, push: &mut impl FnMut(Option<Entity>)) -> Co
         }
         P::Extended { hit, guide, target } => {
             push(point_entity(hit));
-            push(Some(Entity::Line(guide)));
+            push(Some(match guide {
+                ExtensionGuide::Line(index) => Entity::Line(index),
+                ExtensionGuide::Arc(index) => Entity::Arc(index),
+            }));
             push(match target {
                 ExtensionTarget::Point(point) => point_entity(point),
                 ExtensionTarget::Path(locus) => locus_entity(locus),
             });
             Kind::Extended
+        }
+        P::LineContinue(part, guide) => {
+            push(Some(Entity::Line(part)));
+            push(Some(Entity::Line(guide)));
+            Kind::Continue
+        }
+        P::ArcContinue(part, guide) => {
+            push(Some(Entity::Arc(part)));
+            push(Some(Entity::Arc(guide)));
+            Kind::Continue
         }
         P::On(point, locus) => {
             push(point_entity(point));

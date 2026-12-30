@@ -562,13 +562,20 @@ fn parse_sketch(
         if soft && matches!(relation, Relation::Snap(_)) {
             return Err(syntax(line, "'snap' is a hard constraint"));
         }
-        if soft
-            && matches!(
-                relation,
-                Relation::Planar(Planar::ArcAlong(..) | Planar::LineAlong(..))
-            )
-        {
-            return Err(syntax(line, "'along' is a hard constraint"));
+        if soft {
+            let operation = match relation {
+                Relation::Planar(Planar::ArcAlong(..) | Planar::LineAlong(..)) => Some(K::Along),
+                Relation::Planar(Planar::ArcContinue(..) | Planar::LineContinue(..)) => {
+                    Some(K::Continue)
+                }
+                _ => None,
+            };
+            if let Some(operation) = operation {
+                return Err(syntax(
+                    line,
+                    format!("'{}' is a hard constraint", Word(operation).text()),
+                ));
+            }
         }
         if let (Some(map), Some(lines)) = (&mut source_map, &source_lines) {
             map.map_constraint(&relation, line, members, lines, soft, &entities);
@@ -711,16 +718,21 @@ fn resolve_arc_centers(
         let parameters = parameters::Values::new();
         for (line, pending) in constraints {
             if let PendingConstraint::Statement(tokens) = pending
-                && matches!(
-                    tokens.as_slice(),
-                    [Word(K::Prefer), Word(K::Along), operands @ ..]
-                        if !matches!(operands.first(), Some(Punct(S::Equal)))
-                )
+                && let [
+                    Word(K::Prefer),
+                    Word(operation @ (K::Along | K::Continue)),
+                    operands @ ..,
+                ] = tokens.as_slice()
+                && !matches!(operands.first(), Some(Punct(S::Equal)))
             {
-                return Err(syntax(*line, "'along' is a hard constraint"));
+                return Err(syntax(
+                    *line,
+                    format!("'{}' is a hard constraint", Word(*operation).text()),
+                ));
             }
             if let PendingConstraint::Statement(tokens) = pending
-                && let [Word(K::Along), operands @ ..] = tokens.as_slice()
+                && let [Word(operation @ (K::Along | K::Continue)), operands @ ..] =
+                    tokens.as_slice()
                 && !matches!(operands.first(), Some(Punct(S::Equal)))
             {
                 let reader = OperandReader {
@@ -729,8 +741,11 @@ fn resolve_arc_centers(
                     sketch,
                     line: *line,
                 };
-                let Planar::ArcAlong(part, guide) = reader.along(operands)? else {
-                    continue;
+                let (part, guide) = match reader.guided(*operation, operands)? {
+                    Planar::ArcAlong(part, guide) | Planar::ArcContinue(part, guide) => {
+                        (part, guide)
+                    }
+                    _ => continue,
                 };
                 if centers[part].is_none()
                     && guides[part]
@@ -770,7 +785,7 @@ fn resolve_arc_centers(
                     syntax(
                         arc.line,
                         format!(
-                            "arc '{}' needs 'around CENTER' or an 'along' guide",
+                            "arc '{}' needs 'around CENTER' or an 'along' guide or 'continue' guide",
                             arc.declaration.name
                         ),
                     )

@@ -80,6 +80,7 @@ spellings!(Keyword {
     Intersection => "intersection",
     Extended => "extended",
     Along => "along",
+    Continue => "continue",
     At => "at",
     Left => "left",
     Right => "right",
@@ -253,7 +254,11 @@ impl Keyword {
             ),
             Self::Extended => (
                 "point Hit = extended(Guide, Boundary)",
-                "Follow a line past its end to a point or the nearest forward hit on a bounded curve.",
+                "Follow a line or arc past its end to a point or the nearest forward hit on a bounded curve.",
+            ),
+            Self::Continue => (
+                "continue Tail Guide",
+                "Join a line or arc tail at the guide's end and follow its direction.",
             ),
             Self::Along => (
                 "along KeptLine LineGuide\nalong KeptArc ArcGuide",

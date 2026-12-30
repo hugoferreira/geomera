@@ -90,7 +90,7 @@ statements. Keep solver and rendering details out of the sketch.
 | `line AB = A --- B` | Declare a segment with a dashed line style. It participates in constraints and profiles like `--`. |
 | `circle H` | Declare a circle with unknown center and radius. Lists such as `circle H, J` also work. |
 | `arc Cap = A -- B around O` | Declare a circular arc with distinct named start, end, and center points. |
-| `arc Cap = A -- B` | Declare a circular arc whose center comes from an `along` constraint. |
+| `arc Cap = A -- B` | Declare a circular arc whose center comes from an `along` or `continue` constraint. |
 | `construction line Diagonal = A -- C` | Mark the line as construction geometry. The prefix also works with points, circles, and arcs. |
 
 Use `construction` on any entity declaration to mark it as construction
@@ -167,16 +167,25 @@ arc's full circle. Multiple crossings can yield separate solution branches.
 Use `construction point` to hide the point by default.
 [Trim with guides](../examples/trim-with-guides.geom)
 
-Declare `point Hit = extended(Guide, Boundary)` to continue a line from its
-end in its start-to-end direction. A named point target must lie on that
-forward ray. For a bounded line segment, arc, or circle target, use the first
-isolated hit strictly past the guide end. Hits at target endpoints and
-grazing contacts count. Skip a hit at the guide end and look farther along
-the ray. A collinear overlap gives an error because it contains a span of
-hits. Use bare curve names for these bounded targets. The nearest hit is
-computed for each solved guide and target configuration.
+Declare `point Hit = extended(Guide, Boundary)` to find the first hit past
+the end of a line or arc. A line extends along its forward ray. An arc follows
+its supporting circle in the same direction up to and including its own start.
+A named point target must lie on that continuation. For a bounded segment,
+arc, or circle target, use the first isolated hit in the guide's direction.
+Hits at target endpoints and grazing contacts count. Skip a hit at the guide
+end. An overlap gives an error because it contains a span of hits. Use bare
+curve names for bounded targets. The nearest hit is computed for each solved
+guide and target configuration.
 [Extend to a point](../examples/extend-to-point.geom) ·
 [Extend to a path](../examples/extend-to-path.geom)
+
+Use `continue Tail Guide` to join a line or arc tail to the end of a guide of
+the same kind. The tail shares the guide's direction. For arcs it also shares
+the center and radius, and its sweep fits within the remaining portion of the
+circle. You can omit the tail's `around CENTER` when a single guide supplies
+the center.
+[Extend an arc to a point](../examples/extend-arc-to-point.geom) ·
+[Extend an arc to a path](../examples/extend-arc-to-path.geom)
 
 Use `along KeptLine LineGuide` or `along KeptArc ArcGuide` to keep a curve
 on a contiguous portion of a bounded guide of the same kind. The start and

@@ -590,18 +590,41 @@ fn seed(graph: &Graph<'_>, attempt: usize) -> Vec<f64> {
         }
         x.push(sweep);
     }
+    let mut continuations = SmallVec::<[(usize, usize); 4]>::new();
     for edge in &graph.edges {
-        if let Relation::Planar(relation @ Planar::Extended { .. }) = &edge.constraint.relation
-            && let Some((PointRef::Point(point), target)) =
-                relation.extended_seed(&planar::Evaluation {
-                    sketch,
-                    scale: graph.scale,
-                    read: &|index| x[index],
-                })
-            && !locked[graph.point_vertices[point]]
-        {
-            x[2 * point] = target.x;
-            x[2 * point + 1] = target.y;
+        match &edge.constraint.relation {
+            Relation::Planar(relation @ Planar::Extended { target, .. }) => {
+                if let Some((PointRef::Point(point), position)) =
+                    relation.extended_seed(&planar::Evaluation {
+                        sketch,
+                        scale: graph.scale,
+                        read: &|index| x[index],
+                    })
+                    && (!locked[graph.point_vertices[point]]
+                        || matches!(target, planar::ExtensionTarget::Point(_)))
+                {
+                    x[2 * point] = position.x;
+                    x[2 * point + 1] = position.y;
+                }
+            }
+            Relation::Planar(Planar::ArcContinue(part, guide)) => {
+                continuations.push((*part, *guide));
+            }
+            _ => {}
+        }
+    }
+    for (part, guide) in continuations {
+        if targets[part].is_some() {
+            continue;
+        }
+        let tail = &sketch.arcs[part];
+        let start = position(&x, 2 * sketch.arcs[guide].end);
+        let center = position(&x, 2 * tail.center);
+        let end = position(&x, 2 * tail.end);
+        let direction = x[sketch.arc_offset(guide)].signum();
+        let travel = (start.minus(center).angle_to(end.minus(center)) * direction).rem_euclid(TAU);
+        if travel > 0.0 {
+            x[sketch.arc_offset(part)] = travel * direction;
         }
     }
     x
