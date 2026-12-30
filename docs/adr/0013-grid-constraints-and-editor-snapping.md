@@ -18,8 +18,8 @@ satisfy.
 
 ### Grid constraints in sketch source
 
-Use one optional declaration for an axis-aligned square lattice anchored
-at `origin`. The spacing is positive, finite, and expressed in sketch units.
+Use one optional grid declaration anchored at `origin`. The spacing is the
+nearest-neighbor distance in sketch units and must be positive and finite.
 Opt individual point references in with a hard constraint. Proposed syntax:
 
 ```geomera
@@ -34,8 +34,21 @@ sketch bracket
         snap B, Hole.center
 ```
 
-`grid 5` defines positions `(5i, 5j)` for integer indices `i` and `j`.
-`snap` requires each named position to belong to that lattice in every
+| Declaration | Snap sites | Drawn lines |
+| --- | --- | --- |
+| `grid 5` | Vertices of the axis-aligned square lattice. | Square edges. |
+| `grid 5 triangular` | Vertices of an equilateral triangular lattice with horizontal rows. | Triangle edges. |
+| `grid 5 hexagonal` | Vertices of a regular hexagonal tiling with a horizontal edge from the origin. | Hexagon edges. |
+
+With spacing `s`, the square basis is `(s, 0)`, `(0, s)`, and the
+triangular basis is `(s, 0)`, `(s/2, √3 s/2)`. The hexagonal grid uses
+the translation basis `(3s/2, √3 s/2)`, `(3s/2, −√3 s/2)` with two
+vertex offsets `(0, 0)` and `(s, 0)`. A site is an integer combination
+of the basis vectors plus its offset. Hexagon centers themselves form
+a triangular lattice, so the hexagonal option uses the corners to offer
+a distinct set of snap sites.
+
+`snap` requires each named position to belong to that grid in every
 published solution branch. It resolves point references just as other
 constraints do. A line or arc endpoint can be referenced by its named
 point or endpoint property. The grid declaration by itself adds no
@@ -45,10 +58,11 @@ invalid spacing, or invalid operand at its source location. Resolve the
 declaration and references independently of source order within the
 applicable sketch structure.
 
-Treat lattice indices as discrete variables. The solver can try candidate
-indices within its search budget and solve the remaining continuous geometry
-with those positions fixed. Check lattice membership and the ordinary hard
-constraints together on every published candidate. Rounding a continuous
+Treat the site indices, including the hexagonal offset, as discrete variables.
+The solver can try candidate sites within its search budget and solve the
+remaining continuous geometry with those positions fixed. Check grid
+membership and the ordinary hard constraints together on every published
+candidate. Rounding a continuous
 solution can violate a length, incidence, or tangency constraint. Use a
 lattice tolerance bounded relative to spacing and reject placements whose
 coordinates cannot distinguish adjacent sites. Report
@@ -60,25 +74,32 @@ Other feasible index assignments can produce distinct solution branches.
 [Solver diagnostics](../solver.md#diagnostics)
 
 The library owns these semantics for the editor, CLI, MCP, and exports. A
-spacing edit invalidates the solve components with grid constraints. The fixed
-origin and shared spacing do not couple those components to one another.
+spacing or shape edit invalidates the solve components with grid constraints.
+The fixed origin and shared grid definition do not couple those components
+to one another.
 [Incremental solving](0012-incremental-solving.md)
 
 ### Snap while dragging in the editor
 
 Add an off-by-default **Snap while dragging** toggle to the existing **Grid**
 menu, available for sketches with or without a grid declaration. Draw the
-declared lattice when present, retaining the current adaptive grid for other
-sketches. For snapping, use the declared spacing or capture the adaptive
-spacing at gesture start. Keep the origin and spacing fixed throughout that
+declared grid when present. For other sketches, default to the current
+adaptive square grid and allow triangular or hexagonal grids in the menu.
+For snapping, use the declared shape and spacing or capture the editor's
+shape and adaptive spacing at gesture start. Keep them fixed throughout that
 gesture, including while zooming or panning. Grid visibility and opacity
 affect drawing only. If dense lattice marks are thinned for display, retain
 the snapping spacing and show it with the control.
 
-Quantize the requested drag position in sketch coordinates before generating
-the existing numeric edits. Use a deterministic rule at ties and retain enough
-precision in inserted numbers to represent the chosen site. Edit only the axes
-the author can already drag. Keep the constraint mode and existing undo,
+Choose the nearest eligible site by Euclidean distance in sketch coordinates
+before generating numeric edits. Share site generation and membership checks
+between the library, editor, and grid renderer. For oblique grids, rounding
+the basis coordinates independently can miss the nearest site. Consider both
+hexagonal offsets and order ties by site index. Retain enough precision in
+inserted numbers to represent the chosen site within the grid tolerance.
+For a single editable axis, consider sites on the line fixed by the other
+coordinate. If that line has no sites, keep the drag target unchanged and
+indicate why. Keep the constraint mode and existing undo,
 cancel, and revision behavior. Pointer motion that stays in the same snap
 cell should reuse the same draft. A soft position target can still yield a
 solved point away from the requested coordinate. Show the snapped request
@@ -94,9 +115,9 @@ and last-solved preview behavior.
 
 A sketch can define a reproducible grid for selected positions while letting
 other geometry move continuously. The explicit list avoids forcing every
-inferred position onto the lattice. A square grid with a fixed origin keeps
-the first syntax compact. Nonuniform spacing, translation, and rotation can
-be evaluated separately if sketches need them.
+inferred position onto the grid. The square default keeps common declarations
+compact. Nonuniform spacing, translation, and rotation can be evaluated
+separately if sketches need them.
 
 The editor toggle is usable independently of discrete solving. Implement it
 against the current drag path while developing the language constraint and
@@ -112,7 +133,12 @@ measuring discrete search separately.
   exhaustion.
 - For editor snapping, test declared spacing and the fallback without a
   source grid, grid display off, zoom during a drag, fractional spacing,
-  a single editable axis, and preserved soft targets. Verify that repeated
+  a single editable axis with and without reachable sites, and preserved
+  soft targets. Verify that repeated
   motion within one snap cell queues no new solve. Verify exact source
   changes, one-step undo, and Escape. Confirm source lattice constraints
   still apply when the toggle is off.
+- For triangular and hexagonal grids, check spacing and edge orientation,
+  Euclidean nearest-site selection near ties, both hexagonal offsets, and
+  rejection of hexagon centers. Verify that line intersections and point
+  marks correspond to the same sites used by the solver and editor.
