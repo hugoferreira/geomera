@@ -1515,17 +1515,36 @@ mod tests {
         assert!(!editor.source.can_undo());
     }
 
-    #[test]
-    fn inferred_point_gets_a_grab_cursor_and_can_move_along_a_hard_constraint() {
-        let source = include_str!("../../../examples/drag-point.geom");
+    #[rstest::rstest]
+    #[case("", "origin", "", false, false)]
+    #[case("    grid 5 triangular\n", "origin", "", true, false)]
+    #[case("    grid 5 hexagonal\n", "(0, 1)", "", true, true)]
+    #[case("    grid 5 hexagonal\n", "origin", "        snap B\n", false, false)]
+    fn inferred_point_drag_respects_the_fixed_axis_and_both_snap_modes(
+        #[case] grid: &str,
+        #[case] anchor: &str,
+        #[case] hard_snap: &str,
+        #[case] snap_while_dragging: bool,
+        #[case] blocked: bool,
+    ) {
+        let source = format!(
+            "sketch guide\n{grid}    point A, B\n    line AB = A -- B\n    constrain\n        A = {anchor}\n        horizontal AB\n{hard_snap}"
+        );
+        let source = source.as_str();
         let ctx = egui::Context::default();
         let mut editor = crate::Editor::new(source.into(), None, &ctx);
+        editor.view.grid = GridMode::Off;
+        editor.view.snap_while_dragging = snap_while_dragging;
         let (sketch, mut map) = geomera::parse_with_source_map(source).unwrap();
         let mut solver = geomera::PreviewSolver::default();
         let report = solver.solve(sketch);
         solver.populate_source_mobility(&mut map);
         assert_eq!(map.point_mobility(0), [false, false]);
-        assert_eq!(map.point_mobility(1), [true, false]);
+        if hard_snap.is_empty() {
+            assert_eq!(map.point_mobility(1), [true, false]);
+        } else {
+            assert_eq!(map.point_mobility(1), [false, false]);
+        }
         editor.publish_preview(editor.source.version(), Ok((report, map)));
         editor.pending = false;
         let frame = |editor: &mut crate::Editor, events| {
@@ -1560,13 +1579,23 @@ mod tests {
         let transform = Transform::fit(canvas, geometry, 1.0, Vec2::ZERO);
         let fixed = transform.to_screen(geometry.points[0].position);
         let start = transform.to_screen(geometry.points[1].position);
+        let start_on_grid = geometry
+            .grid
+            .is_some_and(|grid| grid.contains(geometry.points[1].position));
         let end = start.lerp(fixed, 0.3) - Vec2::new(0.0, 35.0);
         let hover = |editor: &mut crate::Editor, pos| {
             frame(editor, vec![egui::Event::PointerMoved(pos)])
                 .platform_output
                 .cursor_icon
         };
-        assert_ne!(hover(&mut editor, fixed), egui::CursorIcon::Grab);
+        if anchor == "origin" {
+            assert_ne!(hover(&mut editor, fixed), egui::CursorIcon::Grab);
+        }
+        if !hard_snap.is_empty() {
+            assert_ne!(hover(&mut editor, start), egui::CursorIcon::Grab);
+            assert!(start_on_grid);
+            return;
+        }
         assert_eq!(hover(&mut editor, start), egui::CursorIcon::Grab);
         let press = |pos, pressed| egui::Event::PointerButton {
             pos,
@@ -1577,6 +1606,14 @@ mod tests {
         frame(&mut editor, vec![press(start, true)]);
         assert_eq!(hover(&mut editor, end), egui::CursorIcon::Grabbing);
         assert_eq!(editor.source.text(), source);
+        if blocked {
+            assert!(editor.view.point_gesture.as_ref().unwrap().snap_blocked);
+            assert!(editor.drag.is_none());
+            assert!(editor.worker.is_none());
+            frame(&mut editor, vec![press(end, false)]);
+            assert_eq!(editor.source.text(), source);
+            return;
+        }
         frame(&mut editor, vec![press(end, false)]);
         let updated = editor.source.text();
         assert!(updated.contains("prefer B.x = "), "{updated}");
@@ -1585,7 +1622,11 @@ mod tests {
             .geometry
             .unwrap();
         assert!(geometry.points[1].position.y.abs() < 1e-8);
-        assert!((transform.to_screen(geometry.points[1].position).x - end.x).abs() < 1.0);
+        if snap_while_dragging {
+            assert!(geometry.grid.unwrap().contains(geometry.points[1].position));
+        } else {
+            assert!((transform.to_screen(geometry.points[1].position).x - end.x).abs() < 1.0);
+        }
         editor.source.undo(None, "test").unwrap().unwrap();
         assert_eq!(editor.source.text(), source);
     }

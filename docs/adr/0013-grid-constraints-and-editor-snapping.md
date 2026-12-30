@@ -2,7 +2,7 @@
 
 ## Status
 
-Implemented for source grid declarations, editor dragging, and bounded
+Accepted and implemented for source grid declarations, editor dragging, and bounded
 hard grid constraints on square, triangular, and hexagonal grids.
 
 ## Context
@@ -125,11 +125,19 @@ inferred position onto the grid. The square default keeps common declarations
 compact. Nonuniform spacing, translation, and rotation can be evaluated
 separately if sketches need them.
 
-The editor toggle is usable independently of discrete solving. Implement it
-against the current drag path while developing the language constraint and
-measuring discrete search separately.
+The editor toggle is usable independently of discrete solving. Incremental
+invalidation for constrained grids is tracked in
+[ADR 0012](0012-incremental-solving.md).
 
 ## Verification
+
+The [lattice solver tests](../../tests/grid_constraints.rs) exercise
+published branches, off-grid fixed positions, and bounded search failure.
+The [editor workspace tests](../../src/bin/geomera-editor/canvas.rs) drive
+pointer and keyboard input through the drag path. They cover all three
+shapes with the grid hidden, reuse within a snap cell, zoom during a drag,
+undo and Escape, fixed axes with and without reachable sites, and hard
+source snapping with editor snapping off.
 
 - For source constraints, test negative indices, fractional spacing, omitted
   or duplicate grids, forward references, and a free point alongside a
