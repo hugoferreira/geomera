@@ -82,22 +82,26 @@ cargo run --locked --features editor --bin geomera-editor -- examples/bracket.ge
 ```
 
 The first command opens the built-in bracket. The second opens a local sketch
-file and enables **Save source**. Edit the left pane to solve in the background
-and update the preview. The source pane supports search and replace, undo,
-and indentation-based folding. Hover over a gutter diagnostic for its message.
-Use Ctrl+F, or Command+F on macOS, to find text. Use Ctrl+S, or Command+S
-on macOS, to save an open file. If a file changed on disk, the editor reports
-the conflict and keeps the source in the editor.
+file and enables **Save** when the source changes. Use Ctrl+S, or Command+S
+on macOS, to save from either pane. If a file changed on disk, the editor keeps
+the source in memory and shows the conflict in **Diagnostics**.
 
-The geometry grid is anchored at the sketch origin. The canvas shows the grid
-spacing and, when pointed at, the cursor coordinates in sketch units. Drag to
-pan, scroll to zoom around the pointer, or use the zoom buttons and **Fit**.
-Click a point to reveal its name in the source. Click again at the same
-location to cycle through coincident points. Place the source cursor on an
-entity name in its declaration, or on a point reference in a line or arc
-declaration, to highlight it on the canvas.
-The branch selector appears when alternatives are available. Use **Export**
-to copy the selected branch as SVG or DXF.
+Editing the source updates the preview in the background. On a narrow window,
+switch between **Source** and **Preview** using the workspace tabs. On a wider
+window, drag the divider to resize the panes. Use Ctrl+F, or Command+F on macOS,
+to find text in **Source**, which also supports replace, undo, and folding by
+indentation. Hover over a gutter marker or open **Diagnostics** in the status
+bar to see solver messages.
+
+The preview grid is anchored at the sketch origin and shows the pointer
+coordinates in sketch units. Drag to pan, scroll to zoom around the pointer,
+or use the zoom controls and **Fit** in the preview header. A branch selector
+appears when alternatives are available. Use **Copy** in the document bar to
+copy the sketch source or the selected preview as SVG or DXF.
+
+Click a point in **Preview** to select its declaration in **Source**. Repeated
+clicks cycle through coincident points. Select an entity name or an endpoint
+reference in a declaration to highlight its geometry.
 
 ## MCP server
 

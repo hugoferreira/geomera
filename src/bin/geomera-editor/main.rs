@@ -1,9 +1,10 @@
 mod canvas;
 mod highlight;
 mod links;
+mod workspace;
 
-use eframe::egui::{self, Stroke, Vec2};
-use egui_pop_core::theme::{self, ThemeSpec, Tokens};
+use eframe::egui;
+use egui_pop_core::theme::{self, ThemeSpec};
 use egui_pop_editors::markers::{Diagnostic as SourceDiagnostic, Severity};
 use egui_pop_editors::{CodeEditor, EditorState, Signal};
 use geomera::{Diagnostic, Geometry, SolveReport, SourceEntity, SourceMap};
@@ -26,6 +27,7 @@ struct Editor {
     worker: Option<Receiver<(u64, Preview)>>,
     branch: usize,
     view: canvas::View,
+    workspace: workspace::Workspace,
 }
 
 impl Editor {
@@ -46,6 +48,7 @@ impl Editor {
             worker: None,
             branch: 0,
             view: canvas::View::default(),
+            workspace: workspace::Workspace::default(),
         }
     }
 
@@ -187,91 +190,17 @@ impl Editor {
                 self.source.mark_saved();
                 self.file_error = None;
             }
-            Err(error) => self.file_error = Some(format!("{}: {error}", path.display())),
-        }
-    }
-
-    fn toolbar(&mut self, ui: &mut egui::Ui) {
-        let tokens = Tokens::of(ui.ctx());
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 11.0;
-            let (mark, painter) = ui.allocate_painter(Vec2::splat(22.0), egui::Sense::hover());
-            let rect = mark.rect;
-            let corners = [
-                (0.5, 0.10),
-                (0.89, 0.34),
-                (0.89, 0.72),
-                (0.5, 0.93),
-                (0.11, 0.72),
-                (0.11, 0.34),
-            ]
-            .map(|(x, y)| rect.lerp_inside(Vec2::new(x, y)));
-            painter.add(egui::Shape::closed_line(
-                corners.to_vec(),
-                Stroke::new(1.5, tokens.accent.default),
-            ));
-            painter.line_segment(
-                [corners[4], corners[1]],
-                Stroke::new(1.1, tokens.accent.default),
-            );
-            painter.circle_filled(rect.center(), 2.0, tokens.accent.default);
-            ui.label(egui::RichText::new("Geomera").size(18.0).strong());
-            ui.separator();
-            let filename = self
-                .path
-                .as_ref()
-                .and_then(|path| path.file_name())
-                .map_or_else(|| "Bracket example".into(), |name| name.to_string_lossy());
-            ui.label(egui::RichText::new(filename).color(tokens.text.muted));
-            let modified = self.path.is_some() && self.saved_revision != self.source.version();
-            if modified {
-                ui.colored_label(tokens.status.warning, "Unsaved");
+            Err(error) => {
+                self.file_error = Some(format!("{}: {error}", path.display()));
+                self.workspace.show_diagnostics();
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let export_ready = !self.busy() && self.geometry().is_some();
-                ui.add_enabled_ui(export_ready, |ui| {
-                    ui.menu_button("Export", |ui| {
-                        if let Some(geometry) = self.geometry() {
-                            if ui.button("Copy SVG").clicked() {
-                                ui.ctx().copy_text(geomera::render_svg(geometry));
-                                ui.close();
-                            }
-                            if ui.button("Copy DXF").clicked() {
-                                ui.ctx().copy_text(geomera::render_dxf(geometry));
-                                ui.close();
-                            }
-                        }
-                    })
-                    .response
-                    .on_hover_text("Copy the selected branch as SVG or DXF");
-                });
-                if self.path.is_some()
-                    && ui
-                        .add_enabled(modified, egui::Button::new("Save source"))
-                        .clicked()
-                {
-                    self.save();
-                }
-            });
-        });
-        if let Some(error) = &self.file_error {
-            ui.colored_label(tokens.status.danger, error);
         }
     }
 
     fn source_panel(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.heading("Sketch source");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Copy source").clicked() {
-                    ui.ctx().copy_text(self.source.text());
-                }
-            });
-        });
-        ui.add_space(10.0);
         let output = CodeEditor::new()
             .label("Sketch source")
-            .height(ui.available_height() - 56.0)
+            .status(false)
             .show(ui, &self.source);
         for signal in output.signals {
             match signal {
@@ -286,120 +215,7 @@ impl Editor {
         }
     }
 
-    fn status_panel(&self, ui: &mut egui::Ui) {
-        let tokens = Tokens::of(ui.ctx());
-        if self.busy() {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label("Solving…");
-            });
-            return;
-        }
-        match &self.preview {
-            Some((_, Ok((report, _)))) => {
-                let (status, color) = match report.status {
-                    geomera::SolveStatus::Solved => ("Solved", tokens.status.success),
-                    geomera::SolveStatus::Underdetermined => {
-                        ("Underdetermined", tokens.status.warning)
-                    }
-                    geomera::SolveStatus::Inconsistent => ("Inconsistent", tokens.status.danger),
-                    geomera::SolveStatus::Unresolved => ("Unresolved", tokens.status.danger),
-                };
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(egui::RichText::new(status).color(color).strong());
-                    if let Some(degrees) = report.degrees_of_freedom {
-                        ui.separator();
-                        ui.label(format!("{degrees} degrees of freedom"));
-                    }
-                    if let Some(geometry) = self.geometry() {
-                        ui.separator();
-                        let profiles = geometry.profiles.len();
-                        let holes: usize = geometry
-                            .profiles
-                            .iter()
-                            .map(|profile| profile.holes.len())
-                            .sum();
-                        ui.label(format!(
-                            "{profiles} {} · {holes} {}",
-                            if profiles == 1 { "profile" } else { "profiles" },
-                            if holes == 1 { "hole" } else { "holes" },
-                        ));
-                    }
-                });
-                if !report.diagnostics.is_empty() {
-                    ui.add_space(5.0);
-                    let diagnostic_color = if report.status.is_feasible() {
-                        tokens.status.warning
-                    } else {
-                        tokens.status.danger
-                    };
-                    egui::ScrollArea::vertical()
-                        .max_height(82.0)
-                        .show(ui, |ui| {
-                            for diagnostic in &report.diagnostics {
-                                ui.colored_label(diagnostic_color, diagnostic.to_string());
-                            }
-                        });
-                }
-            }
-            Some((_, Err(error))) => {
-                ui.colored_label(tokens.status.danger, error.to_string());
-            }
-            None => {}
-        }
-    }
-
     fn preview_panel(&mut self, ui: &mut egui::Ui) {
-        let tokens = Tokens::of(ui.ctx());
-        egui::Panel::bottom("solve-status")
-            .frame(
-                egui::Frame::new()
-                    .fill(tokens.surface.panel)
-                    .inner_margin(egui::Margin::symmetric(12, 8))
-                    .corner_radius(6),
-            )
-            .show(ui, |ui| self.status_panel(ui));
-        ui.horizontal(|ui| {
-            ui.heading("Geometry");
-            let branch_count = self
-                .current_report()
-                .map_or(0, |report| report.alternatives.len() + 1);
-            if branch_count > 1 {
-                egui::ComboBox::from_id_salt("branch")
-                    .selected_text(format!("Branch {} of {branch_count}", self.branch + 1))
-                    .show_ui(ui, |ui| {
-                        for branch in 0..branch_count {
-                            ui.selectable_value(
-                                &mut self.branch,
-                                branch,
-                                format!("Branch {}", branch + 1),
-                            );
-                        }
-                    });
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .button("Fit")
-                    .on_hover_text("Fit the entire sketch")
-                    .clicked()
-                {
-                    self.view = canvas::View::default();
-                }
-                if ui.button("+").on_hover_text("Zoom in").clicked() {
-                    self.view.zoom_by(1.25);
-                }
-                ui.label(
-                    egui::RichText::new(format!("{}%", self.view.zoom_percent()))
-                        .monospace()
-                        .color(tokens.text.muted),
-                )
-                .on_hover_text("Drag the canvas to pan. Scroll to zoom around the pointer.");
-                if ui.button("−").on_hover_text("Zoom out").clicked() {
-                    self.view.zoom_by(0.8);
-                }
-            });
-        });
-        ui.add_space(10.0);
         let source_map = self.current_source_map();
         let interactive = source_map.is_some();
         let selection = source_map.and_then(|map| links::selected_entity(&self.source, map));
@@ -410,6 +226,7 @@ impl Editor {
         });
         if let Some(entity) = self.view.show(ui, geometry, selection, interactive) {
             self.reveal_entity(entity);
+            self.workspace.reveal_source();
             ui.ctx().request_repaint();
         }
     }
@@ -418,39 +235,7 @@ impl Editor {
 impl eframe::App for Editor {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         self.poll_preview(ui.ctx());
-        if ui.input_mut(|input| {
-            input.consume_shortcut(&egui::KeyboardShortcut::new(
-                egui::Modifiers::COMMAND,
-                egui::Key::S,
-            ))
-        }) {
-            self.save();
-        }
-        let tokens = Tokens::of(ui.ctx());
-        egui::Panel::top("toolbar")
-            .frame(
-                egui::Frame::new()
-                    .fill(tokens.surface.panel)
-                    .inner_margin(egui::Margin::symmetric(16, 11)),
-            )
-            .show(ui, |ui| self.toolbar(ui));
-        egui::Panel::left("source")
-            .default_size(372.0)
-            .min_size(278.0)
-            .resizable(true)
-            .frame(
-                egui::Frame::new()
-                    .fill(tokens.surface.panel)
-                    .inner_margin(14.0),
-            )
-            .show(ui, |ui| self.source_panel(ui));
-        egui::CentralPanel::default()
-            .frame(
-                egui::Frame::new()
-                    .fill(tokens.surface.canvas)
-                    .inner_margin(14.0),
-            )
-            .show(ui, |ui| self.preview_panel(ui));
+        self.show_workspace(ui);
     }
 }
 
@@ -466,7 +251,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1180.0, 740.0])
-            .with_min_inner_size([820.0, 510.0]),
+            .with_min_inner_size([540.0, 390.0]),
         ..Default::default()
     };
     eframe::run_native(
