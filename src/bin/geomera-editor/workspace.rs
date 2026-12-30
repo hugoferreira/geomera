@@ -324,14 +324,6 @@ impl Editor {
                         self.workspace.diagnostics_open = !self.workspace.diagnostics_open;
                     }
                 }
-                let cursor = self.source.selection().head;
-                ui.label(
-                    RichText::new(format!("Ln {}, Col {}", cursor.line + 1, cursor.col + 1))
-                        .small()
-                        .monospace()
-                        .color(tokens.text.muted),
-                )
-                .on_hover_text("Source cursor position");
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     self.solve_status(ui, tokens);
                 });
@@ -342,18 +334,14 @@ impl Editor {
     fn solve_status(&self, ui: &mut Ui, tokens: &Tokens) {
         if self.busy() {
             ui.spinner();
-            ui.label(RichText::new("Solving…").small());
+            ui.label("Solving…");
             return;
         }
         let report = match &self.preview {
             Some((_, Ok((report, _)))) => report,
             Some((_, Err(diagnostic))) => {
-                ui.label(
-                    RichText::new("Source error")
-                        .small()
-                        .color(tokens.status.danger),
-                )
-                .on_hover_text(diagnostic.to_string());
+                ui.label(RichText::new("Source error").color(tokens.status.danger))
+                    .on_hover_text(diagnostic.to_string());
                 return;
             }
             None => return,
@@ -364,9 +352,9 @@ impl Editor {
             SolveStatus::Inconsistent => ("Inconsistent", tokens.status.danger),
             SolveStatus::Unresolved => ("Unresolved", tokens.status.danger),
         };
-        ui.label(RichText::new(label).small().strong().color(color));
+        ui.label(RichText::new(label).strong().color(color));
         if let Some(degrees) = report.degrees_of_freedom {
-            ui.label(RichText::new(format!("{degrees} DoF")).small())
+            ui.label(format!("{degrees} DoF"))
                 .on_hover_text("Degrees of freedom");
         }
         if let Some(geometry) = self.geometry() {
@@ -383,7 +371,6 @@ impl Editor {
                     RichText::new(format!(
                         "{profiles} {profile_label}  ·  {holes} {hole_label}"
                     ))
-                    .small()
                     .color(tokens.text.muted),
                 )
                 .truncate(),
