@@ -403,6 +403,23 @@ impl Editor {
             return;
         }
         let changed = drag.edit.update(target);
+        if changed
+            && self.worker.is_none()
+            && self.preview_solver.can_solve_ellipse_drag()
+            && let Ok((sketch, mut map)) = geomera::parse_with_source_map(&drag.edit.draft.text())
+            && let Some(report) = self.preview_solver.try_solve_ellipse_drag(sketch)
+        {
+            self.preview_solver.populate_source_mobility(&mut map);
+            drag.pending = false;
+            let request = PreviewRequest::Drag {
+                id: drag.edit.id,
+                revision: drag.edit.draft.version(),
+            };
+            self.accept_preview(request, Ok((report, map)));
+        } else if changed {
+            drag.pending = true;
+            let _ = drag.edit.draft.set_diagnostics(None, Vec::new());
+        }
         if finished {
             let drag = self.drag.take().unwrap();
             let request = PreviewRequest::Drag {
@@ -439,11 +456,6 @@ impl Editor {
             } else {
                 self.cancel_preview_job(ctx);
             }
-        } else if changed {
-            drag.pending = true;
-            let _ = drag.edit.draft.set_diagnostics(None, Vec::new());
-            // The canvas already painted the target. The worker will wake
-            // the next frame when solved geometry becomes available.
         }
     }
 
@@ -502,38 +514,68 @@ impl Editor {
         }
     }
 
-    fn preview_panel(&mut self, ui: &mut egui::Ui) {
-        let source_map = Self::source_map_at(self.preview.as_ref(), self.source.version());
-        let selection = if let Some(drag) = &self.drag {
+    fn canvas_geometry<'a>(
+        drag: Option<&'a DragPreview>,
+        last_solved: Option<&'a SolveReport>,
+        branch: usize,
+    ) -> Option<&'a Geometry> {
+        drag.and_then(|drag| {
+            let (report, branch) = drag.drawable.as_ref()?;
+            drawable_geometry(report, *branch)
+        })
+        .or_else(|| last_solved?.branch_geometry(branch))
+    }
+
+    fn canvas_selection<'a>(
+        source: &EditorState,
+        source_map: Option<&'a SourceMap>,
+        drag: Option<&DragPreview>,
+    ) -> links::CanvasSelection<'a> {
+        if let Some(drag) = drag {
             links::CanvasSelection {
                 entity: Some(SourceEntity::Point(drag.point)),
                 ..Default::default()
             }
         } else {
             source_map.map_or_else(links::CanvasSelection::default, |map| {
-                links::CanvasSelection::from_source(&self.source, map)
+                links::CanvasSelection::from_source(source, map)
             })
+        }
+    }
+
+    fn preview_panel(&mut self, ui: &mut egui::Ui) {
+        let source_map = Self::source_map_at(self.preview.as_ref(), self.source.version());
+        let selection = Self::canvas_selection(&self.source, source_map, self.drag.as_ref());
+        let geometry =
+            Self::canvas_geometry(self.drag.as_ref(), self.last_solved.as_deref(), self.branch);
+        let frame = self
+            .view
+            .prepare(ui, geometry, &selection, source_map, self.source.version());
+        let (source_map, selection, geometry) = if let Some(canvas::Pick::DragPoint {
+            point,
+            start,
+            target,
+            precision,
+            finished,
+        }) = frame.pick
+        {
+            drop(selection);
+            self.drag_point(ui.ctx(), point, start, target, precision, finished);
+            let source_map = Self::source_map_at(self.preview.as_ref(), self.source.version());
+            let selection = Self::canvas_selection(&self.source, source_map, self.drag.as_ref());
+            let geometry =
+                Self::canvas_geometry(self.drag.as_ref(), self.last_solved.as_deref(), self.branch);
+            (source_map, selection, geometry)
+        } else {
+            (source_map, selection, geometry)
         };
-        let geometry = self
-            .drag
-            .as_ref()
-            .and_then(|drag| {
-                let (report, branch) = drag.drawable.as_ref()?;
-                drawable_geometry(report, *branch)
-            })
-            .or_else(|| self.last_solved.as_ref()?.branch_geometry(self.branch));
         let released_point = self
             .released_point
             .filter(|(revision, _, _)| *revision == self.source.version())
             .map(|(_, point, target)| (point, target));
-        let pick = self.view.show(
-            ui,
-            geometry,
-            &selection,
-            source_map,
-            self.source.version(),
-            released_point,
-        );
+        let pick = self
+            .view
+            .paint(ui, frame, geometry, &selection, source_map, released_point);
         drop(selection);
         if let Some(pick) = pick {
             match pick {
@@ -554,16 +596,7 @@ impl Editor {
                     }
                     return;
                 }
-                canvas::Pick::DragPoint {
-                    point,
-                    start,
-                    target,
-                    precision,
-                    finished,
-                } => {
-                    self.drag_point(ui.ctx(), point, start, target, precision, finished);
-                    return;
-                }
+                canvas::Pick::DragPoint { .. } => return,
                 canvas::Pick::CancelPointDrag => {
                     self.cancel_point_drag(ui.ctx());
                     return;

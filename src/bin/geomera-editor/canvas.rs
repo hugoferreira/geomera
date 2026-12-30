@@ -33,6 +33,13 @@ pub(super) enum Pick {
     CancelPointDrag,
 }
 
+pub(super) struct CanvasFrame {
+    response: egui::Response,
+    painter: Painter,
+    source_revision: u64,
+    pub(super) pick: Option<Pick>,
+}
+
 pub(super) struct View {
     zoom: f32,
     pan: Vec2,
@@ -84,20 +91,18 @@ impl View {
         }
     }
 
-    pub(super) fn show(
+    pub(super) fn prepare(
         &mut self,
         ui: &mut egui::Ui,
         geometry: Option<&Geometry>,
         selection: &CanvasSelection<'_>,
         source_map: Option<&SourceMap>,
         source_revision: u64,
-        released_point: Option<(usize, Position)>,
-    ) -> Option<Pick> {
+    ) -> CanvasFrame {
         let (response, painter) =
             ui.allocate_painter(ui.available_size(), egui::Sense::click_and_drag());
-        let rect = response.rect;
         let pointer = response.hover_pos();
-        let mut picked = self.point_drag(
+        let picked = self.point_drag(
             ui,
             &response,
             geometry,
@@ -123,6 +128,31 @@ impl View {
                     (point - response.rect.center() - self.pan) * (1.0 - self.zoom / previous);
             }
         }
+        CanvasFrame {
+            response,
+            painter,
+            source_revision,
+            pick: picked,
+        }
+    }
+
+    pub(super) fn paint(
+        &mut self,
+        ui: &mut egui::Ui,
+        frame: CanvasFrame,
+        geometry: Option<&Geometry>,
+        selection: &CanvasSelection<'_>,
+        source_map: Option<&SourceMap>,
+        released_point: Option<(usize, Position)>,
+    ) -> Option<Pick> {
+        let CanvasFrame {
+            response,
+            painter,
+            source_revision,
+            pick: mut picked,
+        } = frame;
+        let rect = response.rect;
+        let pointer = response.hover_pos();
         let tokens = Tokens::of(ui.ctx());
         let background = tokens.surface.sunken;
         let frame = Kit::of(ui.ctx())
@@ -417,6 +447,20 @@ impl View {
         }
         painter.rect_stroke(rect, frame.corner_radius, frame.stroke, StrokeKind::Inside);
         picked
+    }
+
+    #[cfg(test)]
+    fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        geometry: Option<&Geometry>,
+        selection: &CanvasSelection<'_>,
+        source_map: Option<&SourceMap>,
+        source_revision: u64,
+        released_point: Option<(usize, Position)>,
+    ) -> Option<Pick> {
+        let frame = self.prepare(ui, geometry, selection, source_map, source_revision);
+        self.paint(ui, frame, geometry, selection, source_map, released_point)
     }
 
     fn point_drag(
@@ -1698,6 +1742,90 @@ mod tests {
             matches!(&item.shape, egui::Shape::Circle(circle) if circle.radius == 6.0 && circle.center.distance(to) < 0.1)
         }));
         assert_eq!(geometry.points[2].position, Position { x: 0.0, y: 2.0 });
+    }
+
+    #[test]
+    fn a_driven_ellipse_drag_paints_the_curve_and_hatches_in_the_input_frame() {
+        let source = include_str!("../../../examples/elliptic-trim.geom");
+        let (sketch, mut map) = geomera::parse_with_source_map(source).unwrap();
+        let ctx = egui::Context::default();
+        let mut editor = crate::Editor::new(source.to_owned(), None, &ctx);
+        let initial = editor.preview_solver.solve(sketch);
+        editor.preview_solver.populate_source_mobility(&mut map);
+        editor.publish_preview(editor.source.version(), Ok((initial.clone(), map)));
+        editor.pending = false;
+        let frame = |editor: &mut crate::Editor, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1100.0, 620.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    editor.show_workspace(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let baseline = frame(&mut editor, Vec::new());
+        let rect = baseline
+            .shapes
+            .iter()
+            .find_map(|item| match &item.shape {
+                egui::Shape::Rect(shape)
+                    if shape.rect.left() > 400.0
+                        && shape.rect.height() > 300.0
+                        && shape.stroke.width > 0.0 =>
+                {
+                    Some(shape.rect)
+                }
+                _ => None,
+            })
+            .unwrap();
+        let original = initial.geometry.as_ref().unwrap();
+        let transform = Transform::fit(rect, original, 1.0, Vec2::ZERO);
+        let from = transform.to_screen(original.points[2].position);
+        let target = Position { x: 0.0, y: 2.8 };
+        let to = transform.to_screen(target) + Vec2::new(3.0, 0.0);
+        let press = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            pressed,
+            button: egui::PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(
+            &mut editor,
+            vec![egui::Event::PointerMoved(from), press(from, true)],
+        );
+        let output = frame(&mut editor, vec![egui::Event::PointerMoved(to)]);
+        assert!(editor.worker.is_none());
+        let drag = editor.drag.as_ref().unwrap();
+        assert!(!drag.pending);
+        let (report, branch) = drag.drawable.as_ref().unwrap();
+        let geometry = report.branch_geometry(*branch).unwrap();
+        assert_eq!(geometry.points[2].position, target);
+        assert!(
+            (geometry.curves[1].point_at(0.5).y - target.y * std::f64::consts::FRAC_1_SQRT_2).abs()
+                < 1e-12
+        );
+
+        let curve = parametric_screen_points(&geometry.curves[1], &transform);
+        assert!(output.shapes.iter().any(|item| {
+            matches!(&item.shape, egui::Shape::Path(path) if path.points == curve)
+        }));
+        let hatches = geomera::hatch_strokes(geometry, 3.0 / transform.scale);
+        let last = hatches.last().unwrap().map(|p| transform.to_screen(p));
+        assert!(output.shapes.iter().any(|item| {
+            matches!(&item.shape, egui::Shape::LineSegment { points, .. } if points == &last)
+        }));
+        assert_eq!(editor.source.text(), source);
+        frame(&mut editor, vec![press(to, false)]);
+        assert!(!editor.pending);
+        assert_eq!(
+            editor.current_geometry().unwrap().points[2].position,
+            target
+        );
     }
 
     #[rstest::rstest]

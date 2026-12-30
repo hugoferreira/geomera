@@ -81,6 +81,66 @@ impl PreviewSolver {
         Some(report)
     }
 
+    /// Whether the last sketch can be considered for a small direct ellipse solve.
+    pub fn can_solve_ellipse_drag(&self) -> bool {
+        self.cached.as_ref().is_some_and(|(sketch, report)| {
+            report.status == SolveStatus::Solved
+                && report.alternatives.is_empty()
+                && small_ellipse_sketch(sketch)
+        })
+    }
+
+    /// Build and validate a uniquely driven ellipse sketch without numerical search.
+    /// Return None for sketches that need the background solver.
+    pub fn try_solve_ellipse_drag(&mut self, sketch: Sketch) -> Option<Arc<SolveReport>> {
+        if !small_ellipse_sketch(&sketch) {
+            return None;
+        }
+        let vertices = planar::coincident_vertices(&sketch);
+        if contradiction(&sketch, &vertices).is_some() {
+            return None;
+        }
+        let graph = Graph::new(&sketch, &vertices);
+        let mut driven = vec![None; sketch.parameter_count()];
+        for constraint in sketch.active_constraints().filter(|row| !row.soft) {
+            if let Relation::Planar(Planar::CurveSweep(curve, angle)) = constraint.relation
+                && let Some(slot) = sketch.curves[curve].definition.sweep_slot()
+            {
+                driven[sketch.curve_sweep_offset(slot)] = Some(angle.to_radians());
+            }
+            for (point, target) in constraint.relation.point_locks() {
+                if let Some(offset) = point.offset(&sketch) {
+                    driven[offset] = Some(target.x / graph.scale);
+                    driven[offset + 1] = Some(target.y / graph.scale);
+                }
+            }
+        }
+        let parameters: Vec<_> = driven.into_iter().collect::<Option<_>>()?;
+        let mut geometry = graph.geometry(&parameters, &[], None);
+        let mut evaluated = Vec::new();
+        let max_residual = graph.checked_geometry(&geometry, &mut evaluated)?.hard_max;
+        let mut mobility = SketchMobility::default();
+        let (equality_rank, mut diagnostics) = rank(&graph, &evaluated, Some(&mut mobility), true);
+        if equality_rank != parameters.len() {
+            return None;
+        }
+        diagnostics.extend(graph.refresh_derived(&mut geometry));
+        let report = Arc::new(SolveReport {
+            status: SolveStatus::Solved,
+            degrees_of_freedom: Some(0),
+            max_residual: Some(max_residual),
+            diagnostics,
+            geometry: Some(geometry),
+            alternatives: Vec::new(),
+        });
+        self.mobility = mobility;
+        self.rank = RankCache::default();
+        self.cached = Some((sketch, Arc::clone(&report)));
+        self.failed = None;
+        self.current_feasible = true;
+        Some(report)
+    }
+
     /// Attach local point mobility from the latest completed preview solve.
     pub fn populate_source_mobility(&self, map: &mut SourceMap) {
         if self.current_feasible {
@@ -89,6 +149,25 @@ impl PreviewSolver {
             map.mobility = SketchMobility::default();
         }
     }
+}
+
+fn small_ellipse_sketch(sketch: &Sketch) -> bool {
+    use crate::curve_geometry::CurveDefinition;
+    sketch.parameter_count() <= 16
+        && sketch.lines.len() <= 8
+        && sketch.constraints.len() <= 16
+        && sketch.references.len() <= 8
+        && sketch.hatch_annotations.len() <= 4
+        && sketch.circles.is_empty()
+        && sketch.arcs.is_empty()
+        && !sketch.has_grid_constraints()
+        && (1..=4).contains(&sketch.curves.len())
+        && sketch.curves.iter().all(|curve| {
+            matches!(
+                curve.definition,
+                CurveDefinition::Ellipse { .. } | CurveDefinition::EllipseTrim { .. }
+            )
+        })
 }
 
 fn reuse_report(
@@ -535,5 +614,63 @@ fn refresh_labels(geometry: &mut Geometry, sketch: &Sketch) {
     for (solved, declared) in geometry.curves.iter_mut().zip(&sketch.curves) {
         solved.name.clone_from(&declared.declaration.name);
         solved.construction = declared.declaration.construction;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn direct_ellipse_drag_matches_fresh_geometry_and_declines_unproven_drafts() {
+        let source = include_str!("../../examples/elliptic-trim.geom");
+        let mut preview = PreviewSolver::default();
+        preview.solve(parse(source).unwrap());
+        assert!(preview.can_solve_ellipse_drag());
+        let edited = source.replace("B = (0, 2)", "B = (0, 2.8)");
+        let sketch = parse(&edited).unwrap();
+        let report = preview.try_solve_ellipse_drag(sketch.clone()).unwrap();
+        let fresh = solve(&sketch);
+        assert_eq!(report.status, fresh.status);
+        assert_eq!(report.degrees_of_freedom, fresh.degrees_of_freedom);
+        assert!(report.alternatives.is_empty());
+        let (actual, expected) = (
+            report.geometry.as_ref().unwrap(),
+            fresh.geometry.as_ref().unwrap(),
+        );
+        for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            assert!(
+                actual.curves[1]
+                    .point_at(t)
+                    .minus(expected.curves[1].point_at(t))
+                    .norm()
+                    < 1e-8
+            );
+        }
+        let actual_hatch = crate::hatch_strokes(actual, 0.0);
+        let expected_hatch = crate::hatch_strokes(expected, 0.0);
+        assert_eq!(actual_hatch.len(), expected_hatch.len());
+        for (a, b) in actual_hatch
+            .iter()
+            .flatten()
+            .zip(expected_hatch.iter().flatten())
+        {
+            assert!(a.minus(*b).norm() < 1e-8);
+        }
+        for draft in [
+            edited.replace("B = (0, 2.8)", "B = (0, 5)"),
+            edited.replace(
+                "        Rim.sweep = -90
+",
+                "",
+            ),
+        ] {
+            assert!(
+                preview
+                    .try_solve_ellipse_drag(parse(&draft).unwrap())
+                    .is_none()
+            );
+            assert!(Arc::ptr_eq(&preview.solve(sketch.clone()), &report));
+        }
     }
 }

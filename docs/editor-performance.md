@@ -265,3 +265,31 @@ keeps sideways pointer motion from invalidating the ellipse.
 Tail latency remained variable across runs. The probe replayed input and
 observed real native rendering without relying on wall-clock timings of
 the desktop automation commands.
+
+#### Same-frame ellipse redraw
+
+A follow-up native trace timed worker dispatch, worker execution, canvas
+painting, and WGPU presentation. Processing a draft in the worker took
+0.77 ms at the median and 1.38 ms at the slowest in the five-run replay.
+The old path presented the previous drawing once before the updated
+curve on all 100 vertical samples. Even a fast worker therefore needed
+a second frame.
+
+For a small ellipse sketch with directly driven point coordinates and
+sweeps, the editor now validates the draft and builds its outline and
+hatching before painting the input frame. Hard constraints, geometry
+validity, and equality rank are checked before publication. Drafts that
+need numerical search still use the coalescing worker.
+
+Five matched native runs per build used the same 20 vertical and four
+sideways-offset moves per run. The baseline here was rerun at `2dec17d`.
+Times run from replayed app input to WGPU presentation.
+
+| Input | Baseline median | Baseline p95 | Same-frame median | Same-frame p95 | Within 16.67 ms, before → after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Vertical | 16.16 ms | 19.55 ms | 7.78 ms | 8.55 ms | 90/100 → 100/100 |
+| All moves | 16.18 ms | 18.21 ms | 7.82 ms | 10.59 ms | 110/120 → 115/120 |
+
+Five moves near the transition to sideways offset still took
+27.8–31.6 ms to present after the canvas had already produced the updated
+curve and hatching. The table includes these samples.
