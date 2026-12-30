@@ -64,3 +64,26 @@ Nesting alternates between profile and hole. A boundary inside a hole starts
 a new profile. Construction lines, circles, and arcs are excluded from topology even
 when visible. Profiles express connectivity and containment for downstream CAD
 consumers. SVG and DXF draw the individual entities and dimension labels.
+
+
+## Preview performance
+
+The desktop editor dispatches edits on the next frame and keeps only the
+latest queued revision while a solve runs. It rebuilds source ranges for
+each revision. Comment edits with unchanged source line numbers can share
+the previous report. Changes to render rows reuse coordinates and profile
+topology and refresh the affected annotations. Changes to solve inputs
+run the sampled search.
+
+Each constraint stores the sorted indices of the parameters it reads.
+Finite differences write one compact Jacobian block per constraint and
+accumulate it directly into contiguous normal equations. The solver
+reuses its probe, matrix, right-hand side, and candidate buffers across
+iterations and branch attempts.
+
+A single-process benchmark on the Apple Silicon development machine
+measured 1.81 ms before and 0.99 ms after for the bracket and 4.24 ms before
+and 3.34 ms after for the rounded slot. These are release median solve
+times with parsing and drawing outside the timed section. Instruments
+CPU Counters recorded 19.04 billion main-thread cycles before and
+14.74 billion after for 1,400 rounded-slot solves with the same inputs.

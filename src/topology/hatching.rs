@@ -12,7 +12,7 @@ pub(crate) enum HatchBoundary {
     Circle(usize),
 }
 
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
 pub(crate) struct HatchAnnotation {
     pub source_line: usize,
     pub boundary: HatchBoundary,

@@ -2,6 +2,7 @@ use super::*;
 use planar::PointRef;
 use std::borrow::Cow;
 use std::f64::consts::TAU;
+use std::sync::Arc;
 
 const FEASIBILITY: f64 = 1e-9;
 
@@ -192,58 +193,48 @@ impl<'a> Graph<'a> {
         Residuals::equalities(equalities)
     }
 
-    fn linearize(&self, x: &[f64], soft_weight: f64) -> (Vec<f64>, Vec<Vec<f64>>) {
-        let mut residuals = Vec::new();
-        let mut rows = Vec::new();
-        for edge in &self.edges {
-            let weight = if edge.constraint.soft {
-                soft_weight
-            } else {
-                1.0
-            };
-            if weight == 0.0 {
-                continue;
-            }
-            let (residual, mut jacobian) = self.differentiate(edge, x, false);
-            residuals.extend(residual.values.into_iter().map(|value| value * weight));
-            for value in jacobian.iter_mut().flatten() {
-                *value *= weight;
-            }
-            rows.extend(jacobian);
-        }
-        (residuals, rows)
-    }
-
+    // Store derivatives only for the parameters this edge can read. The
+    // caller reuses the probe and output buffers across edges.
     fn differentiate(
         &self,
         edge: &Edge<'_>,
-        x: &[f64],
+        probe: &mut [f64],
+        rows: &mut Vec<f64>,
         equalities_only: bool,
-    ) -> (Residuals, Vec<Vec<f64>>) {
+    ) -> Residuals {
         let relation = &edge.constraint.relation;
-        let residual = self.residual(relation, x);
+        let residual = self.residual(relation, probe);
         let row_count = if equalities_only {
             residual.equality_count
         } else {
             residual.values.len()
         };
+        let columns = edge.parameters.len();
+        rows.resize(row_count * columns, 0.0);
         if row_count == 0 {
-            return (residual, Vec::new());
+            return residual;
         }
-        let mut rows = vec![vec![0.0; x.len()]; row_count];
-        let mut probe = x.to_vec();
-        for &index in &edge.parameters {
-            let step = (x[index].abs() * 1e-12).max(1e-6);
-            probe[index] = x[index] + step;
-            let plus = self.residual(relation, &probe);
-            probe[index] = x[index] - step;
-            let minus = self.residual(relation, &probe);
-            probe[index] = x[index];
-            for ((row, plus), minus) in rows.iter_mut().zip(plus.values).zip(minus.values) {
-                row[index] = (plus - minus) / (2.0 * step);
+        for (col, &index) in edge.parameters.iter().enumerate() {
+            let value = probe[index];
+            let step = (value.abs() * 1e-12).max(1e-6);
+            probe[index] = value + step;
+            let plus = self.residual(relation, probe);
+            probe[index] = value - step;
+            let minus = self.residual(relation, probe);
+            debug_assert_eq!(plus.values.len(), residual.values.len());
+            debug_assert_eq!(minus.values.len(), residual.values.len());
+            probe[index] = value;
+            for (row, (plus, minus)) in plus
+                .values
+                .into_iter()
+                .zip(minus.values)
+                .take(row_count)
+                .enumerate()
+            {
+                rows[row * columns + col] = (plus - minus) / (2.0 * step);
             }
         }
-        (residual, rows)
+        residual
     }
 
     fn metrics(&self, x: &[f64], soft_weight: f64) -> Metrics {
@@ -515,95 +506,175 @@ fn seed(graph: &Graph<'_>, attempt: usize) -> Vec<f64> {
     x
 }
 
-fn improve(graph: &Graph<'_>, mut x: Vec<f64>, weight: f64, iterations: usize) -> Vec<f64> {
-    let mut damping: f64 = 1e-3;
-    let mut metrics = graph.metrics(&x, weight);
-    for _ in 0..iterations {
-        if (weight == 0.0 && metrics.hard_max <= FEASIBILITY / 8.0) || metrics.cost <= 1e-28 {
-            break;
-        }
-        let (residuals, rows) = graph.linearize(&x, weight);
-        let mut normal = vec![vec![0.0; x.len()]; x.len()];
-        let mut rhs = vec![0.0; x.len()];
-        for (residual, row) in residuals.into_iter().zip(rows) {
-            for (i, &value) in row.iter().enumerate().filter(|(_, value)| **value != 0.0) {
-                rhs[i] -= value * residual;
-                for (j, &other) in row[..=i].iter().enumerate() {
-                    normal[i][j] += value * other;
+#[derive(Default)]
+struct SolverWorkspace {
+    probe: Vec<f64>,
+    jacobian: Vec<f64>,
+    normal: Vec<f64>,
+    rhs: Vec<f64>,
+    candidate: Vec<f64>,
+}
+
+impl SolverWorkspace {
+    fn improve(
+        &mut self,
+        graph: &Graph<'_>,
+        mut x: Vec<f64>,
+        soft_weight: f64,
+        iterations: usize,
+    ) -> Vec<f64> {
+        let n = x.len();
+        self.probe.resize(n, 0.0);
+        self.normal.resize(n * n, 0.0);
+        self.rhs.resize(n, 0.0);
+        self.candidate.resize(n, 0.0);
+        let mut damping: f64 = 1e-3;
+        let mut metrics = graph.metrics(&x, soft_weight);
+        for _ in 0..iterations {
+            if (soft_weight == 0.0 && metrics.hard_max <= FEASIBILITY / 8.0)
+                || metrics.cost <= 1e-28
+            {
+                break;
+            }
+            self.assemble(graph, &x, soft_weight, damping);
+            if !eliminate(&mut self.normal, &mut self.rhs) {
+                break;
+            }
+            for ((candidate, &value), &delta) in self.candidate.iter_mut().zip(&x).zip(&self.rhs) {
+                *candidate = value + delta;
+            }
+            let next = graph.metrics(&self.candidate, soft_weight);
+            if next.cost < metrics.cost && self.candidate.iter().all(|value| value.is_finite()) {
+                std::mem::swap(&mut x, &mut self.candidate);
+                metrics = next;
+                damping = (damping / 4.0).max(1e-12);
+                if squared_norm(&self.rhs) < 1e-24 {
+                    break;
+                }
+            } else {
+                damping *= 8.0;
+                if damping > 1e12 {
+                    break;
                 }
             }
         }
-        for i in 0..x.len() {
-            for j in 0..i {
-                normal[j][i] = normal[i][j];
+        x
+    }
+
+    fn assemble(&mut self, graph: &Graph<'_>, x: &[f64], soft_weight: f64, damping: f64) {
+        let n = x.len();
+        self.probe.copy_from_slice(x);
+        self.normal.fill(0.0);
+        self.rhs.fill(0.0);
+        for edge in &graph.edges {
+            let weight = if edge.constraint.soft {
+                soft_weight
+            } else {
+                1.0
+            };
+            let columns = &edge.parameters;
+            if weight == 0.0 || columns.is_empty() {
+                continue;
             }
-            normal[i][i] += damping * (1.0 + normal[i][i]);
+            let residuals = graph.differentiate(edge, &mut self.probe, &mut self.jacobian, false);
+            for (residual, row) in residuals
+                .values
+                .into_iter()
+                .zip(self.jacobian.chunks_exact_mut(columns.len()))
+            {
+                let residual = residual * weight;
+                for value in row.iter_mut() {
+                    *value *= weight;
+                }
+                for (col, (&i, &value)) in columns.iter().zip(row.iter()).enumerate() {
+                    if value == 0.0 {
+                        continue;
+                    }
+                    self.rhs[i] -= value * residual;
+                    let normal_row = &mut self.normal[i * n..][..n];
+                    for (&j, &other) in columns[..=col].iter().zip(&row[..=col]) {
+                        normal_row[j] += value * other;
+                    }
+                }
+            }
         }
-        let Some(delta) = eliminate(normal, rhs) else {
-            break;
-        };
-        let candidate: Vec<_> = x.iter().zip(delta.iter()).map(|(a, b)| a + b).collect();
-        let next = graph.metrics(&candidate, weight);
-        if next.cost < metrics.cost && candidate.iter().all(|value| value.is_finite()) {
-            x = candidate;
-            metrics = next;
-            damping = (damping / 4.0).max(1e-12);
-            if squared_norm(&delta) < 1e-24 {
-                break;
+        for i in 0..n {
+            for j in 0..i {
+                self.normal[j * n + i] = self.normal[i * n + j];
             }
-        } else {
-            damping *= 8.0;
-            if damping > 1e12 {
-                break;
-            }
+            self.normal[i * n + i] += damping * (1.0 + self.normal[i * n + i]);
         }
     }
-    x
 }
 
-fn eliminate(mut matrix: Vec<Vec<f64>>, mut rhs: Vec<f64>) -> Option<Vec<f64>> {
+fn eliminate(matrix: &mut [f64], rhs: &mut [f64]) -> bool {
     let size = rhs.len();
     for col in 0..size {
-        let pivot =
-            (col..size).max_by(|&a, &b| matrix[a][col].abs().total_cmp(&matrix[b][col].abs()))?;
-        matrix.swap(col, pivot);
-        rhs.swap(col, pivot);
-        let (head, tail) = matrix.split_at_mut(col + 1);
-        let pivot_row = &head[col];
-        if pivot_row[col].abs() < 1e-15 {
-            return None;
+        let pivot = (col..size)
+            .max_by(|&a, &b| {
+                matrix[a * size + col]
+                    .abs()
+                    .total_cmp(&matrix[b * size + col].abs())
+            })
+            .unwrap_or(col);
+        if pivot != col {
+            let (head, tail) = matrix.split_at_mut(pivot * size);
+            head[col * size..][..size].swap_with_slice(&mut tail[..size]);
+            rhs.swap(col, pivot);
         }
-        for (offset, row) in tail.iter_mut().enumerate() {
-            let factor = row[col] / pivot_row[col];
-            for (value, pivot) in row[col..].iter_mut().zip(&pivot_row[col..]) {
+        let (head, tail) = matrix.split_at_mut((col + 1) * size);
+        let pivot_row = &head[col * size..][col..];
+        let diagonal = pivot_row[0];
+        if diagonal.abs() < 1e-15 {
+            return false;
+        }
+        let current = rhs[col];
+        for (row, target) in tail.chunks_exact_mut(size).zip(&mut rhs[col + 1..]) {
+            if row[col] == 0.0 {
+                continue;
+            }
+            let factor = row[col] / diagonal;
+            for (value, pivot) in row[col..].iter_mut().zip(pivot_row) {
                 *value -= factor * pivot;
             }
-            rhs[col + 1 + offset] -= factor * rhs[col];
+            *target -= factor * current;
         }
     }
     for i in (0..size).rev() {
+        let row = &matrix[i * size..][..size];
         rhs[i] = (rhs[i]
-            - matrix[i][i + 1..]
+            - row[i + 1..]
                 .iter()
                 .zip(&rhs[i + 1..])
                 .map(|(a, b)| a * b)
                 .sum::<f64>())
-            / matrix[i][i];
+            / row[i];
     }
-    Some(rhs)
+    true
 }
 
 fn rank(graph: &Graph<'_>, x: &[f64]) -> (usize, Vec<Diagnostic>) {
     let mut basis: Vec<Vec<f64>> = Vec::new();
     let mut diagnostics = Vec::new();
+    let mut probe = x.to_vec();
+    let mut jacobian = Vec::new();
     for edge in graph.edges.iter().filter(|edge| !edge.constraint.soft) {
         // Only the equality rows remove local degrees of freedom.
-        let (_, rows) = graph.differentiate(edge, x, true);
-        if rows.is_empty() {
+        let residual = graph.differentiate(edge, &mut probe, &mut jacobian, true);
+        if residual.equality_count == 0 {
             continue;
         }
+        let columns = edge.parameters.len();
         let previous = basis.len();
-        for mut row in rows {
+        for local in 0..residual.equality_count {
+            let mut row = vec![0.0; x.len()];
+            for (&index, &value) in edge
+                .parameters
+                .iter()
+                .zip(&jacobian[local * columns..][..columns])
+            {
+                row[index] = value;
+            }
             let initial = squared_norm(&row).sqrt();
             for _ in 0..2 {
                 for direction in &basis {
@@ -741,6 +812,83 @@ fn contradiction(sketch: &Sketch, vertices: &[usize]) -> Option<Diagnostic> {
     None
 }
 
+/// Keeps the last solved document so presentation edits can reuse its geometry.
+#[derive(Default)]
+pub struct PreviewSolver {
+    cached: Option<(Sketch, Arc<SolveReport>)>,
+}
+
+impl PreviewSolver {
+    /// Solve a validated revision, reusing coordinates when the solve inputs match.
+    pub fn solve(&mut self, sketch: Sketch) -> Arc<SolveReport> {
+        let report = match &self.cached {
+            Some((previous, report)) if same_solve_inputs(previous, &sketch) => {
+                if previous.render == sketch.render
+                    && previous.dimension_annotations == sketch.dimension_annotations
+                    && previous.hatch_annotations == sketch.hatch_annotations
+                {
+                    Arc::clone(report)
+                } else {
+                    let mut report = (**report).clone();
+                    refresh_presentation(&mut report, previous, &sketch);
+                    Arc::new(report)
+                }
+            }
+            _ => Arc::new(solve(&sketch)),
+        };
+        self.cached = Some((sketch, Arc::clone(&report)));
+        report
+    }
+}
+
+fn same_solve_inputs(a: &Sketch, b: &Sketch) -> bool {
+    // Constraint and arc source lines are part of this comparison because
+    // diagnostics retain line numbers from the solve.
+    a.name == b.name
+        && a.units == b.units
+        && a.points == b.points
+        && a.lines == b.lines
+        && a.circles == b.circles
+        && a.arcs == b.arcs
+        && a.constraints == b.constraints
+}
+
+fn refresh_presentation(report: &mut SolveReport, previous: &Sketch, sketch: &Sketch) {
+    let hatches_changed = previous.hatch_annotations != sketch.hatch_annotations;
+    let refresh = |geometry: &mut Geometry| {
+        geometry.render = sketch.render;
+        if previous.dimension_annotations != sketch.dimension_annotations {
+            geometry
+                .dimension_annotations
+                .clone_from(&sketch.dimension_annotations);
+        }
+        if hatches_changed {
+            (geometry.hatch_regions, geometry.hatch_diagnostics) =
+                topology::hatching::resolve(geometry, &sketch.hatch_annotations);
+        }
+    };
+    for geometry in report.geometry.iter_mut().chain(&mut report.alternatives) {
+        refresh(geometry);
+    }
+    if hatches_changed && let Some(geometry) = &report.geometry {
+        let insertion = report
+            .diagnostics
+            .iter()
+            .position(|problem| {
+                topology::hatching::is_hatch_diagnostic(problem)
+                    || problem.code == "underdetermined"
+            })
+            .unwrap_or(report.diagnostics.len());
+        report
+            .diagnostics
+            .retain(|problem| !topology::hatching::is_hatch_diagnostic(problem));
+        report.diagnostics.splice(
+            insertion..insertion,
+            geometry.hatch_diagnostics.iter().cloned(),
+        );
+    }
+}
+
 /// Solve and rank a small constraint graph, using deterministic initial samples.
 pub fn solve(sketch: &Sketch) -> SolveReport {
     let vertices = planar::coincident_vertices(sketch);
@@ -758,15 +906,16 @@ pub fn solve(sketch: &Sketch) -> SolveReport {
     let has_preferences = sketch.constraints.iter().any(|constraint| constraint.soft);
     let mut candidates: Vec<(Vec<f64>, f64)> = Vec::new();
     let mut best_trial = (f64::INFINITY, Vec::new());
+    let mut workspace = SolverWorkspace::default();
     for attempt in 0..8 {
-        let mut x = improve(&graph, seed(&graph, attempt), 0.0, 80);
+        let mut x = workspace.improve(&graph, seed(&graph, attempt), 0.0, 80);
         let mut metrics = graph.metrics(&x, 0.0);
         if has_preferences {
             let mut preferred = x.clone();
             for weight in [0.2, 0.02, 0.002] {
-                preferred = improve(&graph, preferred, weight, 50);
+                preferred = workspace.improve(&graph, preferred, weight, 50);
             }
-            preferred = improve(&graph, preferred, 0.0, 60);
+            preferred = workspace.improve(&graph, preferred, 0.0, 60);
             let preferred_metrics = graph.metrics(&preferred, 0.0);
             if preferred_metrics.hard_max <= FEASIBILITY
                 && graph.valid_geometry(&preferred)
@@ -860,5 +1009,81 @@ pub fn solve(sketch: &Sketch) -> SolveReport {
         diagnostics,
         geometry: Some(geometry),
         alternatives,
+    }
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+
+    #[test]
+    fn presentation_edits_reuse_the_solved_coordinates_and_refresh_branch_data() {
+        let mut solver = PreviewSolver::default();
+        let initial = solver.solve(parse(BRACKET).unwrap());
+        let comment = BRACKET.replace("length AB = 80", "length AB = 80 # main span");
+        let unchanged = solver.solve(parse(&comment).unwrap());
+        assert!(Arc::ptr_eq(&initial, &unchanged));
+
+        let presentation = comment.replace(
+            "dimensions on",
+            "dimension length AB above\n        hatch H",
+        );
+        let sketch = parse(&presentation).unwrap();
+        let reused = solver.solve(sketch.clone());
+        let fresh = solve(&sketch);
+        assert_eq!(initial.alternatives.len(), reused.alternatives.len());
+        for branch in 0..=reused.alternatives.len() {
+            let previous = initial.branch_geometry(branch).unwrap();
+            let updated = reused.branch_geometry(branch).unwrap();
+            for (before, after) in previous.points.iter().zip(&updated.points) {
+                assert_eq!(before.position, after.position);
+            }
+            assert_eq!(
+                render_svg(updated),
+                render_svg(fresh.branch_geometry(branch).unwrap())
+            );
+            let warnings = |report: &SolveReport| {
+                report
+                    .diagnostics_for_branch(branch)
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(warnings(&reused), warnings(&fresh));
+            assert!(
+                warnings(&reused)
+                    .iter()
+                    .any(|warning| warning.contains("hatch selector is on a hole"))
+            );
+        }
+
+        let changed = comment.replace("length AB = 80", "length AB = 94");
+        let updated = solver.solve(parse(&changed).unwrap());
+        let [a, b, ..] = updated.geometry.as_ref().unwrap().points.as_slice() else {
+            panic!("bracket endpoints");
+        };
+        assert!((b.position.minus(a.position).norm() - 94.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn inserted_lines_refresh_constraint_diagnostics() {
+        let source = include_str!("../examples/rounded-slot.geom");
+        let mut solver = PreviewSolver::default();
+        let original = solver.solve(parse(source).unwrap());
+        let shifted = solver.solve(parse(&format!("# comment\n{source}")).unwrap());
+        let old_lines: Vec<_> = original
+            .diagnostics
+            .iter()
+            .filter_map(|item| item.line)
+            .collect();
+        let new_lines: Vec<_> = shifted
+            .diagnostics
+            .iter()
+            .filter_map(|item| item.line)
+            .collect();
+        assert!(!old_lines.is_empty());
+        assert_eq!(
+            new_lines,
+            old_lines.iter().map(|line| line + 1).collect::<Vec<_>>()
+        );
     }
 }

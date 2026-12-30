@@ -800,7 +800,10 @@ mod tests {
         let ctx = egui::Context::default();
         let mut editor = crate::Editor::new(source.clone(), None, &ctx);
         let (sketch, map) = geomera::parse_with_source_map(&source).unwrap();
-        editor.publish_preview(editor.source.version(), Ok((geomera::solve(&sketch), map)));
+        editor.publish_preview(
+            editor.source.version(),
+            Ok((geomera::solve(&sketch).into(), map)),
+        );
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(680.0, 420.0));
         let mut frame = |events| {
             let mut targets = Vec::new();
@@ -865,7 +868,7 @@ mod tests {
         let (sketch, source_map) = geomera::parse_with_source_map(SHAPES).unwrap();
         editor.publish_preview(
             editor.source.version(),
-            Ok((geomera::solve(&sketch), source_map)),
+            Ok((geomera::solve(&sketch).into(), source_map)),
         );
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(480.0, 360.0));
         let mut frame = |events| {

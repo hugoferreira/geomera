@@ -7,7 +7,7 @@ use serde::Serialize;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 /// A source dimension row whose operands are resolved to sketch entities.
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
 pub struct DimensionAnnotation {
     pub source_line: usize,
     pub(crate) measure: DimensionMeasure,

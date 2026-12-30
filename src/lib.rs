@@ -20,7 +20,7 @@ pub use dimensions::{
 };
 pub use export::{dimensions, render_dxf, render_svg, view_bounds, visible_isolated_point};
 pub use parser::{parse, parse_with_source_map};
-pub use solver::solve;
+pub use solver::{PreviewSolver, solve};
 pub use source_map::{DimensionSource, DimensionTarget, SourceEntity, SourceMap, SourceSpan};
 pub use syntax::{SourceHighlight, SourceKeywordHelp, source_highlights, source_keyword_help};
 use topology::hatching::HatchAnnotation;
@@ -119,7 +119,7 @@ impl fmt::Display for Units {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, Serialize)]
+#[derive(Debug, Clone, Copy, Default, Serialize, PartialEq)]
 pub struct RenderOptions {
     pub dimensions: bool,
     pub construction: bool,
@@ -161,13 +161,13 @@ impl Sketch {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 struct Declaration {
     name: String,
     construction: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 struct Line {
     declaration: Declaration,
     start: usize,
@@ -176,7 +176,7 @@ struct Line {
     style: LineStyle,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 struct Arc {
     #[serde(skip_serializing)]
     source_line: usize,
@@ -203,7 +203,7 @@ impl LineStyle {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 struct Constraint {
     line: usize,
     soft: bool,

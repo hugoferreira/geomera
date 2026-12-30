@@ -8,14 +8,15 @@ use eframe::egui;
 use egui_pop_core::theme::{self, ThemeSpec};
 use egui_pop_editors::markers::{Diagnostic as SourceDiagnostic, Severity};
 use egui_pop_editors::{CodeEditor, EditorState, Signal};
-use geomera::{Diagnostic, Geometry, SolveReport, SourceEntity, SourceMap};
+use geomera::{Diagnostic, Geometry, PreviewSolver, SolveReport, SourceEntity, SourceMap};
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::time::{Duration, Instant};
+use std::sync::{
+    Arc,
+    mpsc::{self, Receiver, TryRecvError},
+};
 
-const DEBOUNCE: Duration = Duration::from_millis(160);
-
-type Preview = Result<(SolveReport, SourceMap), Diagnostic>;
+type Preview = Result<(Arc<SolveReport>, SourceMap), Diagnostic>;
+type CompletedPreview = (u64, Preview, PreviewSolver);
 
 struct Editor {
     source: EditorState,
@@ -24,8 +25,9 @@ struct Editor {
     file_error: Option<String>,
     preview: Option<(u64, Preview)>,
     saved_revision: u64,
-    pending: Option<Instant>,
-    worker: Option<Receiver<(u64, Preview)>>,
+    pending: bool,
+    worker: Option<Receiver<CompletedPreview>>,
+    preview_solver: PreviewSolver,
     branch: usize,
     view: canvas::View,
     workspace: workspace::Workspace,
@@ -46,8 +48,9 @@ impl Editor {
             path,
             file_error: None,
             preview: None,
-            pending: Some(Instant::now()),
+            pending: true,
             worker: None,
+            preview_solver: PreviewSolver::default(),
             branch: 0,
             view: canvas::View::default(),
             workspace: workspace::Workspace::default(),
@@ -57,8 +60,9 @@ impl Editor {
     fn poll_preview(&mut self, ctx: &egui::Context) {
         if let Some(worker) = &self.worker {
             match worker.try_recv() {
-                Ok((revision, result)) => {
+                Ok((revision, result, solver)) => {
                     self.worker = None;
+                    self.preview_solver = solver;
                     if revision == self.source.version() {
                         if let Ok((report, _)) = &result {
                             self.branch = self.branch.min(report.alternatives.len());
@@ -71,35 +75,31 @@ impl Editor {
                 Err(TryRecvError::Empty) => {}
                 Err(TryRecvError::Disconnected) => {
                     self.worker = None;
-                    self.publish_preview(
-                        self.source.version(),
-                        Err(Diagnostic {
-                            code: "preview_failed",
-                            line: None,
-                            message: "Preview worker stopped. Edit the source to retry.".into(),
-                        }),
-                    );
+                    if !self.pending {
+                        self.publish_preview(
+                            self.source.version(),
+                            Err(Diagnostic {
+                                code: "preview_failed",
+                                line: None,
+                                message: "Preview worker stopped. Edit the source to retry.".into(),
+                            }),
+                        );
+                    }
                 }
             }
         }
-        if let Some(deadline) = self.pending {
-            if self.worker.is_some() {
-                return;
-            }
-            if let Some(delay) = deadline.checked_duration_since(Instant::now()) {
-                ctx.request_repaint_after(delay);
-                return;
-            }
+        if self.pending && self.worker.is_none() {
             let (send, receive) = mpsc::channel();
             let ctx = ctx.clone();
             let source = self.source.text();
             let revision = self.source.version();
+            let mut solver = std::mem::take(&mut self.preview_solver);
             self.worker = Some(receive);
-            self.pending = None;
+            self.pending = false;
             std::thread::spawn(move || {
                 let preview = geomera::parse_with_source_map(&source)
-                    .map(|(sketch, map)| (geomera::solve(&sketch), map));
-                let _ = send.send((revision, preview));
+                    .map(|(sketch, map)| (solver.solve(sketch), map));
+                let _ = send.send((revision, preview, solver));
                 ctx.request_repaint();
             });
         }
@@ -140,7 +140,7 @@ impl Editor {
 
     fn current_report(&self) -> Option<&SolveReport> {
         let (_, preview) = self.preview.as_ref()?;
-        preview.as_ref().ok().map(|(report, _)| report)
+        preview.as_ref().ok().map(|(report, _)| report.as_ref())
     }
 
     fn current_source_map(&self) -> Option<&SourceMap> {
@@ -193,7 +193,7 @@ impl Editor {
     }
 
     fn busy(&self) -> bool {
-        self.pending.is_some() || self.worker.is_some()
+        self.pending || self.worker.is_some()
     }
 
     fn save(&mut self) {
@@ -243,8 +243,8 @@ impl Editor {
             match signal {
                 Signal::Changed { .. } => {
                     let _ = self.source.set_diagnostics(None, Vec::new());
-                    self.pending = Some(Instant::now() + DEBOUNCE);
-                    ui.ctx().request_repaint_after(DEBOUNCE);
+                    self.pending = true;
+                    ui.ctx().request_repaint();
                 }
                 Signal::Saved { .. } => self.save(),
                 _ => {}
@@ -311,6 +311,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
     use std::io::Write;
+    use std::time::Duration;
 
     #[test]
     fn resting_over_a_keyword_shows_help_in_the_standalone_source_pane() {
@@ -382,7 +383,7 @@ mod tests {
     fn editing_clears_diagnostics_and_queues_a_new_solve() {
         let ctx = egui::Context::default();
         let mut editor = Editor::new("sketch example\n    broken\n".into(), None, &ctx);
-        editor.pending = None;
+        editor.pending = false;
         editor.publish_preview(
             editor.source.version(),
             Err(geomera::parse(&editor.source.text()).unwrap_err()),
@@ -391,8 +392,12 @@ mod tests {
 
         let (send, receive) = mpsc::channel();
         let (sketch, map) = geomera::parse_with_source_map(geomera::BRACKET).unwrap();
-        send.send((editor.source.version(), Ok((geomera::solve(&sketch), map))))
-            .unwrap();
+        send.send((
+            editor.source.version(),
+            Ok((geomera::solve(&sketch).into(), map)),
+            PreviewSolver::default(),
+        ))
+        .unwrap();
         editor.worker = Some(receive);
         editor.source.request_focus();
         ctx.run_ui(egui::RawInput::default(), |ui| editor.source_panel(ui))
@@ -410,9 +415,14 @@ mod tests {
 
         assert!(editor.source.text().starts_with("!sketch"));
         assert!(editor.source.diagnostics().is_empty());
-        assert!(editor.pending.is_some());
+        assert!(editor.pending);
         editor.poll_preview(&ctx);
         assert!(matches!(editor.preview, Some((_, Err(_)))));
+        assert!(
+            editor.worker.is_some(),
+            "the latest revision is dispatched immediately"
+        );
+        assert!(!editor.pending);
     }
 
     #[test]
@@ -421,8 +431,11 @@ mod tests {
         let source = geomera::BRACKET.replace("H.diameter = 10", "H.diameter = 10 # bore");
         let mut editor = Editor::new(source.clone(), None, &ctx);
         let (sketch, map) = geomera::parse_with_source_map(&source).unwrap();
-        editor.publish_preview(editor.source.version(), Ok((geomera::solve(&sketch), map)));
-        editor.pending = None;
+        editor.publish_preview(
+            editor.source.version(),
+            Ok((geomera::solve(&sketch).into(), map)),
+        );
+        editor.pending = false;
         editor.reveal_dimension(geomera::DimensionId::Automatic(SourceEntity::Circle(0)));
         assert_eq!(editor.source.selected_text(), "10");
 
@@ -442,7 +455,7 @@ mod tests {
 
         let edited = source.replace("H.diameter = 10", "H.diameter = 16");
         assert_eq!(editor.source.text(), edited);
-        assert!(editor.pending.is_some());
+        assert!(editor.pending);
         let solved = geomera::solve(&geomera::parse(&edited).unwrap())
             .geometry
             .unwrap();
@@ -457,7 +470,10 @@ mod tests {
         let ctx = egui::Context::default();
         let mut editor = Editor::new(geomera::BRACKET.into(), None, &ctx);
         let (sketch, map) = geomera::parse_with_source_map(geomera::BRACKET).unwrap();
-        editor.publish_preview(editor.source.version(), Ok((geomera::solve(&sketch), map)));
+        editor.publish_preview(
+            editor.source.version(),
+            Ok((geomera::solve(&sketch).into(), map)),
+        );
 
         editor.reveal_entity(SourceEntity::Point(1));
         assert_eq!(editor.source.selected_text(), "B");
