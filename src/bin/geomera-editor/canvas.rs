@@ -91,6 +91,7 @@ impl View {
         selection: &CanvasSelection<'_>,
         source_map: Option<&SourceMap>,
         source_revision: u64,
+        released_point: Option<(usize, Position)>,
     ) -> Option<Pick> {
         let (response, painter) =
             ui.allocate_painter(ui.available_size(), egui::Sense::click_and_drag());
@@ -134,6 +135,10 @@ impl View {
                 || self.transform(rect, geometry),
                 |gesture| gesture.transform,
             );
+            let target = match picked {
+                Some(Pick::DragPoint { point, target, .. }) => Some((point, target)),
+                _ => released_point,
+            };
             let grid = self
                 .point_gesture
                 .as_ref()
@@ -174,7 +179,9 @@ impl View {
                         .flat_map(|constraint| constraint.entities.iter().copied()),
                 )
             {
-                if !highlighted.contains(&entity) {
+                if !target.is_some_and(|(point, _)| entity == SourceEntity::Point(point))
+                    && !highlighted.contains(&entity)
+                {
                     draw_selection(&drawing, geometry, &transform, &tokens, entity);
                     highlighted.push(entity);
                 }
@@ -216,6 +223,11 @@ impl View {
                             || markers.iter().any(|marker| bounds.intersects(marker.rect))
                     },
                 );
+            }
+            if let Some((point, target)) = target
+                && let Some(point) = geometry.points.get(point)
+            {
+                draw_point_selection(&drawing, &tokens, transform.to_screen(target), &point.name);
             }
             if picked.is_none()
                 && let Some(map) = source_map
@@ -1072,6 +1084,20 @@ fn pick_entity(
         .copied()
 }
 
+fn draw_point_selection(painter: &Painter, tokens: &Tokens, position: Pos2, name: &str) {
+    let color = tokens.color("gold.9").unwrap_or(tokens.text.strong);
+    painter.circle_stroke(position, 6.0, Stroke::new(2.0, color));
+    draw_label(
+        painter,
+        position + Vec2::new(9.0, -9.0),
+        Align2::LEFT_BOTTOM,
+        name,
+        color,
+        tokens.surface.sunken,
+        tokens.radius.widget,
+    );
+}
+
 fn draw_selection(
     painter: &Painter,
     geometry: &Geometry,
@@ -1084,16 +1110,11 @@ fn draw_selection(
     match selection {
         SourceEntity::Point(index) => {
             if let Some(point) = geometry.points.get(index) {
-                let position = transform.to_screen(point.position);
-                painter.circle_stroke(position, 6.0, Stroke::new(2.0, color));
-                draw_label(
+                draw_point_selection(
                     painter,
-                    position + Vec2::new(9.0, -9.0),
-                    Align2::LEFT_BOTTOM,
+                    tokens,
+                    transform.to_screen(point.position),
                     &point.name,
-                    color,
-                    tokens.surface.sunken,
-                    tokens.radius.widget,
                 );
             }
         }
@@ -1615,6 +1636,69 @@ mod tests {
         assert!(!editor.source.can_undo());
     }
 
+    #[test]
+    fn conic_point_target_is_painted_while_geometry_is_still_pending() {
+        let source = include_str!("../../../examples/elliptic-trim.geom");
+        let (sketch, map) = geomera::parse_with_source_map(source).unwrap();
+        let geometry = geomera::solve(&sketch).geometry.unwrap();
+        let ctx = egui::Context::default();
+        let mut view = View::default();
+        let mut frame = |events: Vec<egui::Event>, released| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 640.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    view.show(
+                        ui,
+                        Some(&geometry),
+                        &CanvasSelection::default(),
+                        Some(&map),
+                        0,
+                        released,
+                    );
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let press = |pos| egui::Event::PointerButton {
+            pos,
+            pressed: true,
+            button: egui::PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+        };
+        // Retrieve the viewport transform without holding a borrow across frames.
+        let (from, to) = {
+            let output = frame(Vec::new(), None);
+            let rect = output
+                .shapes
+                .iter()
+                .find_map(|item| match &item.shape {
+                    egui::Shape::Rect(shape)
+                        if shape.rect.width() > 700.0 && shape.stroke.width > 0.0 =>
+                    {
+                        Some(shape.rect)
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            let transform = Transform::fit(rect, &geometry, 1.0, Vec2::ZERO);
+            (
+                transform.to_screen(geometry.points[2].position),
+                transform.to_screen(Position { x: 0.0, y: 2.5 }),
+            )
+        };
+        frame(vec![egui::Event::PointerMoved(from), press(from)], None);
+        let output = frame(vec![egui::Event::PointerMoved(to)], None);
+        assert!(output.shapes.iter().any(|item| {
+            matches!(&item.shape, egui::Shape::Circle(circle) if circle.radius == 6.0 && circle.center.distance(to) < 0.1)
+        }));
+        assert_eq!(geometry.points[2].position, Position { x: 0.0, y: 2.0 });
+    }
+
     #[rstest::rstest]
     #[case("", "origin", "", false, false)]
     #[case("    grid 5 triangular\n", "origin", "", true, false)]
@@ -1809,6 +1893,7 @@ mod tests {
                     &CanvasSelection::default(),
                     interactive.then_some(&map),
                     0,
+                    None,
                 );
             })
             .textures_delta

@@ -225,3 +225,17 @@ hatching. They verify that unaffected coordinates are retained exactly.
 
 `cargo test --release --locked --lib coupled_curve_preview_timings -- --ignored --nocapture`
 runs the probe. The measurements exclude UI scheduling and drawing.
+
+### Dragging a conic point
+
+The canvas paints the drag target in the same frame that handles pointer
+movement. The curve and hatching follow the most recent feasible solve for
+that gesture. The worker finishes one draft at a time and coalesces further
+movement into the latest draft. Only an exact revision can publish source
+diagnostics or be used as the committed solve on release. If the final
+revision is still in flight, release keeps that solve and the target marker.
+
+The editor regression draws the target at point B's requested position in
+the elliptic-trim example with the solver held at the original geometry.
+Separate tests cover superseded drafts, cancellation, and release while the
+final solve is in flight.
