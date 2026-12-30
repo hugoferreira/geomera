@@ -21,6 +21,9 @@
    numeric results across metadata edits, then handle isolated driving
    dimensions and solve components. Measure each stage against full
    recomputation on the sketch corpus.
+7. Add drag snapping to the editor and evaluate discrete lattice search
+   independently. See [ADR 0013](adr/0013-grid-constraints-and-editor-snapping.md)
+   for the sketch language and editor behavior.
 
 See [ADR 0002](adr/0002-sampled-constraint-solver.md) for the current solver
 boundary and backend alternatives, and [ADR 0003](adr/0003-profile-topology-and-cad-exchange.md)

@@ -14,6 +14,7 @@
 | [0010 Graphical dimensions](0010-graphical-dimensions.md) | Proposed |
 | [0011 Section hatching](0011-section-hatching.md) | Proposed |
 | [0012 Incremental solving](0012-incremental-solving.md) | Proposed |
+| [0013 Grid constraints and editor snapping](0013-grid-constraints-and-editor-snapping.md) | Proposed |
 
 Use the [record template](template.md) and [Geomera vocabulary](../vocabulary.md)
 for new decisions.

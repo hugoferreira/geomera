@@ -104,6 +104,9 @@ the active document and current revision. A result requested during a
 drag also carries its gesture identity. Canvas edits use the normal
 dirty status and save workflow.
 
+[ADR 0013](0013-grid-constraints-and-editor-snapping.md) proposes optional
+grid snapping for numeric drag targets and a separate sketch constraint.
+
 ## Consequences
 
 The parser supplies source identity and edit ranges. The desktop editor
