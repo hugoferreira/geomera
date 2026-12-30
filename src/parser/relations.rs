@@ -3,7 +3,7 @@ use super::{Entity, syntax};
 use crate::dimensions::{
     AngularMeasure, DimensionAnnotation, DimensionMeasure, DimensionPlacement, DimensionSide,
 };
-use crate::drafting::{DraftingAnnotation, DraftingFeature};
+use crate::drafting::{CutSide, DraftingAnnotation, DraftingFeature};
 use crate::syntax::{
     Keyword as K, Property, Symbol as S, Token,
     Token::{Punct, Word},
@@ -40,8 +40,36 @@ impl OperandReader<'_> {
                 Some(Entity::Arc(index)) => DraftingFeature::ArcCenter(*index),
                 _ => return Err(self.error("expected a circle or arc for the center mark")),
             },
+            [
+                Word(K::Cutline),
+                label,
+                start,
+                end,
+                Word(side @ (K::Left | K::Right)),
+            ] => {
+                if !super::identifier(label.text()) {
+                    return Err(self.error("expected a cutting-plane label"));
+                }
+                let (start, end) = (self.point_ref(start.text())?, self.point_ref(end.text())?);
+                if start == end {
+                    return Err(self.error("a cutting plane needs two distinct point references"));
+                }
+                DraftingFeature::Cutline {
+                    label: label.text().into(),
+                    start,
+                    end,
+                    side: if *side == K::Left {
+                        CutSide::Left
+                    } else {
+                        CutSide::Right
+                    },
+                }
+            }
             [Word(K::Centerline), ..] => {
                 return Err(self.error("expected 'centerline POINT POINT'"));
+            }
+            [Word(K::Cutline), ..] => {
+                return Err(self.error("expected 'cutline LABEL POINT POINT left' or 'cutline LABEL POINT POINT right'"));
             }
             _ => return Err(self.error("expected 'centermark CIRCLE_OR_ARC'")),
         };

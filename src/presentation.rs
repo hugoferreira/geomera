@@ -62,6 +62,10 @@ pub fn view_bounds(geometry: &Geometry) -> Bounds {
         include(start);
         include(end);
     }
+    for ([start, end], _, _) in crate::drafting::cutting_spans(geometry) {
+        include(start);
+        include(end);
+    }
     if !bounds.min.x.is_finite() {
         return Bounds {
             min: Position::new(-1.0, -1.0),

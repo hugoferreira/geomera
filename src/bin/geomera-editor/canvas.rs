@@ -648,6 +648,31 @@ fn draw_geometry(painter: &Painter, geometry: &Geometry, transform: &Transform, 
     for segment in geomera::drafting_segments(geometry, 18.0 / transform.scale) {
         painter.line_segment(segment.map(|point| transform.to_screen(point)), guide);
     }
+    let cut_color = tokens.text.strong;
+    let cut_stroke = Stroke::new(1.75, cut_color);
+    for cut in geomera::cutting_plane_drawings(geometry, 12.0 / transform.scale, |label| {
+        let galley = painter.layout_no_wrap(label.into(), FontId::monospace(12.0), cut_color);
+        let size = galley.size() + Vec2::new(8.0, 4.0);
+        (
+            f64::from(size.x) / transform.scale,
+            f64::from(size.y) / transform.scale,
+        )
+    }) {
+        for stroke in cut.strokes {
+            painter.line_segment(stroke.map(|point| transform.to_screen(point)), cut_stroke);
+        }
+        for anchor in cut.label_positions {
+            draw_label(
+                painter,
+                transform.to_screen(anchor),
+                Align2::CENTER_CENTER,
+                cut.label,
+                cut_color,
+                tokens.surface.sunken,
+                tokens.radius.widget,
+            );
+        }
+    }
     let stroke = |construction| if construction { guide } else { outline };
     for line in geometry
         .lines

@@ -22,7 +22,9 @@ pub use dimensions::{
     DimensionLayout, DimensionViewport, dimension_drawings, preview_dimension_drawings,
     preview_dimension_layout,
 };
-pub use drafting::{DraftingAnnotation, drafting_segments};
+pub use drafting::{
+    CuttingPlaneDrawing, DraftingAnnotation, cutting_plane_drawings, drafting_segments,
+};
 pub use export::{
     DrawingExport, dimensions, render_dxf, render_dxf_with_diagnostics, render_svg,
     render_svg_with_diagnostics,

@@ -4,7 +4,7 @@ use crate::planar::{Measurements, PointRef};
 use crate::{Geometry, Position, SourceEntity};
 use serde::Serialize;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DraftingAnnotation {
     /// One-based source line of the render row.
     pub source_line: usize,
@@ -14,20 +14,33 @@ pub struct DraftingAnnotation {
     pub(crate) coincident: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", content = "operands", rename_all = "snake_case")]
 pub(crate) enum DraftingFeature {
     Centerline(PointRef, PointRef),
     CircleCenter(usize),
     ArcCenter(usize),
+    Cutline {
+        label: String,
+        start: PointRef,
+        end: PointRef,
+        side: CutSide,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum CutSide {
+    Left,
+    Right,
 }
 
 impl DraftingAnnotation {
-    pub fn centered_entity(self) -> Option<SourceEntity> {
+    pub fn centered_entity(&self) -> Option<SourceEntity> {
         match self.feature {
             DraftingFeature::CircleCenter(index) => Some(SourceEntity::Circle(index)),
             DraftingFeature::ArcCenter(index) => Some(SourceEntity::Arc(index)),
-            DraftingFeature::Centerline(..) => None,
+            DraftingFeature::Centerline(..) | DraftingFeature::Cutline { .. } => None,
         }
     }
 }
@@ -55,6 +68,7 @@ pub(crate) fn strokes(geometry: &Geometry) -> impl Iterator<Item = ([Position; 2
                     (geometry.points[arc.center].position, arc.radius)
                 }
                 DraftingFeature::Centerline(..) => unreachable!(),
+                DraftingFeature::Cutline { .. } => return [None; 2],
             };
             let arm = radius * 0.2;
             [Position::new(arm, 0.0), Position::new(0.0, arm)]
@@ -75,36 +89,153 @@ pub fn drafting_segments(geometry: &Geometry, period: f64) -> Vec<[Position; 2]>
             segments.push([a, b]);
             continue;
         }
-        let run = b.minus(a);
-        let ideal = run.norm() / period;
-        // An even number of periods gives the center a full long dash.
-        let cycles = if ideal < 1.5 {
-            1
-        } else {
-            2 * (ideal / 2.0).round().clamp(1.0, 16.0) as u32
-        };
-        let point = |phase: f64| a.plus(run.scaled(phase / f64::from(cycles)));
-        segments.push([a, point(0.23)]);
-        for index in 0..cycles {
-            let phase = f64::from(index);
-            segments.push([point(phase + 0.43), point(phase + 0.57)]);
-            segments.push([
-                point(phase + 0.77),
-                if index + 1 == cycles {
-                    b
-                } else {
-                    point(phase + 1.23)
-                },
-            ]);
-        }
+        append_pattern(&mut segments, [a, b], period);
     }
     segments
+}
+
+fn append_pattern(segments: &mut Vec<[Position; 2]>, [a, b]: [Position; 2], period: f64) {
+    let run = b.minus(a);
+    let ideal = run.norm() / period;
+    // An even number of periods gives the center a full long dash.
+    let cycles = if ideal < 1.5 {
+        1
+    } else {
+        2 * (ideal / 2.0).round().clamp(1.0, 16.0) as u32
+    };
+    let point = |phase: f64| a.plus(run.scaled(phase / f64::from(cycles)));
+    segments.push([a, point(0.23)]);
+    for index in 0..cycles {
+        let phase = f64::from(index);
+        segments.push([point(phase + 0.43), point(phase + 0.57)]);
+        segments.push([
+            point(phase + 0.77),
+            if index + 1 == cycles {
+                b
+            } else {
+                point(phase + 1.23)
+            },
+        ]);
+    }
+}
+
+pub(crate) fn cutting_spans(
+    geometry: &Geometry,
+) -> impl Iterator<Item = ([Position; 2], &str, CutSide)> {
+    geometry
+        .drafting_annotations
+        .iter()
+        .filter_map(|annotation| {
+            let DraftingFeature::Cutline {
+                ref label,
+                start,
+                end,
+                side,
+            } = annotation.feature
+            else {
+                return None;
+            };
+            let points = [geometry.point(start), geometry.point(end)];
+            (!annotation.coincident && points[0] != points[1]).then_some((
+                points,
+                label.as_str(),
+                side,
+            ))
+        })
+}
+
+/// A cutting-plane stroke with two viewing arrows and matching labels.
+pub struct CuttingPlaneDrawing<'a> {
+    pub strokes: Vec<[Position; 2]>,
+    pub label: &'a str,
+    pub label_positions: [Position; 2],
+    pub label_bounds: [crate::Bounds; 2],
+}
+
+pub fn cutting_plane_drawings(
+    geometry: &Geometry,
+    height: f64,
+    measure: impl Fn(&str) -> (f64, f64),
+) -> impl Iterator<Item = CuttingPlaneDrawing<'_>> {
+    cutting_spans(geometry)
+        .filter(move |_| height.is_finite() && height > 0.0)
+        .map(move |(points, label, side)| {
+            let axis = points[1].minus(points[0]).unit();
+            let left = Position::new(-axis.y, axis.x);
+            let direction = match side {
+                CutSide::Left => left,
+                CutSide::Right => left.scaled(-1.0),
+            };
+            let size = measure(label);
+            let half = Position::new(size.0 * 0.5, size.1 * 0.5);
+            let clearance = direction.x.abs() * half.x + direction.y.abs() * half.y + 0.25 * height;
+            let tail_offset = direction.scaled(-1.5 * height);
+            let label_span = axis.x.abs() * size.0 + axis.y.abs() * size.1;
+            let separation =
+                0.5 * (label_span + 0.25 * height - points[1].minus(points[0]).norm()).max(0.0);
+            let mut strokes = Vec::new();
+            append_pattern(&mut strokes, points, 3.2 * height);
+            let label_positions = std::array::from_fn(|index| {
+                let tip = points[index];
+                let tail = tip.plus(tail_offset);
+                let head = tip.minus(direction.scaled(0.55 * height));
+                let wing = axis.scaled(0.25 * height);
+                strokes.extend([[tail, tip], [tip, head.plus(wing)], [tip, head.minus(wing)]]);
+                let outward = if index == 0 { -separation } else { separation };
+                tail.minus(direction.scaled(clearance))
+                    .plus(axis.scaled(outward))
+            });
+            let label_bounds = label_positions.map(|center| crate::Bounds {
+                min: center.minus(half),
+                max: center.plus(half),
+            });
+            CuttingPlaneDrawing {
+                strokes,
+                label,
+                label_positions,
+                label_bounds,
+            }
+        })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{parse, parse_with_source_map, solve, view_bounds};
+
+    #[test]
+    fn cutting_plane_direction_survives_reversing_the_span_and_side() {
+        let source = "sketch section
+    construction point Bottom, Top, left
+    constrain
+        Bottom = (0, -10)
+        Top = (0, 10)
+        left = (5, 5)
+    render
+        cutline left Bottom Top left
+";
+        let (sketch, map) = parse_with_source_map(source).unwrap();
+        assert!(map.entity_at(7, 17).is_none());
+        assert!(map.entity_at(7, 25).is_some());
+        assert!(map.entity_at(7, 34).is_none());
+        let geometry = solve(&sketch).geometry.unwrap();
+        let reverse = source.replace("Bottom Top left", "Top Bottom right");
+        let reverse = solve(&parse(&reverse).unwrap()).geometry.unwrap();
+        let a = cutting_plane_drawings(&geometry, 1.0, |_| (1.0, 1.0))
+            .next()
+            .unwrap();
+        let b = cutting_plane_drawings(&reverse, 1.0, |_| (1.0, 1.0))
+            .next()
+            .unwrap();
+        assert_eq!(a.label, "left");
+        assert_eq!(
+            a.label_positions,
+            [b.label_positions[1], b.label_positions[0]]
+        );
+        assert!(a.label_positions.iter().all(|point| point.x > 0.0));
+        assert!(crate::render_svg(&geometry).contains("class=\"cutting-planes\""));
+        assert!(crate::render_dxf(&geometry).contains("\n8\nCUTTING_PLANES\n"));
+    }
 
     #[test]
     fn drafting_operands_resolve_forward_and_leave_solving_unchanged() {

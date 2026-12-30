@@ -22,22 +22,34 @@ pub fn render_svg_with_diagnostics(geometry: &Geometry) -> DrawingExport {
     let stroke = size * 0.003;
     let dash_pattern = format!(" stroke-dasharray=\"{} {}\"", stroke * 5.0, stroke * 4.0);
     let font = size * 0.035;
+    let cuts: Vec<_> =
+        cutting_plane_drawings(geometry, font, |label| estimated_label(label, font)).collect();
     let DimensionLayout {
         drawings,
         diagnostics,
         ..
     } = layout_dimensions(geometry, font, None, |label| estimated_label(label, font));
-    for dimension in &drawings {
-        let points = dimension.strokes.iter().flatten().copied();
-        for point in points
+    let dimension_points = drawings.iter().flat_map(|dimension| {
+        dimension
+            .strokes
+            .iter()
+            .flatten()
+            .copied()
             .chain(dimension.arc.into_iter().flat_map(DimensionArc::extrema))
             .chain([dimension.label_bounds.min, dimension.label_bounds.max])
-        {
-            bounds.min.x = bounds.min.x.min(point.x);
-            bounds.min.y = bounds.min.y.min(point.y);
-            bounds.max.x = bounds.max.x.max(point.x);
-            bounds.max.y = bounds.max.y.max(point.y);
-        }
+    });
+    let cut_points = cuts.iter().flat_map(|cut| {
+        cut.strokes.iter().flatten().copied().chain(
+            cut.label_bounds
+                .into_iter()
+                .flat_map(|bounds| [bounds.min, bounds.max]),
+        )
+    });
+    for point in dimension_points.chain(cut_points) {
+        bounds.min.x = bounds.min.x.min(point.x);
+        bounds.min.y = bounds.min.y.min(point.y);
+        bounds.max.x = bounds.max.x.max(point.x);
+        bounds.max.y = bounds.max.y.max(point.y);
     }
     let span = bounds.max.minus(bounds.min);
     let mut svg = format!(
@@ -51,6 +63,10 @@ pub fn render_svg_with_diagnostics(geometry: &Geometry) -> DrawingExport {
     let descriptions: Vec<_> = drawings
         .iter()
         .filter_map(DimensionDrawing::label_description)
+        .chain(
+            cuts.iter()
+                .map(|cut| format!("Cutting plane {}", cut.label)),
+        )
         .collect();
     if !descriptions.is_empty() {
         writeln!(svg, "<desc>{}</desc>", xml(&descriptions.join(". "))).unwrap();
@@ -181,6 +197,30 @@ pub fn render_svg_with_diagnostics(geometry: &Geometry) -> DrawingExport {
         }
         svg.push_str("</g>\n");
     }
+    if !cuts.is_empty() {
+        writeln!(svg, "<g class=\"cutting-planes\" stroke=\"#526e7a\" stroke-width=\"{}\" fill=\"#355d70\" font-family=\"sans-serif\" font-size=\"{font}\" text-anchor=\"middle\" dominant-baseline=\"central\">", stroke * 1.25).unwrap();
+        for cut in cuts {
+            for [a, b] in cut.strokes {
+                writeln!(
+                    svg,
+                    "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\"/>",
+                    a.x, -a.y, b.x, -b.y
+                )
+                .unwrap();
+            }
+            for label in cut.label_positions {
+                writeln!(
+                    svg,
+                    "<text x=\"{}\" y=\"{}\" stroke=\"none\">{}</text>",
+                    label.x,
+                    -label.y,
+                    xml(cut.label)
+                )
+                .unwrap();
+            }
+        }
+        svg.push_str("</g>\n");
+    }
     if !drawings.is_empty() {
         writeln!(svg, "<g fill=\"#355d70\" font-family=\"sans-serif\" font-size=\"{font}\" text-anchor=\"middle\" dominant-baseline=\"central\">").unwrap();
         for dimension in drawings {
@@ -276,18 +316,26 @@ pub fn render_dxf_with_diagnostics(geometry: &Geometry) -> DrawingExport {
     }
     let hatches = hatch_strokes(geometry, 0.0);
     let drafting = drafting_segments(geometry, span.x.max(span.y).max(1e-6) / 10.0);
+    let height = span.x.max(span.y).max(1e-6) * 0.028;
+    let cuts: Vec<_> =
+        cutting_plane_drawings(geometry, height, |label| estimated_label(label, height)).collect();
     let layers = [
         ("SKETCH", 7),
         ("CONSTRUCTION", 8),
         ("DIMENSIONS", 3),
         ("HATCHING", 8),
         ("DRAFTING", 8),
+        ("CUTTING_PLANES", 8),
     ];
-    let count = 3 + usize::from(!hatches.is_empty()) + usize::from(!drafting.is_empty());
+    let count = 3
+        + usize::from(!hatches.is_empty())
+        + usize::from(!drafting.is_empty())
+        + usize::from(!cuts.is_empty());
     writeln!(dxf, "0\nTABLE\n2\nLAYER\n70\n{count}").unwrap();
     for (layer, color) in layers.into_iter().filter(|(layer, _)| match *layer {
         "HATCHING" => !hatches.is_empty(),
         "DRAFTING" => !drafting.is_empty(),
+        "CUTTING_PLANES" => !cuts.is_empty(),
         _ => true,
     }) {
         writeln!(dxf, "0\nLAYER\n100\nAcDbSymbolTableRecord\n100\nAcDbLayerTableRecord\n2\n{layer}\n70\n0\n62\n{color}\n6\nCONTINUOUS").unwrap();
@@ -328,6 +376,18 @@ pub fn render_dxf_with_diagnostics(geometry: &Geometry) -> DrawingExport {
             "SKETCH"
         }
     };
+    let write_label = |dxf: &mut String, layer, anchor, label: &str| {
+        dxf.push_str(&entity("TEXT", "AcDbText", layer, LineStyle::Default));
+        coordinates(dxf, anchor, 10);
+        writeln!(
+            dxf,
+            "40\n{height}\n1\n{}\n72\n1",
+            label.replace('Ø', "%%c").replace('°', "%%d")
+        )
+        .unwrap();
+        coordinates(dxf, anchor, 11);
+        dxf.push_str("100\nAcDbText\n73\n2\n");
+    };
     for [a, b] in hatches {
         dxf.push_str(&entity("LINE", "AcDbLine", "HATCHING", LineStyle::Default));
         coordinates(&mut dxf, a, 10);
@@ -337,6 +397,21 @@ pub fn render_dxf_with_diagnostics(geometry: &Geometry) -> DrawingExport {
         dxf.push_str(&entity("LINE", "AcDbLine", "DRAFTING", LineStyle::Default));
         coordinates(&mut dxf, a, 10);
         coordinates(&mut dxf, b, 11);
+    }
+    for cut in cuts {
+        for [a, b] in cut.strokes {
+            dxf.push_str(&entity(
+                "LINE",
+                "AcDbLine",
+                "CUTTING_PLANES",
+                LineStyle::Default,
+            ));
+            coordinates(&mut dxf, a, 10);
+            coordinates(&mut dxf, b, 11);
+        }
+        for label in cut.label_positions {
+            write_label(&mut dxf, "CUTTING_PLANES", label, cut.label);
+        }
     }
     for line in visible_lines {
         dxf.push_str(&entity(
@@ -389,7 +464,6 @@ pub fn render_dxf_with_diagnostics(geometry: &Geometry) -> DrawingExport {
         ));
         coordinates(&mut dxf, point.position, 10);
     }
-    let height = span.x.max(span.y).max(1e-6) * 0.028;
     let DimensionLayout {
         drawings,
         diagnostics,
@@ -411,21 +485,7 @@ pub fn render_dxf_with_diagnostics(geometry: &Geometry) -> DrawingExport {
         if let Some(arc) = dimension.arc {
             write_arc(&mut dxf, arc, "DIMENSIONS", LineStyle::Default);
         }
-        dxf.push_str(&entity(
-            "TEXT",
-            "AcDbText",
-            "DIMENSIONS",
-            LineStyle::Default,
-        ));
-        coordinates(&mut dxf, dimension.anchor, 10);
-        writeln!(
-            dxf,
-            "40\n{height}\n1\n{}\n72\n1",
-            dimension.label.replace('Ø', "%%c").replace('°', "%%d")
-        )
-        .unwrap();
-        coordinates(&mut dxf, dimension.anchor, 11);
-        dxf.push_str("100\nAcDbText\n73\n2\n");
+        write_label(&mut dxf, "DIMENSIONS", dimension.anchor, &dimension.label);
     }
     dxf.push_str("0\nENDSEC\n0\nEOF\n");
     DrawingExport {

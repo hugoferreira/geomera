@@ -23,8 +23,8 @@ visible extents and isolated points.
 
 ### Drawing views and drafting strokes
 
-Centerlines and center marks are implemented. Drawing sheets and
-cutting-plane notation remain proposed.
+Centerlines, center marks, and cutting-plane indicators are implemented.
+Drawing sheets remain proposed.
 
 The reference mechanical drawing places an end view beside a longitudinal
 section. Geomera currently exports one solved sketch. A future drawing
@@ -44,7 +44,10 @@ Use `centerline A B` under `render` for a finite long–short stroke
 between solved point references. Use `centermark Hole` to draw a cross
 on a solved circle or arc center. Explicit rows can reference hidden
 construction geometry and remain outside the constraint graph and
-profile detection. The editor, SVG, and DXF use shared stroke geometry.
+profile detection. Use `cutline B Bottom Top left` for a cutting plane
+with label `B` and two arrows on the left of the directed span. This
+annotates a drawing without generating a section view. The editor, SVG,
+and DXF use shared stroke geometry.
 CAD sketch JSON retains the typed operands and source line. The exports
 group the generated strokes separately from profile edges.
 Provide a way to show visible detail edges beyond a cut without treating

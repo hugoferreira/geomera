@@ -322,6 +322,10 @@ points coincide on a solution branch, the stroke is omitted there.
 Use `centermark Hole` to draw a small cross at a circle or arc center.
 Both rows can reference hidden construction geometry. They add no
 constraints or profile edges.
+Use `cutline B Bottom Top left` for a cutting-plane indicator with label
+`B` repeated at each end. The arrows point left of the direction from
+`Bottom` to `Top`. Use `right` for the opposite view. This adds drawing
+notation without generating a section view.
 [Drafting marks example](../examples/drafting-marks.geom)
 
 ### Section hatching

@@ -160,7 +160,10 @@ fn parse_sketch(
                             ));
                         }
                         pending_dimensions.push((line, tokens));
-                    } else if matches!(tokens.first(), Some(Word(K::Centerline | K::Centermark))) {
+                    } else if matches!(
+                        tokens.first(),
+                        Some(Word(K::Centerline | K::Centermark | K::Cutline))
+                    ) {
                         if pending_drafting.len() == MAX_DECLARATIONS {
                             return Err(diagnostic(
                                 "sketch_limit",
@@ -525,14 +528,23 @@ fn parse_sketch(
             line,
         };
         let mut annotation = reader.drafting_annotation(&tokens)?;
-        if let drafting::DraftingFeature::Centerline(a, b) = annotation.feature {
+        if let drafting::DraftingFeature::Centerline(a, b)
+        | drafting::DraftingFeature::Cutline {
+            start: a, end: b, ..
+        } = annotation.feature
+        {
             let vertices =
                 drafting_vertices.get_or_insert_with(|| planar::coincident_vertices(&sketch));
             annotation.coincident = vertices[a.slot(&sketch)] == vertices[b.slot(&sketch)];
         }
         if let (Some(map), Some(lines)) = (&mut source_map, &source_lines) {
             let text = lines[line - 1].split('#').next().unwrap_or_default();
-            for (token, bytes) in syntax::tokens(text).skip(1) {
+            let (skip, count) = match annotation.feature {
+                drafting::DraftingFeature::Cutline { .. } => (2, 2),
+                drafting::DraftingFeature::Centerline(..) => (1, 2),
+                _ => (1, 1),
+            };
+            for (token, bytes) in syntax::tokens(text).skip(skip).take(count) {
                 let name =
                     syntax::Property::split(token.text()).map_or(token.text(), |(name, _)| name);
                 if let Some(&entity) = entities.get(name) {

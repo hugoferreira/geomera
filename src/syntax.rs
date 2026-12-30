@@ -51,6 +51,7 @@ spellings!(Keyword {
     Dimensions => "dimensions",
     Centerline => "centerline",
     Centermark => "centermark",
+    Cutline => "cutline",
     Hatch => "hatch",
     Spacing => "spacing",
     On => "on",
@@ -155,6 +156,10 @@ impl Keyword {
             Self::Centermark => (
                 "centermark Hole",
                 "Draw a cross at the solved center of a circle or arc.",
+            ),
+            Self::Cutline => (
+                "cutline B Bottom Top left",
+                "Mark a cutting plane with matching labels and arrows pointing to the chosen side of the directed span.",
             ),
             Self::Hatch => (
                 "hatch Wall",
@@ -539,6 +544,7 @@ fn keyword_spans(line: &str) -> Vec<(Keyword, Range<usize>)> {
         }
         [Word(K::On), _, Word(K::Supporting), _] => modifier(2),
         [Word(K::Dimensions), Word(K::On | K::Off)] => modifier(1),
+        [Word(K::Cutline), _, _, _, Word(K::Left | K::Right)] => modifier(4),
         [Word(K::Hatch), _, settings @ ..] => {
             let mut index = 0;
             while let [Word(K::Angle | K::Spacing), value @ ..] = &settings[index..] {

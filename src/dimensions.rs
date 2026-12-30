@@ -458,6 +458,12 @@ pub(crate) fn layout_dimensions(
         outline(&mut obstacles, |fraction| arc.point_at(geometry, fraction));
     }
     obstacles.extend(crate::drafting::strokes(geometry).map(|(segment, _)| segment));
+    obstacles.extend(crate::drafting::cutting_spans(geometry).map(|(span, _, _)| span));
+    let mut reserved = Vec::new();
+    for cut in crate::cutting_plane_drawings(geometry, text_height, &measure) {
+        obstacles.extend(cut.strokes);
+        reserved.extend(cut.label_bounds);
+    }
     let graphics: Vec<_> = if geometry.dimension_annotations.is_empty() {
         lines
             .map(|(index, line)| {
@@ -503,6 +509,7 @@ pub(crate) fn layout_dimensions(
     });
     let placement = Placement {
         obstacles: &obstacles,
+        reserved: &reserved,
         bounds,
         viewport: viewport.map(|view| view.labels),
         height: text_height,
@@ -961,6 +968,7 @@ fn outline(obstacles: &mut Vec<[Position; 2]>, point: impl Fn(f64) -> Position) 
 
 struct Placement<'a> {
     obstacles: &'a [[Position; 2]],
+    reserved: &'a [Bounds],
     bounds: Bounds,
     viewport: Option<Bounds>,
     height: f64,
@@ -986,6 +994,10 @@ impl Placement<'_> {
                 .obstacles
                 .iter()
                 .all(|&edge| !crosses_box(edge, layout.label_bounds))
+            && self
+                .reserved
+                .iter()
+                .all(|&bounds| !overlap(bounds, layout.label_bounds))
     }
 
     fn place_fixed(
