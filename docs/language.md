@@ -184,11 +184,16 @@ a declared entity.
 
 ### Fixed entities and rigid groups
 
-Use `fix AB = (0, 0) -- (5, 0)` to fix both endpoints in declaration order,
-or `fix H = (2, 3) radius 1` to fix a circle's center and radius. A point
-already accepts `A = (0, 0)`.
-Use `fix Cap = (4, 0) -- (0, 4) around (0, 0)` to fix an arc's two endpoints
-and center. Set the sweep if the profile needs a specific turn between them.
+Assign coordinates inside `constrain` to fix an entity's defining geometry.
+
+| Assignment | Geometry it fixes |
+| --- | --- |
+| `A = (0, 0)` | A point's position. |
+| `AB = (0, 0) -- (5, 0)` | A line's endpoints in declaration order. |
+| `H = (2, 3) radius 1` | A circle's center and radius. |
+| `Cap = (4, 0) -- (0, 4) around (0, 0)` | An arc's endpoints and center. |
+
+Set an arc's sweep if the profile needs a specific turn between its endpoints.
 
 Use a `rigid` block inside `constrain` to describe a shape in its own
 reference pose. The group moves and rotates as one shape, preserving point

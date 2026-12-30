@@ -506,7 +506,7 @@ mod tests {
     point A, B, O
     arc Cap = A -- B around O
     constrain
-        fix Cap = (14, 3) -- (4, 13) around (4, 3)
+        Cap = (14, 3) -- (4, 13) around (4, 3)
 ";
         let (_, map) = parse_with_source_map(source).unwrap();
         for (point, expected) in [("14", "3"), ("4", "13"), ("4", "3")]
@@ -534,9 +534,9 @@ mod tests {
     line CD = C -- D
     arc Cap = C -- D around O
     constrain
-        fix AB = (0, 0) -- (2, 0)
+        AB = (0, 0) -- (2, 0)
         symmetric AB CD about y_axis
-        fix Cap = (-2, 0) -- (0, -2) around (0, 0)";
+        Cap = (-2, 0) -- (0, -2) around (0, 0)";
         let (_, map) = parse_with_source_map(source).unwrap();
         let constraints = map.constraints();
         assert!(constraints[0].entities.contains(&SourceEntity::Line(0)));
@@ -544,6 +544,24 @@ mod tests {
         assert!(constraints[1].entities.contains(&SourceEntity::Line(2)));
         assert!(!constraints[1].entities.contains(&SourceEntity::Line(1)));
         assert!(constraints[2].entities.contains(&SourceEntity::Arc(0)));
+    }
+
+    #[test]
+    fn a_preferred_pose_keeps_the_named_entity_and_its_endpoint_edits() {
+        let source = "sketch pose\n    point A, B\n    line prefer = A -- B\n    constrain\n        prefer prefer = (0, 0) -- (2, 0)\n";
+        let (_, map) = parse_with_source_map(source).unwrap();
+        let row = &map.constraints()[0];
+        assert!(row.soft);
+        assert_eq!(row.kind, ConstraintKind::Fixed);
+        assert!(row.entities.contains(&SourceEntity::Line(0)));
+        let end = map.point_position(1).unwrap().x[0]
+            .literal
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            &source.lines().nth(end.line).unwrap()[end.bytes.clone()],
+            "2"
+        );
     }
 
     #[test]

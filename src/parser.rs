@@ -425,7 +425,9 @@ fn parse_sketch(
         };
         let (soft, relation, members) = match pending {
             PendingConstraint::Statement(tokens) => match tokens.as_slice() {
-                [Word(K::Prefer), rest @ ..] => (true, reader.relation(rest)?, Vec::new()),
+                [Word(K::Prefer), rest @ ..] if !matches!(rest.first(), Some(Punct(S::Equal))) => {
+                    (true, reader.relation(rest)?, Vec::new())
+                }
                 _ => (false, reader.relation(&tokens)?, Vec::new()),
             },
             PendingConstraint::Rigid { soft, members, .. } => {

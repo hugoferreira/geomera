@@ -948,8 +948,8 @@ mod tests {
     line Longer = A -- B
     line Shorter = C -- D
     constrain
-        fix Longer = (0, 0) -- (25, 0)
-        fix Shorter = (5, 0) -- (25, 0)
+        Longer = (0, 0) -- (25, 0)
+        Shorter = (5, 0) -- (25, 0)
     render
         dimensions on
 ";
@@ -970,8 +970,8 @@ mod tests {
     line Nearby = A -- B
     circle Hole
     constrain
-        fix Nearby = (0, 4.8) -- (10, 4.8)
-        fix Hole = (0, 0) radius 5
+        Nearby = (0, 4.8) -- (10, 4.8)
+        Hole = (0, 0) radius 5
     render
         dimensions on
 ";
@@ -991,7 +991,7 @@ mod tests {
     point A, B
     line Edge = A -- B
     constrain
-        fix Edge = (0, 0) -- (10, 0)
+        Edge = (0, 0) -- (10, 0)
     render
         dimension length Edge";
         let viewport = Bounds {
@@ -1028,7 +1028,7 @@ mod tests {
     point A, B
     line Edge = A -- B
     constrain
-        fix Edge = (0, 0) -- (100, 0)
+        Edge = (0, 0) -- (100, 0)
     render
         dimension length Edge",
             )

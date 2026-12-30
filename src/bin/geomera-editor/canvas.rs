@@ -1340,7 +1340,7 @@ mod tests {
         C = (-5, 26)
         D = (5, 26)
         Cap.sweep = 180
-        fix Hole = (0, -17) radius 4
+        Hole = (0, -17) radius 4
 ";
 
     #[test]

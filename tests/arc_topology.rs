@@ -15,7 +15,7 @@ fn sector(sweep: i32, hole: (i32, i32)) -> (Geometry, Vec<&'static str>) {
         B = (0, 10)
         O = origin
         Rim.sweep = {sweep}
-        fix Hole = ({x}, {y}) radius 1
+        Hole = ({x}, {y}) radius 1
 "
     );
     let report = solve(&parse(&source).unwrap());

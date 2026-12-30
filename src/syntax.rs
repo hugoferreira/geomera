@@ -60,7 +60,6 @@ spellings!(Keyword {
     Distance => "distance",
     Angle => "angle",
     Gap => "gap",
-    Fix => "fix",
     Tangent => "tangent",
     Collinear => "collinear",
     Symmetric => "symmetric",
@@ -186,10 +185,6 @@ impl Keyword {
                 "gap AB H right = 3",
                 "Measure boundary clearance or the signed offset between parallel supporting lines.",
             ),
-            Self::Fix => (
-                "fix AB = (0, 0) -- (5, 0)",
-                "Set an entity's defining coordinates and, for a circle, its size.",
-            ),
             Self::Tangent => (
                 "tangent AB H",
                 "Require curves to touch with a common tangent.",
@@ -255,7 +250,7 @@ impl Keyword {
                 "Exchange the second operand's endpoint correspondence in a symmetry relation.",
             ),
             Self::Radius => (
-                "fix Hole = (2, 3) radius 1",
+                "Hole = (2, 3) radius 1",
                 "Set the radius of a circle after its fixed center.",
             ),
         }
@@ -481,10 +476,10 @@ fn keyword_spans(line: &str) -> Vec<(Keyword, Range<usize>)> {
             Word(K::Around),
             ..,
         ] => modifier(6),
-        [Word(K::Fix), _, Punct(Symbol::Equal), values @ ..] => {
+        [_, Punct(Symbol::Equal), values @ ..] if matches!(values, [Punct(Symbol::Open), ..]) => {
             for (index, pair) in values.windows(2).enumerate() {
                 if matches!(pair, [Punct(Symbol::Close), Word(K::Around | K::Radius)]) {
-                    modifier(index + 4);
+                    modifier(index + 3);
                 }
             }
         }
@@ -677,6 +672,22 @@ mod tests {
         assert!(at("    construction off", "off").is_some());
         assert!(at("    C = midpoint(A, B)", "midpoint").is_some());
         assert!(at("    arc Cap = A -- B around O", "around").is_some());
+    }
+
+    #[test]
+    fn highlights_assignment_modifiers_and_completes_only_current_keywords() {
+        let line = "    prefer prefer = (4, 0) -- (0, 4) around (0, 0)";
+        let spellings = source_highlights(line)
+            .filter_map(|span| match span {
+                SourceHighlight::Keyword(bytes) => Some(&line[bytes]),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(spellings, ["prefer", "around"]);
+        let line = "    Hole = (2, 3) radius 1";
+        let help = source_keyword_help(line, line.find("radius").unwrap()).unwrap();
+        assert_eq!(help.example, "Hole = (2, 3) radius 1");
+        assert!(!source_keywords().any(|word| word == "fix"));
     }
 
     #[test]

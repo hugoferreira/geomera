@@ -47,7 +47,7 @@ fn unconstrained_direction_can_offer_both_arc_sweeps() {
   point A, B, O
   arc Cap = A -- B around O
   constrain
-    fix Cap = (4, 0) -- (0, 4) around (0, 0)";
+    Cap = (4, 0) -- (0, 4) around (0, 0)";
     let report = solve_source(source);
     assert_eq!(report.status, SolveStatus::Solved, "{report:?}");
     let sweeps: Vec<_> = report
@@ -126,7 +126,7 @@ fn arc_incidence_distinguishes_a_bounded_arc_from_its_support() {
   point A, B, O, P
   arc Cap = A -- B around O
   constrain
-    fix Cap = (4, 0) -- (0, 4) around (0, 0)
+    Cap = (4, 0) -- (0, 4) around (0, 0)
     Cap.sweep = -90
     P = (-4, 0)
 ";
@@ -153,8 +153,8 @@ fn tangency_and_contact_angle_use_the_sweep_at_named_points() {
   arc Cap = A -- B around O
   circle H
   constrain
-    fix Cap = (4, 0) -- (-4, 0) around (0, 0)
-    fix Edge = (-8, 4) -- (8, 4)
+    Cap = (4, 0) -- (-4, 0) around (0, 0)
+    Edge = (-8, 4) -- (8, 4)
     H.center = (0, 7)
     H.radius = 3
     P = (0, 4)
@@ -171,8 +171,8 @@ fn tangency_and_contact_angle_use_the_sweep_at_named_points() {
   arc Outer = A -- B around O
   arc Inner = C -- D around Q
   constrain
-    fix Outer = (4, 0) -- (0, 4) around (0, 0)
-    fix Inner = (4, 0) -- (2, 2) around (2, 0)
+    Outer = (4, 0) -- (0, 4) around (0, 0)
+    Inner = (4, 0) -- (2, 2) around (2, 0)
     P = Outer.start
     Inner.start = P
     tangent Outer Inner internal at P
@@ -189,8 +189,8 @@ fn arc_symmetry_concentricity_and_clearance_use_selected_branches() {
   line Baseline = U -- V
   circle Inner
   constrain
-    fix Upper = (4, 0) -- (-4, 0) around (0, 0)
-    fix Baseline = (-6, 6) -- (6, 6)
+    Upper = (4, 0) -- (-4, 0) around (0, 0)
+    Baseline = (-6, 6) -- (6, 6)
     Inner.radius = 2
     Inner.center = Lower.center
     symmetric Upper Lower about x_axis
@@ -218,8 +218,8 @@ fn concentric_gap_requires_a_shared_ray_for_bounded_arcs() {
   arc Outer = A -- B around O
   arc Inner = C -- D around O
   constrain
-    fix Outer = (4, 0) -- (0, 4) around (0, 0)
-    fix Inner = (-2, 0) -- (0, -2) around (0, 0)
+    Outer = (4, 0) -- (0, 4) around (0, 0)
+    Inner = (-2, 0) -- (0, -2) around (0, 0)
     Outer.sweep = -90
     Inner.sweep = -90
 ";
@@ -264,8 +264,8 @@ fn tangency_extends_only_the_operands_marked_support() {
   line Base = A -- B
   arc Cap = C -- D around O
   constrain
-    fix Base = (1, -2) -- (3, -2)
-    fix Cap = (2, 0) -- (0, 2) around (0, 0)
+    Base = (1, -2) -- (3, -2)
+    Cap = (2, 0) -- (0, 2) around (0, 0)
     Cap.sweep = -90
 ";
     for relation in ["tangent Base.support Cap", "tangent Base Cap.support"] {
@@ -295,7 +295,7 @@ fn bounded_gap_qualifier_does_not_reserve_the_name_supporting() {
   line supporting = A -- B
   circle H
   constrain
-    fix supporting = (0, 0) -- (7, 0)
+    supporting = (0, 0) -- (7, 0)
     H.center = (0, -5)
     H.radius = 2
     gap supporting H right = 3",
@@ -310,9 +310,9 @@ fn explicit_endpoint_coincidence_welds_an_arc_to_a_line() {
   arc Cap = A -- B around O
   line Chord = D -- C
   constrain
-    fix Cap = (4, 0) -- (-4, 0) around (0, 0)
+    Cap = (4, 0) -- (-4, 0) around (0, 0)
 ";
-    let unwelded = feasible(&format!("{setup}    fix Chord = (-4, 0) -- (4, 0)"));
+    let unwelded = feasible(&format!("{setup}    Chord = (-4, 0) -- (4, 0)"));
     assert!(unwelded.profiles.is_empty());
     let geometry = feasible(&format!(
         "{setup}    C = Cap.start
@@ -350,7 +350,7 @@ fn invalid_arc_operands_and_proven_geometric_contradictions_are_diagnostic() {
         "Cap.sweep = 360",
         "Cap.radius = -2",
         "A = midpoint(B)",
-        "fix Cap = (8, 0) -- (0, 4) around (0, 0)",
+        "Cap = (8, 0) -- (0, 4) around (0, 0)",
     ] {
         let diagnostic = parse(&format!("{setup}    {relation}")).unwrap_err();
         assert_eq!(diagnostic.line, Some(5), "{relation}");

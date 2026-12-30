@@ -89,7 +89,7 @@ fn signed_arc_boundaries_clip_hatch_strokes(#[case] sweep: i32, #[case] hole: (i
         B = (0, 10)
         O = origin
         Rim.sweep = {sweep}
-        fix Hole = ({x}, {y}) radius 1
+        Hole = ({x}, {y}) radius 1
     render
         hatch Rim angle 0 spacing 2"
     ))
@@ -122,8 +122,8 @@ fn hatch_rows_accept_forward_keyword_names_and_coalesce_equivalent_specs() {
         hatch spacing angle 180.1
     circle angle, spacing
     constrain
-        fix angle = (0, 0) radius 1
-        fix spacing = (4, 0) radius 1
+        angle = (0, 0) radius 1
+        spacing = (4, 0) radius 1
 ";
     let markup = report(source);
     assert!(markup.diagnostics.is_empty(), "{:?}", markup.diagnostics);

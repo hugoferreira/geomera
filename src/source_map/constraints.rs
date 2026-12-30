@@ -65,9 +65,8 @@ impl ConstraintSource {
         names: &HashMap<String, Entity>,
     ) -> Self {
         let (mut kind, mut entities) = operands(relation);
-        let operation = tokens(text)
-            .map(|(token, _)| token)
-            .find(|token| *token != Token::Word(Keyword::Prefer));
+        let mut operands = tokens(text).map(|(token, _)| token).skip(usize::from(soft));
+        let operation = operands.next();
         // Lowering shares a solver relation between these source forms.
         kind = match (kind, operation) {
             (ConstraintKind::Coordinate, Some(Token::Word(Keyword::Horizontal))) => {
@@ -88,15 +87,18 @@ impl ConstraintSource {
         };
         // Fixed poses and line symmetry expand named geometry into point operands.
         // Retain the typed IDs of the shapes the author named.
-        let mut tokens = tokens(text)
-            .map(|(token, _)| token)
-            .skip_while(|token| *token == Token::Word(Keyword::Prefer));
-        let count = match (relation, tokens.next()) {
-            (Relation::Planar(Planar::Fixed(_)), Some(Token::Word(Keyword::Fix))) => 1,
-            (Relation::Planar(Planar::Symmetric(..)), Some(Token::Word(Keyword::Symmetric))) => 2,
-            _ => 0,
+        let shapes = match (relation, operation) {
+            (Relation::Planar(Planar::Fixed(_)), name) => [name, None],
+            (Relation::Planar(Planar::Symmetric(..)), Some(Token::Word(Keyword::Symmetric))) => {
+                [operands.next(), operands.next()]
+            }
+            _ => [None, None],
         };
-        for entity in tokens.take(count).filter_map(|name| names.get(name.text())) {
+        for entity in shapes
+            .into_iter()
+            .flatten()
+            .filter_map(|name| names.get(name.text()))
+        {
             if !entities.contains(entity) {
                 entities.push(*entity);
             }

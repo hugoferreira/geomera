@@ -582,7 +582,7 @@ impl OperandReader<'_> {
         Ok(Position::new(self.number(x)?, self.number(y)?))
     }
 
-    fn fixed(&self, name: &str, values: &[Token<'_>]) -> Result<Planar, Diagnostic> {
+    fn fixed_entity(&self, name: &str, values: &[Token<'_>]) -> Result<Planar, Diagnostic> {
         let mut pose = Pose::default();
         let (values, center) = match values {
             [
@@ -792,6 +792,9 @@ impl OperandReader<'_> {
             ] => {
                 return Ok(fixed(p(point)?, self.position(x.text(), y.text())?));
             }
+            [entity, Punct(S::Equal), values @ ..] if matches!(values, [Punct(S::Open), ..]) => {
+                self.fixed_entity(entity.text(), values)?
+            }
             [Word(K::Horizontal), name] => return Ok(Relation::Horizontal(line(name)?)),
             [Word(K::Vertical), name] => return Ok(Relation::Vertical(line(name)?)),
             [Word(K::Parallel), a, b] => {
@@ -853,9 +856,6 @@ impl OperandReader<'_> {
                 }
                 (a, b) => Planar::Coincident(a, b),
             },
-            [Word(K::Fix), name, Punct(S::Equal), values @ ..] => {
-                self.fixed(name.text(), values)?
-            }
             [Word(K::Tangent), operands @ ..] if !matches!(operands, [Punct(S::Equal), ..]) => {
                 self.tangent(operands)?
             }

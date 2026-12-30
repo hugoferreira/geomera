@@ -233,8 +233,8 @@ fn positive_contact_angle_turns_clockwise() {
     line Edge = A -- B
     circle H
     constrain
-        fix Edge = (-2, 0) -- (2, 0)
-        fix H = (1, 0) radius 1
+        Edge = (-2, 0) -- (2, 0)
+        H = (1, 0) radius 1
         P = origin
         angle Edge H at P = 90
 ";
@@ -434,14 +434,33 @@ fn gaps_and_angles_have_explicit_geometry() {
 }
 
 #[test]
+fn assignments_fix_entities_without_a_prefix() {
+    let source = "sketch pose
+    point A, B
+    line prefer = A -- B
+    circle fix
+    constrain
+        prefer = (0, 0) -- (5, 0)
+        fix = (2, 3) radius 1
+";
+    let report = solve_body(source);
+    let geometry = report.geometry.unwrap();
+    near(geometry.points[1].position.x, 5.0);
+    near(geometry.circles[0].center.y, 3.0);
+    near(geometry.circles[0].radius, 1.0);
+    let legacy = source.replace("        prefer =", "        fix prefer =");
+    assert!(geomera::parse(&legacy).is_err());
+}
+
+#[test]
 fn fixed_entities_can_share_a_contact_constraint() {
     let source = r"sketch fixture
     point A,B,P
     construction line AB=A--B
     circle H
     constrain
-        fix AB = (1,-3) -- (1,5)
-        fix H = (3,1) radius 2
+        AB = (1,-3) -- (1,5)
+        H = (3,1) radius 2
         tangent AB H right at P
 ";
     let report = solve_body(source);

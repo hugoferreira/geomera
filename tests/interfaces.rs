@@ -226,7 +226,7 @@ fn hatch_diagnostics_follow_the_requested_branch_in_cli_and_mcp() {
     constrain
         P.y = 0
         distance origin P = 10
-        fix Rim = (10, 0) radius 4
+        Rim = (10, 0) radius 4
         Hole.center = P
         Hole.radius = 2
     render

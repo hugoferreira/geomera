@@ -52,7 +52,7 @@ fn explicit_dimensions_resolve_forward_and_keyword_named_operands() {
         A = (0, 0)
         B = (10, 0)
         left = (13, 3)
-        fix H = (4, 8) radius 2
+        H = (4, 8) radius 2
 ";
     let geometry = geometry(source);
     let drawings = dimension_drawings(&geometry, 1.0, |_| (4.0, 1.0));
@@ -92,7 +92,7 @@ fn a_zero_projection_displays_unsigned_zero() {
     constrain
         A = (0, 1)
         B = origin
-        fix Axis = (1, 0) -- (0, 0)
+        Axis = (1, 0) -- (0, 0)
     render
         dimension distance A B along Axis
 ";

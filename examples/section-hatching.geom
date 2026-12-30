@@ -18,8 +18,8 @@ sketch section
         F = (12, 14)
         G = (12, 20)
         H = (0, 20)
-        fix Bore = (8, 8) radius 4
-        fix Island = (8, 8) radius 1
+        Bore = (8, 8) radius 4
+        Island = (8, 8) radius 1
     render
         hatch Base
         dimension length Base below

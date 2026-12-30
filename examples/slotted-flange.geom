@@ -13,12 +13,12 @@ sketch slotted_flange
     construction line Center = L --- R
     circle MountL, MountR
     constrain
-        fix Base = (0, 0) -- (62, 0)
-        fix Top = (62, 42) -- (0, 42)
+        Base = (0, 0) -- (62, 0)
+        Top = (62, 42) -- (0, 42)
         Right.sweep = -180
         Left.sweep = -180
-        fix SlotBase = (26, 16) -- (36, 16)
-        fix SlotTop = (36, 26) -- (26, 26)
+        SlotBase = (26, 16) -- (36, 16)
+        SlotTop = (36, 26) -- (26, 26)
         SlotRight.sweep = -180
         SlotLeft.sweep = -180
         MountL.center = (8, 21)

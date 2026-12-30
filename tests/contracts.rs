@@ -108,7 +108,7 @@ fn dimensioned_svg_preserves_style_visibility_and_coordinates() {
         A = (0, 0)
         B = (8, 0)
         O = (4, 3)
-        fix H = (4, 3) radius 1
+        H = (4, 3) radius 1
     render
         dimensions on
 ";
