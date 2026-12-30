@@ -115,6 +115,13 @@ number in **Source**. A reference label selects its render row or entity
 declaration. Place the source cursor on a linked target or render row to
 highlight both the dimension and its geometry.
 
+Drag a point with an existing numeric assignment such as `A = (5, 10)`
+to update those numbers. An assignment such as `A.x = 5` moves only the X
+target. Escape cancels the drag, and one undo reverses a completed drag.
+The view stays in place after release. Use **Fit sketch to view** to recenter.
+If several statements set the same coordinate, right-click the point to
+inspect them.
+
 Use **Constraints** beside the grid control to show constraint markers.
 Filter by relation type or by hard and soft mode. Hover over a marker to
 see its constraint type and source line. Click it to select the statement

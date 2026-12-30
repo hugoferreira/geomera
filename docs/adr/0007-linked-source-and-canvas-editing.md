@@ -15,7 +15,8 @@ in the source editor. Selecting a constraint statement highlights its
 operands. The preview can show clickable constraint markers and filter them
 by kind or by hard and soft mode. The source map identifies absolute
 coordinate targets by point and axis, including competing targets on the
-same axis. Point dragging is pending.
+same axis. Point dragging edits unique targets with live source and solve
+feedback. Escape cancels the edit and release records one undo entry.
 
 ## Context
 
@@ -108,10 +109,11 @@ owns hit testing, viewport integration, filtering, and source edit transactions.
 The [graphical dimensions ADR](0010-graphical-dimensions.md) defines shared
 dimension layout.
 Precision of the source map determines which interactions are available.
-Live drag updates need a grouped transaction in the text editor. The
-current egui-pop version records each external edit as a separate undo
-entry, so the widget integration must provide a way to show provisional
-replacements and record them together on release.
+The editor displays provisional replacements in a temporary read-only
+buffer during the gesture. The committed source keeps its edit history.
+On release the editor applies the changed numeric spans as one edit.
+Solves for that provisional buffer carry both the gesture identity and
+its revision.
 Changing a value re-solves its relations, so moving one point or editing one
 dimension can move other geometry. A drag gives authors direct access to
 position targets already recorded in the sketch.
@@ -124,8 +126,9 @@ tests exercise clicks on lines, arcs, and circles, point priority, overlap
 cycling, and visibility at several zoom levels. Dimension tests check
 literal, expression, and reference labels, along with exact source ranges
 and ambiguous target handling. The editor test types over a focused literal,
-checks the re-solved geometry, and undoes the edit. Constraint overlay and
-point dragging checks remain pending.
+checks the re-solved geometry, and undoes the edit. Drag tests exercise
+provisional text, Escape, one-step undo and redo, an ambiguous axis, and
+results from an earlier gesture.
 
 - Select the middle point of `point A, B, C` on the canvas and verify that
   only `B` is highlighted in source. Move the cursor over a point reference,

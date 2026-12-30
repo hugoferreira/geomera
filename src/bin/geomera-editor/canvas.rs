@@ -1,6 +1,7 @@
 use crate::{
     constraint_overlay::{self, Overlay},
     links::CanvasSelection,
+    point_drag,
 };
 use eframe::egui::{
     self, Align2, CornerRadius, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2,
@@ -8,15 +9,23 @@ use eframe::egui::{
 use egui_pop_core::kit::{Kit, State};
 use egui_pop_core::theme::Tokens;
 use geomera::{
-    DimensionDrawing, DimensionId, Geometry, LineStyle, Position, SolvedArc, SourceEntity,
+    Bounds, DimensionDrawing, DimensionId, Geometry, LineStyle, Position, SolvedArc, SourceEntity,
     SourceMap,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Pick {
     Entity(SourceEntity),
     Dimension(DimensionId),
     Constraint(usize),
+    DragPoint {
+        point: usize,
+        start: Position,
+        target: Position,
+        digits: usize,
+        finished: bool,
+    },
+    CancelPointDrag,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -45,6 +54,9 @@ pub(super) struct View {
     pub(super) grid: GridMode,
     pub(super) grid_opacity: u8,
     pub(super) constraints: Overlay,
+    point_gesture: Option<PointGesture>,
+    position_menu: Option<usize>,
+    camera_bounds: Option<Bounds>,
 }
 
 impl Default for View {
@@ -55,6 +67,9 @@ impl Default for View {
             grid: GridMode::default(),
             grid_opacity: 50,
             constraints: Overlay::default(),
+            point_gesture: None,
+            position_menu: None,
+            camera_bounds: None,
         }
     }
 }
@@ -71,6 +86,13 @@ impl View {
     pub(super) fn fit(&mut self) {
         self.zoom = 1.0;
         self.pan = Vec2::ZERO;
+        self.camera_bounds = None;
+    }
+
+    pub(super) fn cancel_point_drag(&mut self, ctx: &egui::Context) {
+        if self.point_gesture.take().is_some() {
+            ctx.stop_dragging();
+        }
     }
 
     pub(super) fn show(
@@ -82,12 +104,15 @@ impl View {
     ) -> Option<Pick> {
         let (response, painter) =
             ui.allocate_painter(ui.available_size(), egui::Sense::click_and_drag());
-        let mut picked = None;
-        if response.dragged() {
+        let rect = response.rect;
+        let pointer = response.hover_pos();
+        let mut picked = self.point_drag(ui, &response, geometry, selection, source_map);
+        if picked.is_none() && response.dragged() {
             self.pan += response.drag_delta();
         }
-        let pointer = response.hover_pos();
-        if let Some(point) = pointer {
+        if picked.is_none()
+            && let Some(point) = pointer
+        {
             let scroll = ui.input(|input| input.smooth_scroll_delta.y);
             if scroll != 0.0 {
                 let previous = self.zoom;
@@ -97,7 +122,6 @@ impl View {
             }
         }
         let tokens = Tokens::of(ui.ctx());
-        let rect = response.rect;
         let background = tokens.surface.sunken;
         let frame = Kit::of(ui.ctx())
             .editor_frame
@@ -105,7 +129,10 @@ impl View {
         painter.rect_filled(rect, frame.corner_radius, background);
         let drawing = painter.with_clip_rect(rect.shrink(frame.stroke.width));
         if let Some(geometry) = geometry {
-            let transform = Transform::fit(rect, geometry, self.zoom, self.pan);
+            let transform = self.point_gesture.as_ref().map_or_else(
+                || self.transform(rect, geometry),
+                |gesture| gesture.transform,
+            );
             let spacing = draw_grid(
                 &drawing,
                 rect,
@@ -161,9 +188,9 @@ impl View {
                     )
                 },
             );
-            picked =
-                constraint_overlay::paint(ui, &drawing, &tokens, &markers, selection.constraint)
-                    .map(Pick::Constraint);
+            let marker =
+                constraint_overlay::paint(ui, &drawing, &tokens, &markers, selection.constraint);
+            picked = picked.or(marker.map(Pick::Constraint));
             if let Some(entity) = selection.entity {
                 draw_selected_stroke_label(
                     &drawing,
@@ -183,6 +210,18 @@ impl View {
                 && markers.iter().all(|marker| !marker.rect.contains(pointer))
             {
                 let candidates = entity_candidates(geometry, &transform, pointer);
+                let position_source = match candidates.first() {
+                    Some(SourceEntity::Point(point)) => map.point_position(*point),
+                    _ => None,
+                };
+                let ambiguous =
+                    position_source.is_some_and(|source| source.x.len() > 1 || source.y.len() > 1);
+                if response.secondary_clicked() {
+                    self.position_menu = match candidates.first() {
+                        Some(SourceEntity::Point(point)) if ambiguous => Some(*point),
+                        _ => None,
+                    };
+                }
                 let label = dimension_at(&dimensions, transform.to_world(pointer))
                     .and_then(|id| map.dimension(id))
                     .filter(|_| !matches!(candidates.first(), Some(SourceEntity::Point(_))));
@@ -192,6 +231,16 @@ impl View {
                         .or_else(|| pick_entity(&candidates, selection.entity).map(Pick::Entity));
                 }
                 let message = match (label, candidates.as_slice()) {
+                    (_, [SourceEntity::Point(_), ..]) if ambiguous => {
+                        Some("Multiple coordinate targets. Right-click to inspect them.")
+                    }
+                    (_, [SourceEntity::Point(_), ..])
+                        if position_source.is_some_and(|source| {
+                            point_drag::editable_axes(source).contains(&true)
+                        }) =>
+                    {
+                        Some("Drag to change the point's numeric coordinates")
+                    }
                     (Some(dimension), _)
                         if dimension
                             .target
@@ -208,6 +257,31 @@ impl View {
                 if let Some(message) = message {
                     response.clone().on_hover_text(message);
                 }
+            }
+            if picked.is_none()
+                && let Some(position) = self
+                    .position_menu
+                    .and_then(|point| source_map?.point_position(point))
+            {
+                let menu = egui::Popup::context_menu(&response).show(|ui| {
+                    for (axis, targets) in [("X", &position.x), ("Y", &position.y)] {
+                        if targets.len() > 1 {
+                            ui.strong(format!("Competing {axis} targets"));
+                            for target in targets {
+                                let row = target.statement.line;
+                                if ui
+                                    .button(format!("{:02}: {axis} coordinate", row + 1))
+                                    .clicked()
+                                {
+                                    ui.close();
+                                    return Some(Pick::Constraint(row));
+                                }
+                            }
+                        }
+                    }
+                    None
+                });
+                picked = menu.and_then(|menu| menu.inner);
             }
             let grid_legend = spacing
                 .map(|spacing| format!("Grid {} {}", readable_number(spacing), geometry.units));
@@ -262,6 +336,10 @@ impl View {
                     tokens.radius.widget,
                 );
             }
+            if let Some(Pick::DragPoint { target, .. }) = picked {
+                let target = transform.to_screen(target);
+                drawing.circle_stroke(target, 8.0, Stroke::new(1.0, tokens.text.strong));
+            }
         } else {
             drawing.text(
                 rect.center(),
@@ -274,8 +352,139 @@ impl View {
         painter.rect_stroke(rect, frame.corner_radius, frame.stroke, StrokeKind::Inside);
         picked
     }
+
+    fn point_drag(
+        &mut self,
+        ui: &mut egui::Ui,
+        response: &egui::Response,
+        geometry: Option<&Geometry>,
+        selection: &CanvasSelection<'_>,
+        source_map: Option<&SourceMap>,
+    ) -> Option<Pick> {
+        let button = egui::PointerButton::Primary;
+        let click_distance = ui
+            .ctx()
+            .options(|options| options.input_options.max_click_dist);
+        // egui does not report a drag if the press and release arrive in one frame.
+        let quick_press = ui
+            .input(|input| {
+                if !(input.pointer.button_pressed(button) && input.pointer.button_released(button))
+                {
+                    return None;
+                }
+                let release = input.pointer.interact_pos()?;
+                input.events.iter().find_map(|event| match event {
+                    egui::Event::PointerButton {
+                        pos,
+                        button: pressed_button,
+                        pressed: true,
+                        ..
+                    } if *pressed_button == button
+                        && response.interact_rect.contains(*pos)
+                        && pos.distance(release) > click_distance =>
+                    {
+                        Some(*pos)
+                    }
+                    _ => None,
+                })
+            })
+            .filter(|press| ui.ctx().layer_id_at(*press) == Some(response.layer_id));
+        if self.point_gesture.is_none()
+            && let (Some(geometry), Some(map), Some(press)) = (
+                geometry,
+                source_map,
+                quick_press.or_else(|| {
+                    response
+                        .drag_started_by(button)
+                        .then(|| ui.input(|input| input.pointer.press_origin()))
+                        .flatten()
+                }),
+            )
+        {
+            let transform = self.transform(response.rect, geometry);
+            let candidates = point_candidates(geometry, &transform, press);
+            // At coincident handles, use the point already selected, or the closest
+            // handle in the same order used for a normal click.
+            let picked = selection
+                .entity
+                .filter(|entity| candidates.contains(entity))
+                .or_else(|| candidates.first().copied());
+            if let Some(SourceEntity::Point(point)) = picked
+                && let Some(position) = map.point_position(point)
+                && let axes = point_drag::editable_axes(position)
+                && axes.contains(&true)
+            {
+                let start = geometry.points[point].position;
+                self.point_gesture = Some(PointGesture {
+                    point,
+                    press,
+                    start,
+                    target: start,
+                    axes,
+                    transform,
+                    bounds: self
+                        .camera_bounds
+                        .unwrap_or_else(|| geomera::view_bounds(geometry)),
+                });
+            }
+        }
+        let gesture = self.point_gesture.as_mut()?;
+        if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            self.cancel_point_drag(ui.ctx());
+            return Some(Pick::CancelPointDrag);
+        }
+        let finished = response.drag_stopped_by(button) || quick_press.is_some();
+        if !finished && !ui.input(|input| input.pointer.button_down(button)) {
+            self.cancel_point_drag(ui.ctx());
+            return Some(Pick::CancelPointDrag);
+        }
+        // The response may lose its pointer position on release. The input still
+        // carries the final position for the gesture we already own.
+        if let Some(pointer) = ui.input(|input| input.pointer.interact_pos()) {
+            let delta = pointer - gesture.press;
+            if gesture.axes[0] {
+                gesture.target.x = gesture.start.x + f64::from(delta.x) / gesture.transform.scale;
+            }
+            if gesture.axes[1] {
+                gesture.target.y = gesture.start.y - f64::from(delta.y) / gesture.transform.scale;
+            }
+        }
+        let pick = Pick::DragPoint {
+            point: gesture.point,
+            start: gesture.start,
+            target: gesture.target,
+            digits: (gesture.transform.scale * 10.0)
+                .log10()
+                .ceil()
+                .clamp(0.0, 12.0) as usize,
+            finished,
+        };
+        if finished {
+            self.camera_bounds = Some(gesture.bounds);
+            self.point_gesture = None;
+        }
+        Some(pick)
+    }
+
+    fn transform(&self, rect: Rect, geometry: &Geometry) -> Transform {
+        match self.camera_bounds {
+            Some(bounds) => Transform::from_bounds(rect, bounds, self.zoom, self.pan),
+            None => Transform::fit(rect, geometry, self.zoom, self.pan),
+        }
+    }
 }
 
+struct PointGesture {
+    point: usize,
+    press: Pos2,
+    start: Position,
+    target: Position,
+    axes: [bool; 2],
+    transform: Transform,
+    bounds: Bounds,
+}
+
+#[derive(Clone, Copy)]
 struct Transform {
     screen_center: Pos2,
     world_center: Position,
@@ -284,7 +493,10 @@ struct Transform {
 
 impl Transform {
     fn fit(rect: Rect, geometry: &Geometry, zoom: f32, pan: Vec2) -> Self {
-        let bounds = geomera::view_bounds(geometry);
+        Self::from_bounds(rect, geomera::view_bounds(geometry), zoom, pan)
+    }
+
+    fn from_bounds(rect: Rect, bounds: Bounds, zoom: f32, pan: Vec2) -> Self {
         let width = (bounds.max.x - bounds.min.x).max(1e-6);
         let height = (bounds.max.y - bounds.min.y).max(1e-6);
         let scale = (f64::from(rect.width()) * 0.69 / width)
@@ -301,14 +513,14 @@ impl Transform {
         }
     }
 
-    fn to_screen(&self, point: Position) -> Pos2 {
+    fn to_screen(self, point: Position) -> Pos2 {
         Pos2::new(
             self.screen_center.x + ((point.x - self.world_center.x) * self.scale) as f32,
             self.screen_center.y - ((point.y - self.world_center.y) * self.scale) as f32,
         )
     }
 
-    fn to_world(&self, point: Pos2) -> Position {
+    fn to_world(self, point: Pos2) -> Position {
         Position {
             x: self.world_center.x + f64::from(point.x - self.screen_center.x) / self.scale,
             y: self.world_center.y - f64::from(point.y - self.screen_center.y) / self.scale,
@@ -925,6 +1137,9 @@ mod tests {
             grid: GridMode::Points,
             grid_opacity: 35,
             constraints: Overlay::default(),
+            point_gesture: None,
+            position_menu: None,
+            camera_bounds: None,
         };
         view.fit();
         assert_eq!(view.zoom_percent(), 100);
@@ -1090,6 +1305,137 @@ mod tests {
                 "expected {name} near {target:?}, drew {labels:?}"
             );
         }
+    }
+
+    #[rstest::rstest]
+    #[case(false, false)]
+    #[case(true, false)]
+    #[case(false, true)]
+    fn dragging_a_point_updates_provisional_source_then_commits_or_cancels(
+        #[case] cancel: bool,
+        #[case] one_frame: bool,
+    ) {
+        let source = "sketch drag
+    point A, B
+    line AB = A -- B
+    constrain
+        A = (5, 10) # preserve this comment
+        B = (30, 30)
+";
+        let ctx = egui::Context::default();
+        let mut editor = crate::Editor::new(source.into(), None, &ctx);
+        let (sketch, map) = geomera::parse_with_source_map(source).unwrap();
+        editor.publish_preview(
+            editor.source.version(),
+            Ok((geomera::solve(&sketch).into(), map)),
+        );
+        editor.pending = false;
+        let viewport = Rect::from_min_size(Pos2::ZERO, Vec2::new(1100.0, 620.0));
+        let frame = |editor: &mut crate::Editor, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(viewport),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    editor.show_workspace(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let initial = frame(&mut editor, Vec::new());
+        let canvas = initial
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(frame)
+                    if frame.rect.left() > 400.0
+                        && frame.rect.height() > 300.0
+                        && frame.stroke.width > 0.0 =>
+                {
+                    Some(frame.rect)
+                }
+                _ => None,
+            })
+            .unwrap();
+        let transform = Transform::fit(canvas, editor.geometry().unwrap(), 1.0, Vec2::ZERO);
+        let at = |x, y| transform.to_screen(Position { x, y });
+        let press = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            pressed,
+            button: egui::PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let start = at(5.0, 10.0);
+        let release = at(-3.0, 22.0);
+        if one_frame {
+            frame(
+                &mut editor,
+                vec![
+                    egui::Event::PointerMoved(start),
+                    press(start, true),
+                    egui::Event::PointerMoved(release),
+                    press(release, false),
+                ],
+            );
+            assert!(editor.drag.is_none());
+            assert_eq!(editor.source.text(), source.replace("(5, 10)", "(-3, 22)"));
+            return;
+        }
+        frame(
+            &mut editor,
+            vec![egui::Event::PointerMoved(start), press(start, true)],
+        );
+        frame(&mut editor, vec![egui::Event::PointerMoved(at(12.0, -5.0))]);
+        assert_eq!(editor.source.text(), source);
+        assert!(
+            editor
+                .drag
+                .as_ref()
+                .unwrap()
+                .edit
+                .draft
+                .text()
+                .contains("(12, -5) #")
+        );
+        let end = at(-2.0, 21.0);
+        frame(&mut editor, vec![egui::Event::PointerMoved(end)]);
+        let edited = source.replace("(5, 10)", "(-2, 21)");
+        assert_eq!(editor.drag.as_ref().unwrap().edit.draft.text(), edited);
+        if cancel {
+            frame(
+                &mut editor,
+                vec![egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        }
+        frame(&mut editor, vec![press(release, false)]);
+        assert!(editor.drag.is_none());
+        if cancel {
+            assert_eq!(editor.source.text(), source);
+        } else {
+            let edited = source.replace("(5, 10)", "(-3, 22)");
+            assert_eq!(editor.source.text(), edited);
+            assert!(editor.pending);
+            let moved = geomera::solve(&geomera::parse(&edited).unwrap())
+                .geometry
+                .unwrap();
+            let camera = editor.view.transform(canvas, &moved);
+            assert!(camera.to_screen(moved.points[0].position).distance(release) < 0.1);
+            editor.source.undo(None, "test").unwrap().unwrap();
+            assert_eq!(editor.source.text(), source);
+            editor.source.redo(None, "test").unwrap().unwrap();
+            assert_eq!(editor.source.text(), edited);
+            editor.source.undo(None, "test").unwrap().unwrap();
+        }
+        assert!(!editor.source.can_undo());
     }
 
     #[rstest::rstest]

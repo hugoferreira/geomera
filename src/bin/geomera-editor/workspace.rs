@@ -104,8 +104,9 @@ impl Editor {
                     self.preview_controls(ui, tokens);
                 }
                 if cfg!(target_os = "macos") {
+                    let available = ui.available_rect_before_wrap();
                     let handle = ui.interact(
-                        ui.available_rect_before_wrap(),
+                        available.with_max_y(available.top() + CONTROL_HEIGHT),
                         ui.scope_id().with("window-drag"),
                         egui::Sense::drag(),
                     );
@@ -294,14 +295,23 @@ impl Editor {
     }
 
     fn preview_diagnostics(&self) -> Vec<&Diagnostic> {
-        if self.busy() {
-            return Vec::new();
-        }
-        match &self.preview {
-            Some((_, Ok((report, _)))) => report.diagnostics_for_branch(self.branch).collect(),
-            Some((_, Err(problem))) => vec![problem],
+        match self.status_preview() {
+            Some(Ok((report, _))) => report
+                .diagnostics_for_branch(self.branch.min(report.alternatives.len()))
+                .collect(),
+            Some(Err(problem)) => vec![problem],
             None => Vec::new(),
         }
+    }
+
+    fn status_preview(&self) -> Option<&super::Preview> {
+        if self.pending || self.worker.is_some() {
+            return None;
+        }
+        if let Some(drag) = &self.drag {
+            return (!drag.pending).then_some(drag.preview.as_ref()).flatten();
+        }
+        self.preview.as_ref().map(|(_, preview)| preview)
     }
 
     fn workspace_status(&mut self, ui: &mut Ui, tokens: &Tokens) {
@@ -332,14 +342,15 @@ impl Editor {
     }
 
     fn solve_status(&self, ui: &mut Ui, tokens: &Tokens) {
-        if self.busy() {
+        let preview = self.status_preview();
+        if preview.is_none() && self.busy() {
             ui.spinner();
             ui.label("Solving…");
             return;
         }
-        let report = match &self.preview {
-            Some((_, Ok((report, _)))) => report,
-            Some((_, Err(diagnostic))) => {
+        let report = match preview {
+            Some(Ok((report, _))) => report,
+            Some(Err(diagnostic)) => {
                 ui.label(RichText::new("Source error").color(tokens.status.danger))
                     .on_hover_text(diagnostic.to_string());
                 return;
@@ -357,7 +368,7 @@ impl Editor {
             ui.label(format!("{degrees} DoF"))
                 .on_hover_text("Degrees of freedom");
         }
-        if let Some(geometry) = self.geometry() {
+        if let Some(geometry) = report.branch_geometry(self.branch.min(report.alternatives.len())) {
             let profiles = geometry.profiles.len();
             let holes: usize = geometry
                 .profiles
