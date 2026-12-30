@@ -293,7 +293,15 @@ uses the line through its first point parallel to the named axis as the
 offset datum. A fixed annotation needs a span direction and a side that
 selects one of its normals. A zero projected span can still use its named
 direction. See [fixed dimensions](../examples/fixed-dimensions.geom).
-Radius and diameter rows use automatic leaders. Use `dimension angle Top`
+Properties such as `dimension Hole.diameter` use automatic leaders. To
+show a diameter across a section, use `dimension diameter Lower Upper`
+or add `along y_axis` to project the span. These rows use linear dimension
+lines and display an unsigned `Ø` value. A projected row keeps the same
+first-point placement datum as a projected distance. Use opposite points
+of the section feature as the operands.
+[Stepped section example](../examples/stepped-section.geom)
+
+Use `dimension angle Top`
 for the bearing of a line from the positive X axis, or
 `dimension angle Top Bottom` for the turn between two line directions.
 The shortest signed turn is positive clockwise and negative

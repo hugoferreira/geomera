@@ -50,6 +50,9 @@ identifies preferences. `literal` holds a numeric target as written, in
 sketch units or clockwise-positive degrees. Expression targets use the
 linked constraint. Reference measurements and ambiguous matches omit
 `driver`.
+A diameter drawn across a section stores `format: "diameter_span"` alongside
+the underlying aligned or projected measure. Projected spans retain their
+ordered operands and axis.
 
 An explicit linear dimension row with a fixed placement also stores its
 perpendicular `offset` in sketch units alongside `side`. SVG and DXF

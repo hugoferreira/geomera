@@ -350,6 +350,21 @@ fn drafting_strokes_have_separate_export_layers_and_keep_typed_operands() {
 }
 
 #[test]
+fn cad_export_preserves_section_diameter_intent() {
+    let source = include_str!("../examples/stepped-section.geom");
+    let output = run(&["export", "-", "--format", "cad-json"], source);
+    assert!(output.status.success());
+    let artifact: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let rows = &artifact["geometry"]["dimension_annotations"];
+    assert_eq!(*rows, artifact["sketch"]["dimension_annotations"]);
+    assert_eq!(rows[0]["measure"]["kind"], "projection");
+    assert_eq!(rows[1]["measure"]["kind"], "distance");
+    assert_eq!(rows[0]["format"], "diameter_span");
+    assert_eq!(rows[1]["format"], "diameter_span");
+    assert!(rows[2].get("format").is_none());
+}
+
+#[test]
 fn hatch_diagnostics_follow_the_requested_branch_in_cli_and_mcp() {
     let source = "sketch parts
     point P

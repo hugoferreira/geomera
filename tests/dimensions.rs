@@ -364,3 +364,61 @@ fn invalid_fixed_dimensions_are_rejected_on_the_render_row(#[case] row: &str) {
     );
     assert_eq!(parse(&source).unwrap_err().line, Some(6));
 }
+
+#[test]
+fn section_diameters_keep_projected_placement_and_show_unsigned_values() {
+    let source = "sketch section
+    point A, B
+    constrain
+        A = (2, 12)
+        B = (6, 0)
+        prefer distance A B along y_axis = -14
+    render
+        dimension diameter A B along y_axis right 6
+        dimension diameter B A along y_axis right 6
+";
+    let (sketch, map) = parse_with_source_map(source).unwrap();
+    let solved = solve(&sketch);
+    assert_eq!(solved.degrees_of_freedom, Some(0));
+    let geometry = solved.geometry.unwrap();
+    let drawings = dimension_drawings(&geometry, 0.25, |text| (text.len() as f64 * 0.15, 0.25));
+    let [forward, reverse] = drawings.as_slice() else {
+        panic!("expected two diameter spans")
+    };
+    assert_eq!(forward.label, "Target Ø14 mm / measured Ø12 mm");
+    assert_eq!(reverse.label, "Ø12 mm");
+    assert_eq!(forward.anchor.x, 8.0);
+    assert_eq!(reverse.anchor.x, 12.0);
+    let source = map.dimension(forward.id).unwrap();
+    assert_eq!(source.target.as_ref().unwrap().literal, Some(-14.0));
+    assert!(map.dimension(reverse.id).unwrap().target.is_none());
+    assert!(render_dxf(&geometry).contains("Target %%c14 mm / measured %%c12 mm"));
+}
+
+#[test]
+fn aligned_section_diameters_reuse_reversed_distance_targets() {
+    let source = "sketch aligned
+    point A, B
+    constrain
+        A = (0, 0)
+        B = (8, 0)
+        distance A B = 8
+    render
+        dimension diameter B A above
+";
+    let (sketch, map) = parse_with_source_map(source).unwrap();
+    let geometry = solve(&sketch).geometry.unwrap();
+    let drawing = &dimension_drawings(&geometry, 0.25, |_| (1.2, 0.25))[0];
+    assert_eq!(drawing.label, "Ø8 mm");
+    assert_eq!(
+        map.dimension(drawing.id)
+            .unwrap()
+            .target
+            .as_ref()
+            .unwrap()
+            .literal,
+        Some(8.0)
+    );
+    assert!(render_svg(&geometry).contains(">Ø8 mm</text>"));
+    assert!(parse(&source.replace("distance A B = 8", "diameter A B = 8")).is_err());
+}

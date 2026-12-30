@@ -15,11 +15,33 @@ pub struct DimensionAnnotation {
     pub(crate) measure: DimensionMeasure,
     #[serde(flatten)]
     pub(crate) placement: DimensionPlacement,
+    #[serde(skip_serializing_if = "DimensionFormat::is_default")]
+    pub(crate) format: DimensionFormat,
     /// Unique matching dimensional constraint, when one exists.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub driver: Option<DimensionDriver>,
     #[serde(skip)]
     pub(crate) expression: Option<DimensionExpression>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DimensionFormat {
+    Default,
+    DiameterSpan,
+}
+
+impl DimensionFormat {
+    fn is_default(&self) -> bool {
+        *self == Self::Default
+    }
+
+    fn value(self, value: f64) -> f64 {
+        match self {
+            Self::Default => value,
+            Self::DiameterSpan => value.abs(),
+        }
+    }
 }
 
 /// Source identity and target of a dimensional constraint linked to an annotation.
@@ -234,22 +256,31 @@ impl Graphic {
         }
     }
 
-    fn format_value(&self, value: f64, units: crate::Units) -> String {
+    fn format_value(&self, value: f64, units: crate::Units, format: DimensionFormat) -> String {
         let value = dimension_number(value);
         match self {
             Self::Angular { .. } => format!("{value}°"),
             Self::Leader { prefix, .. } => format!("{prefix}{value} {units}"),
-            Self::Linear { .. } => format!("{value} {units}"),
+            Self::Linear { .. } => {
+                let prefix = if format == DimensionFormat::DiameterSpan {
+                    "Ø"
+                } else {
+                    ""
+                };
+                format!("{prefix}{value} {units}")
+            }
         }
     }
 
     fn label(&self, geometry: &Geometry, annotation: Option<&DimensionAnnotation>) -> String {
-        let measured = self.value();
-        let shown = self.format_value(measured, geometry.units);
+        let format = annotation.map_or(DimensionFormat::Default, |annotation| annotation.format);
+        let measured = format.value(self.value());
+        let shown = self.format_value(measured, geometry.units, format);
         let Some(target) = annotation.and_then(|annotation| annotation.target(geometry)) else {
             return shown;
         };
-        let requested = self.format_value(target, geometry.units);
+        let target = format.value(target);
+        let requested = self.format_value(target, geometry.units, format);
         let delta = target - measured;
         let agrees = match self {
             Self::Angular {

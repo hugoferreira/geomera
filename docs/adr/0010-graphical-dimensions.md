@@ -113,6 +113,13 @@ presentation forms over typed measurement references.
 | Included groove angle | Choose the rays that bound the physical opening, including extensions of separated flanks. Place the arc on the chosen interior side and retain the existing signed direction semantics for ordinary angle rows. |
 | Axial chain and overall dimensions | Allow shared baselines and explicit offsets for chained spans and place overall spans on their own lanes. Keep the ordering and alignment stable in fixed-scale exports. |
 
+Use `dimension diameter Lower Upper along y_axis right 8` for a section
+diameter. Omit `along y_axis` to measure the aligned span. The diameter
+label uses the magnitude of the measured or driving value. The graphics
+keep the directed span and its first-point projection datum. A unique
+matching distance constraint keeps its source target and edit link.
+[Stepped section example](../../examples/stepped-section.geom)
+
 Keep geometry, value formatting, and placement as distinct fields. Continue
 to derive labels by default and add syntax only for choices that the
 renderer cannot infer. Verify the new forms in one section view before

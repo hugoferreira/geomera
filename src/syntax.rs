@@ -32,6 +32,7 @@ macro_rules! spellings {
 }
 
 const RADIUS: &str = "radius";
+const DIAMETER: &str = "diameter";
 
 spellings!(Keyword {
     Sketch => "sketch",
@@ -68,6 +69,7 @@ spellings!(Keyword {
     Perpendicular => "perpendicular",
     Length => "length",
     Distance => "distance",
+    Diameter => DIAMETER,
     Angle => "angle",
     Gap => "gap",
     Tangent => "tangent",
@@ -216,6 +218,10 @@ impl Keyword {
                 "distance A B = 10\ndistance A B along x_axis = 8",
                 "Measure a distance between points, a signed offset from a line, or a projection along a direction.",
             ),
+            Self::Diameter => (
+                "dimension diameter Lower Upper along y_axis right",
+                "Draw an unsigned diameter across a section between two opposite points.",
+            ),
             Self::Angle => (
                 "angle AB CD = 30\nangle Edge Cap at P = -90",
                 "Measure a turn in degrees. Positive angles turn clockwise. In a hatch row, angle sets the stroke direction.",
@@ -314,7 +320,7 @@ spellings!(Property {
     End => "end",
     Center => "center",
     Radius => RADIUS,
-    Diameter => "diameter",
+    Diameter => DIAMETER,
     Sweep => "sweep",
     Support => "support",
     X => "x",
@@ -735,17 +741,17 @@ fn keyword_indices(tokens: &[Token<'_>]) -> SmallVec<[usize; 8]> {
         [Word(K::Dimension), measurement @ ..] => {
             if matches!(
                 measurement.first(),
-                Some(Word(K::Length | K::Distance | K::Angle))
+                Some(Word(K::Length | K::Distance | K::Angle | K::Diameter))
             ) {
                 modifier(1);
             }
             let side = match measurement {
                 [Word(K::Length), _, ..] => 3,
-                [Word(K::Distance), _, _, Word(K::Along), _, ..] => {
+                [Word(K::Distance | K::Diameter), _, _, Word(K::Along), _, ..] => {
                     modifier(4);
                     6
                 }
-                [Word(K::Distance), _, _, ..] => 4,
+                [Word(K::Distance | K::Diameter), _, _, ..] => 4,
                 _ => return marked,
             };
             if matches!(
@@ -915,6 +921,27 @@ mod tests {
         assert_eq!(help.example, "grid 5 hexagonal");
         assert!(source_keyword_help("    point hexagonal", 10).is_none());
         assert!(source_keyword_help("    grid = origin", 4).is_none());
+    }
+
+    #[test]
+    fn section_diameter_help_distinguishes_the_modifier_from_point_names() {
+        let line = "    dimension diameter diameter B along y_axis right 6";
+        let keywords: Vec<_> = source_highlights(line)
+            .filter_map(|span| match span {
+                SourceHighlight::Keyword(bytes) => Some(&line[bytes]),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(keywords, ["dimension", "diameter", "along", "right"]);
+        let first = line.find("diameter").unwrap();
+        let second = line.rfind("diameter").unwrap();
+        assert!(
+            source_keyword_help(line, first)
+                .unwrap()
+                .example
+                .contains("diameter")
+        );
+        assert!(source_keyword_help(line, second).is_none());
     }
 
     #[test]

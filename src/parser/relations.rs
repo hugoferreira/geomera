@@ -1,7 +1,8 @@
 //! Resolve constraint operands and lower source forms into the typed IR.
 use super::{Entity, syntax};
 use crate::dimensions::{
-    AngularMeasure, DimensionAnnotation, DimensionMeasure, DimensionPlacement, DimensionSide,
+    AngularMeasure, DimensionAnnotation, DimensionFormat, DimensionMeasure, DimensionPlacement,
+    DimensionSide,
 };
 use crate::drafting::{CutSide, DraftingAnnotation, DraftingFeature};
 use crate::syntax::{
@@ -277,10 +278,8 @@ impl OperandReader<'_> {
             {
                 Measure::Offset(p(a)?, self.supporting_line(b.text())?)
             }
-            [Word(K::Distance), a, b] => Measure::Distance(p(a)?, p(b)?),
-            [Word(K::Distance), a, b, Word(K::Along), axis] => {
-                Measure::Projection(p(a)?, p(b)?, self.supporting_line(axis.text())?)
-            }
+            [Word(K::Distance), a, b] => self.point_span(a, b, None)?,
+            [Word(K::Distance), a, b, Word(K::Along), axis] => self.point_span(a, b, Some(axis))?,
             [property] => {
                 let Some((name, kind)) = Property::circle_size(property.text()) else {
                     return Err(self.error("expected a length, distance, radius or diameter"));
@@ -303,6 +302,23 @@ impl OperandReader<'_> {
             }
             _ => return Err(self.error("expected a length, distance, radius or diameter")),
         })
+    }
+
+    fn point_span(
+        &self,
+        a: &Token<'_>,
+        b: &Token<'_>,
+        axis: Option<&Token<'_>>,
+    ) -> Result<Measure, Diagnostic> {
+        let (a, b) = (self.point_ref(a.text())?, self.point_ref(b.text())?);
+        match axis {
+            Some(axis) => Ok(Measure::Projection(
+                a,
+                b,
+                self.supporting_line(axis.text())?,
+            )),
+            None => Ok(Measure::Distance(a, b)),
+        }
     }
 
     pub(super) fn hatch_annotation(
@@ -379,6 +395,7 @@ impl OperandReader<'_> {
             return Ok(DimensionAnnotation {
                 measure: DimensionMeasure::Angular(angular),
                 placement: DimensionPlacement::AUTO,
+                format: DimensionFormat::Default,
                 source_line: self.line,
                 driver: None,
                 expression: None,
@@ -386,8 +403,14 @@ impl OperandReader<'_> {
         }
         let arity = match tokens {
             [Word(K::Length), _, ..] => 2,
-            [Word(K::Distance), _, _, Word(K::Along), _, ..] => 5,
-            [Word(K::Distance), _, _, ..] => 3,
+            [Word(K::Distance | K::Diameter), _, _, Word(K::Along), _, ..] => 5,
+            [Word(K::Distance | K::Diameter), _, _, Word(K::Along)] => {
+                return Err(self.error("expected a line or axis after 'along'"));
+            }
+            [Word(K::Distance | K::Diameter), _, _, ..] => 3,
+            [Word(K::Diameter), ..] => {
+                return Err(self.error("expected two opposite point references after 'diameter'"));
+            }
             [token, ..] if Property::circle_size(token.text()).is_some() => 1,
             _ => {
                 return Err(
@@ -396,7 +419,16 @@ impl OperandReader<'_> {
             }
         };
         let (operand, suffix) = tokens.split_at(arity);
-        let measure = self.measure(operand)?;
+        let (measure, format) = match operand {
+            [Word(K::Diameter), a, b] => {
+                (self.point_span(a, b, None)?, DimensionFormat::DiameterSpan)
+            }
+            [Word(K::Diameter), a, b, Word(K::Along), axis] => (
+                self.point_span(a, b, Some(axis))?,
+                DimensionFormat::DiameterSpan,
+            ),
+            _ => (self.measure(operand)?, DimensionFormat::Default),
+        };
         let (side, offset_tokens) = match suffix {
             [] => (DimensionSide::Auto, &[][..]),
             [Word(K::Above), rest @ ..] => (DimensionSide::Above, rest),
@@ -442,6 +474,7 @@ impl OperandReader<'_> {
         Ok(DimensionAnnotation {
             measure: DimensionMeasure::Linear(measure),
             placement: DimensionPlacement { side, offset },
+            format,
             source_line: self.line,
             driver: None,
             expression: None,
