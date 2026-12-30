@@ -90,7 +90,8 @@ Editing the source updates the preview in the background. On a narrow window,
 switch between **Source** and **Preview** using the workspace tabs. On a wider
 window, drag the divider to resize the panes. Use Ctrl+F, or Command+F on macOS,
 to find text in **Source**, which also supports replace, undo, and folding by
-indentation. Hover over a gutter marker or open **Diagnostics** in the status
+indentation. Pause over a highlighted keyword for a short explanation and
+an example. Hover over a gutter marker or open **Diagnostics** in the status
 bar to see solver messages.
 
 Use **Grid** in the preview header to show **Lines**, **Points**, or **Off**.

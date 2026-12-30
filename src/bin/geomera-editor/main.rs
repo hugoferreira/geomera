@@ -1,5 +1,6 @@
 mod canvas;
 mod highlight;
+mod keyword_help;
 mod links;
 mod workspace;
 
@@ -36,7 +37,8 @@ impl Editor {
         theme::install(ctx, &ThemeSpec::new("one-dark-pro"));
         let editor = EditorState::new("sketch-source", &source)
             .indent_with("    ")
-            .highlighter(Box::new(highlight::SketchHighlighter));
+            .highlighter(Box::new(highlight::SketchHighlighter))
+            .assist(Box::new(keyword_help::KeywordHelp::new(ctx)));
         Self {
             saved_revision: editor.version(),
             disk_source: source,
@@ -309,6 +311,72 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn resting_over_a_keyword_shows_help_in_the_standalone_source_pane() {
+        let ctx = egui::Context::default();
+        let mut editor = Editor::new(geomera::BRACKET.into(), None, &ctx);
+        let mut frame = |time, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(700.0, 620.0),
+                    )),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ui| editor.source_panel(ui),
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let first = frame(0.0, Vec::new());
+        let pointer = first
+            .shapes
+            .iter()
+            .find_map(|clipped| {
+                let egui::Shape::Text(text) = &clipped.shape else {
+                    return None;
+                };
+                if text.galley.text() != "    constrain" {
+                    return None;
+                }
+                let cursor = egui::text::CCursor::new(7);
+                Some(text.pos + text.galley.pos_from_cursor(cursor).center().to_vec2())
+            })
+            .expect("constrain row is painted");
+        let press = |pressed| egui::Event::PointerButton {
+            pos: pointer,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(0.1, vec![egui::Event::PointerMoved(pointer), press(true)]);
+        frame(0.2, vec![press(false)]);
+        let requested = frame(0.7, Vec::new());
+        assert_eq!(
+            requested.viewport_output[&egui::ViewportId::ROOT].repaint_delay,
+            Duration::ZERO
+        );
+        frame(0.8, Vec::new()); // The tooltip area measures its size on its first pass.
+        let tooltip = frame(0.9, Vec::new());
+        let painted_text: Vec<_> = tooltip
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => Some(text.galley.text()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            painted_text
+                .iter()
+                .any(|text| text.contains("Start a block of relationships")),
+            "{painted_text:?}"
+        );
+    }
 
     #[test]
     fn editing_clears_diagnostics_and_queues_a_new_solve() {

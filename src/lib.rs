@@ -22,7 +22,7 @@ pub use export::{dimensions, render_dxf, render_svg, view_bounds, visible_isolat
 pub use parser::{parse, parse_with_source_map};
 pub use solver::solve;
 pub use source_map::{DimensionSource, DimensionTarget, SourceEntity, SourceMap, SourceSpan};
-pub use syntax::{SourceHighlight, source_highlights};
+pub use syntax::{SourceHighlight, SourceKeywordHelp, source_highlights, source_keyword_help};
 use topology::hatching::HatchAnnotation;
 pub use topology::hatching::{HatchRegion, hatch_strokes};
 

@@ -74,6 +74,188 @@ spellings!(Keyword {
     Radius => RADIUS,
 });
 
+impl Keyword {
+    fn help(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Sketch => ("sketch bracket", "Start a sketch and give it a name."),
+            Self::Units => (
+                "units mm",
+                "Set the units for coordinates and lengths. Choose mm, cm, m, or in.",
+            ),
+            Self::Point => (
+                "point A, B",
+                "Declare named points. Constraints determine their positions.",
+            ),
+            Self::Line => (
+                "line AB = A -- B",
+                "Declare a finite segment between two named points.",
+            ),
+            Self::Circle => (
+                "circle Hole",
+                "Declare a circle whose center and size can be constrained.",
+            ),
+            Self::Arc => (
+                "arc Cap = A -- B around O",
+                "Declare a circular arc with two endpoints and a center.",
+            ),
+            Self::Construction => (
+                "construction line Guide = A -- B",
+                "Mark geometry as a reference for constraints. Construction geometry is excluded from profiles and hidden by default.",
+            ),
+            Self::Constrain => (
+                "constrain",
+                "Start a block of relationships that determine the sketch geometry.",
+            ),
+            Self::Render => (
+                "render",
+                "Start a block of drawing options, annotations, and hatching.",
+            ),
+            Self::Dimension => (
+                "dimension length AB above",
+                "Annotate one solved measurement. A dimension row adds no constraint.",
+            ),
+            Self::Dimensions => (
+                "dimensions on",
+                "Show automatic dimensions, or toggle the visibility of explicit dimension rows.",
+            ),
+            Self::Hatch => (
+                "hatch Wall",
+                "Fill the selected closed profile with strokes, leaving holes clear. Name a curve on its outer boundary.",
+            ),
+            Self::Spacing => (
+                "hatch Wall spacing 2",
+                "Set the perpendicular distance between hatch strokes in sketch units.",
+            ),
+            Self::On => (
+                "on P AB",
+                "Place a point on a curve or axis. In a render setting, on enables the option.",
+            ),
+            Self::Off => ("dimensions off", "Hide the selected rendering option."),
+            Self::Prefer => (
+                "prefer A.y = 10",
+                "Give the solver a soft target for choosing among feasible shapes.",
+            ),
+            Self::Rigid => (
+                "rigid",
+                "Preserve a group's shape and handedness while letting it move and rotate.",
+            ),
+            Self::Origin => ("A = origin", "Use the point at (0, 0)."),
+            Self::XAxis => (
+                "on P x_axis",
+                "Refer to the built-in horizontal axis when no entity has this name.",
+            ),
+            Self::YAxis => (
+                "on P y_axis",
+                "Refer to the built-in vertical axis when no entity has this name.",
+            ),
+            Self::Horizontal => (
+                "horizontal AB",
+                "Give the endpoints of a segment, or two named points, the same Y coordinate.",
+            ),
+            Self::Vertical => (
+                "vertical AB",
+                "Give the endpoints of a segment, or two named points, the same X coordinate.",
+            ),
+            Self::Parallel => (
+                "parallel AB CD",
+                "Give two segments parallel supporting directions.",
+            ),
+            Self::Perpendicular => (
+                "perpendicular AB CD",
+                "Make the directions of two segments meet at a right angle.",
+            ),
+            Self::Length => (
+                "length AB = 80",
+                "Measure the length along a segment or circular arc.",
+            ),
+            Self::Distance => (
+                "distance A B = 10",
+                "Measure a distance between points, a signed offset from a line, or a projection along a direction.",
+            ),
+            Self::Angle => (
+                "angle AB CD = 30",
+                "Measure a turn in degrees. Positive angles turn clockwise. In a hatch row, angle sets the stroke direction.",
+            ),
+            Self::Gap => (
+                "gap AB H right = 3",
+                "Measure boundary clearance or the signed offset between parallel supporting lines.",
+            ),
+            Self::Fix => (
+                "fix AB = (0, 0) -- (5, 0)",
+                "Set an entity's defining coordinates and, for a circle, its size.",
+            ),
+            Self::Tangent => (
+                "tangent AB H",
+                "Require curves to touch with a common tangent.",
+            ),
+            Self::Collinear => (
+                "collinear A B C",
+                "Place three points or two segments on one supporting line.",
+            ),
+            Self::Symmetric => (
+                "symmetric A B about x_axis",
+                "Relate geometry by reflection about a line or by central symmetry around a point.",
+            ),
+            Self::Midpoint => (
+                "M = midpoint(A, B)",
+                "Use the point halfway between two points or halfway along an arc's sweep.",
+            ),
+            Self::Along => (
+                "distance A B along x_axis = 10",
+                "Project the displacement onto the named direction.",
+            ),
+            Self::At => (
+                "tangent AB H at P",
+                "Name the point where the two operands make contact.",
+            ),
+            Self::Left => (
+                "dimension length Edge left",
+                "Choose the left side of a directed contact line or the negative X side of a dimension.",
+            ),
+            Self::Right => (
+                "dimension length Edge right",
+                "Choose the right side of a directed contact line or the positive X side of a dimension.",
+            ),
+            Self::Above => (
+                "dimension length AB above",
+                "Place the dimension on the positive Y side of its measured span.",
+            ),
+            Self::Below => (
+                "dimension length AB below",
+                "Place the dimension on the negative Y side of its measured span.",
+            ),
+            Self::Internal => (
+                "tangent Outer Inner internal",
+                "Use the contact or clearance configuration where the first round curve encloses the second.",
+            ),
+            Self::External => (
+                "tangent A B external",
+                "Use the contact or clearance configuration on the outside of both round curves.",
+            ),
+            Self::Supporting => (
+                "on P AB.support",
+                "Use the whole supporting line or circle. The .support suffix makes the intended operand explicit.",
+            ),
+            Self::About => (
+                "symmetric A B about x_axis",
+                "Choose the line or axis used as the mirror.",
+            ),
+            Self::Around => (
+                "arc Cap = A -- B around O",
+                "Name an arc's center or the center of a central symmetry relation.",
+            ),
+            Self::Reversed => (
+                "symmetric AB CD about x_axis reversed",
+                "Exchange the second operand's endpoint correspondence in a symmetry relation.",
+            ),
+            Self::Radius => (
+                "fix Hole = (2, 3) radius 1",
+                "Set the radius of a circle after its fixed center.",
+            ),
+        }
+    }
+}
+
 spellings!(Symbol {
     Equal => "=",
     AtLeast => ">=",
@@ -228,27 +410,216 @@ pub enum SourceHighlight {
     Comment(Range<usize>),
 }
 
+/// Contextual help for a keyword at a byte column in a source line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceKeywordHelp {
+    pub bytes: Range<usize>,
+    pub example: &'static str,
+    pub description: &'static str,
+}
+
+/// Find keyword help using the same source roles as syntax highlighting.
+pub fn source_keyword_help(line: &str, byte: usize) -> Option<SourceKeywordHelp> {
+    let (keyword, bytes) = keyword_spans(line)
+        .into_iter()
+        .find(|(_, bytes)| bytes.contains(&byte))?;
+    let (example, description) = keyword.help();
+    Some(SourceKeywordHelp {
+        bytes,
+        example,
+        description,
+    })
+}
+
 /// Highlight statement keywords without treating keyword-named operands as reserved.
 pub fn source_highlights(line: &str) -> impl Iterator<Item = SourceHighlight> {
-    let comment = line.find('#').unwrap_or(line.len());
-    let mut tokens = tokens(&line[..comment]).peekable();
-    let mut highlights = [None, None, None];
-    for slot in &mut highlights[..2] {
-        let Some((Token::Word(keyword), span)) = tokens.next() else {
-            break;
+    keyword_spans(line)
+        .into_iter()
+        .map(|(_, range)| SourceHighlight::Keyword(range))
+        .chain(
+            line.find('#')
+                .map(|offset| SourceHighlight::Comment(offset..line.len())),
+        )
+}
+
+fn keyword_spans(line: &str) -> Vec<(Keyword, Range<usize>)> {
+    use Keyword as K;
+    use Token::{Punct, Word};
+
+    let code = line.split('#').next().unwrap_or_default();
+    let (tokens, spans): (Vec<_>, Vec<_>) = tokens(code).unzip();
+    let mut marked = Vec::new();
+    let mut mark = |index: usize| {
+        if let Some(&Word(keyword)) = tokens.get(index) {
+            marked.push((keyword, spans[index].clone()));
+        }
+    };
+    let start = usize::from(
+        matches!(tokens.first(), Some(Word(K::Prefer | K::Construction)))
+            && !matches!(tokens.get(1), Some(Punct(Symbol::Equal))),
+    );
+    if start == 1 {
+        mark(0);
+    }
+    let statement = &tokens[start..];
+    if !matches!(statement.get(1), Some(Punct(Symbol::Equal))) {
+        mark(start);
+    }
+
+    let mut modifier = |index| mark(start + index);
+    match statement {
+        [
+            Word(K::Arc),
+            _,
+            Punct(Symbol::Equal),
+            _,
+            Punct(Symbol::Line | Symbol::DashedLine),
+            _,
+            Word(K::Around),
+            ..,
+        ] => modifier(6),
+        [Word(K::Fix), _, Punct(Symbol::Equal), values @ ..] => {
+            for (index, pair) in values.windows(2).enumerate() {
+                if matches!(pair, [Punct(Symbol::Close), Word(K::Around | K::Radius)]) {
+                    modifier(index + 4);
+                }
+            }
+        }
+        [
+            Word(K::Symmetric),
+            _,
+            _,
+            Word(K::About | K::Around),
+            _,
+            rest @ ..,
+        ] => {
+            modifier(3);
+            if matches!(rest, [Word(K::Reversed)]) {
+                modifier(5);
+            }
+        }
+        [Word(K::On), _, Word(K::Supporting), _] => modifier(2),
+        [Word(K::Dimensions), Word(K::On | K::Off)] => modifier(1),
+        [Word(K::Hatch), _, settings @ ..] => {
+            let mut index = 0;
+            while let [Word(K::Angle | K::Spacing), value @ ..] = &settings[index..] {
+                modifier(index + 2);
+                let sign = usize::from(matches!(
+                    value.first(),
+                    Some(Punct(Symbol::Add | Symbol::Subtract))
+                ));
+                if value.len() <= sign {
+                    break;
+                }
+                index += 2 + sign;
+            }
+        }
+        [Word(K::Dimension), measurement @ ..] => {
+            if matches!(
+                measurement.first(),
+                Some(Word(K::Length | K::Distance | K::Angle))
+            ) {
+                modifier(1);
+            }
+            let side = match measurement {
+                [Word(K::Length), _, ..] => 3,
+                [Word(K::Distance), _, _, Word(K::Along), _, ..] => {
+                    modifier(4);
+                    6
+                }
+                [Word(K::Distance), _, _, ..] => 4,
+                _ => return marked,
+            };
+            if matches!(
+                statement.get(side),
+                Some(Word(K::Above | K::Below | K::Left | K::Right))
+            ) {
+                modifier(side);
+            }
+        }
+        [Word(K::Tangent), operands @ ..] => contact_modifiers(operands, &mut modifier),
+        [Word(K::Gap), operands @ ..] => {
+            let limit = operands
+                .iter()
+                .position(|token| *token == Punct(Symbol::Equal))
+                .unwrap_or(operands.len());
+            contact_modifiers(&operands[..limit], &mut modifier);
+        }
+        [Word(K::Distance), _, _, Word(K::Along), _, ..] => modifier(3),
+        [Word(K::Angle), _, _, Word(K::At), _, ..] => modifier(3),
+        [_, Punct(Symbol::Equal), Word(K::Origin)] => modifier(2),
+        [
+            _,
+            Punct(Symbol::Equal),
+            Word(K::Midpoint),
+            Punct(Symbol::Open),
+            ..,
+        ] => modifier(2),
+        _ => {}
+    }
+    // A measurement on the right-hand side has the same meaning as on the left.
+    let measurement = matches!(
+        statement.first(),
+        Some(Word(K::Length | K::Distance | K::Angle))
+    ) && !matches!(statement.get(1), Some(Punct(Symbol::Equal)));
+    if (measurement
+        || statement
+            .first()
+            .is_some_and(|token| Property::circle_size(token.text()).is_some()))
+        && let Some(equal) = statement
+            .iter()
+            .position(|token| *token == Punct(Symbol::Equal))
+    {
+        let rhs = &statement[equal + 1..];
+        let factor = if matches!(rhs, [_, Punct(Symbol::Multiply), ..]) {
+            2
+        } else {
+            0
         };
-        if matches!(tokens.peek(), Some((Token::Punct(Symbol::Equal), _))) {
-            break;
-        }
-        *slot = Some(SourceHighlight::Keyword(span));
-        if !matches!(keyword, Keyword::Construction | Keyword::Prefer) {
-            break;
+        if matches!(
+            rhs.get(factor..),
+            Some([Word(K::Length | K::Distance | K::Angle), _, ..])
+        ) {
+            modifier(equal + 1 + factor);
+            if matches!(
+                rhs.get(factor..),
+                Some([Word(K::Distance), _, _, Word(K::Along), _, ..])
+            ) {
+                modifier(equal + 4 + factor);
+            }
         }
     }
-    if comment < line.len() {
-        highlights[2] = Some(SourceHighlight::Comment(comment..line.len()));
+    marked
+}
+
+fn contact_modifiers(tokens: &[Token<'_>], mark: &mut impl FnMut(usize)) {
+    use Keyword as K;
+    use Token::Word;
+
+    let (pair, at) = match tokens {
+        [pair @ .., Word(K::At), _] if pair.len() >= 2 => (pair, Some(pair.len() + 1)),
+        tokens => (tokens, None),
+    };
+    match pair {
+        [
+            Word(K::Supporting),
+            _,
+            _,
+            Word(K::Left | K::Right | K::Internal | K::External),
+        ] => {
+            mark(1);
+            mark(4);
+        }
+        [
+            first,
+            _,
+            Word(K::Left | K::Right | K::Internal | K::External),
+        ] if *first != Word(K::Supporting) => mark(3),
+        _ => {}
     }
-    highlights.into_iter().flatten()
+    if let Some(at) = at {
+        mark(at);
+    }
 }
 
 #[cfg(test)]
@@ -266,7 +637,43 @@ mod tests {
                 SourceHighlight::Comment(26..33)
             ]
         );
-        assert_eq!(source_highlights("    distance = origin").next(), None);
+        assert_eq!(
+            source_highlights("    distance = origin").collect::<Vec<_>>(),
+            [SourceHighlight::Keyword(15..21)]
+        );
+    }
+
+    #[test]
+    fn help_follows_keyword_roles_instead_of_matching_spelling() {
+        let hatch = "    hatch hatch angle -30 spacing 2 # angle λ";
+        let at = |line: &str, word: &str| source_keyword_help(line, line.find(word).unwrap());
+        assert!(at(hatch, "hatch").unwrap().description.contains("profile"));
+        assert!(
+            at(hatch, "angle")
+                .unwrap()
+                .description
+                .contains("clockwise")
+        );
+        assert!(
+            at(hatch, "spacing")
+                .unwrap()
+                .description
+                .contains("perpendicular")
+        );
+        assert!(source_keyword_help(hatch, hatch.find("hatch hatch").unwrap() + 6).is_none());
+        assert!(source_keyword_help(hatch, hatch.rfind("angle").unwrap()).is_none());
+        assert!(at("    line angle = A -- B", "angle").is_none());
+        assert!(at("    dimension angle AB left", "left").is_none());
+        assert!(at("    dimension length AB left", "left").is_some());
+        assert!(at("    distance = length", "length").is_none());
+        assert!(at("    length AB = 2*length CD+5", "length CD").is_some());
+        assert!(at("    angle AB Cap at P = 30", "at P").is_some());
+        assert!(at("    tangent supporting AB left", "left").is_none());
+        assert!(at("    tangent AB H left at P", "left").is_some());
+        assert!(at("    tangent AB H left at P", "at P").is_some());
+        assert!(at("    construction off", "off").is_some());
+        assert!(at("    C = midpoint(A, B)", "midpoint").is_some());
+        assert!(at("    arc Cap = A -- B around O", "around").is_some());
     }
 
     #[test]
