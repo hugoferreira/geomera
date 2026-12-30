@@ -5,6 +5,8 @@
 | Sketch source | One named sketch in the Geomera text language. | [Sketch language](language.md) |
 | Typed IR | A validated sketch whose entity names have been resolved to typed references. | `Sketch` in [the library](../src/lib.rs) |
 | Constraint graph | Geometric parameters and the constraints that refer to them. | `Graph` in [the solver](../src/solver.rs) |
+| Solve component | A connected set of scalar parameters and relations that can be solved independently. Proposed. | [ADR 0012](adr/0012-incremental-solving.md) |
+| Invalidation scope | The cached solver or derived results that an edit makes stale. Proposed. | [ADR 0012](adr/0012-incremental-solving.md) |
 | Entity | A declared point, line, circle, or circular arc. A line is the finite segment between two named points. | [Sketch language](language.md#entities) |
 | Circular arc | A bounded portion of a circle between named endpoints, with a named center and a chosen direction. | [Sketch language](language.md#entities) |
 | Sweep | An arc's signed angle from start to end about its center. In source, a positive value turns clockwise. | [Sketch language](language.md#dimensions-and-angles) |

@@ -13,6 +13,7 @@
 | [0009 Reuse egui widgets and techniques](0009-reuse-egui-widgets-and-techniques.md) | Accepted |
 | [0010 Graphical dimensions](0010-graphical-dimensions.md) | Proposed |
 | [0011 Section hatching](0011-section-hatching.md) | Proposed |
+| [0012 Incremental solving](0012-incremental-solving.md) | Proposed |
 
 Use the [record template](template.md) and [Geomera vocabulary](../vocabulary.md)
 for new decisions.

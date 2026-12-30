@@ -17,6 +17,10 @@
    [section hatching](adr/0011-section-hatching.md) to exercise
    [mechanical dimension notation](adr/0010-graphical-dimensions.md#mechanical-section-notation)
    before adding [coordinated views](adr/0003-profile-topology-and-cad-exchange.md#drawing-views-and-drafting-strokes).
+6. Apply [ADR 0012](adr/0012-incremental-solving.md) in stages. First reuse
+   numeric results across metadata edits, then handle isolated driving
+   dimensions and solve components. Measure each stage against full
+   recomputation on the sketch corpus.
 
 See [ADR 0002](adr/0002-sampled-constraint-solver.md) for the current solver
 boundary and backend alternatives, and [ADR 0003](adr/0003-profile-topology-and-cad-exchange.md)
