@@ -645,6 +645,9 @@ fn draw_geometry(painter: &Painter, geometry: &Geometry, transform: &Transform, 
     for segment in geomera::hatch_strokes(geometry, 3.0 / transform.scale) {
         painter.line_segment(segment.map(|point| transform.to_screen(point)), hatch);
     }
+    for segment in geomera::drafting_segments(geometry, 18.0 / transform.scale) {
+        painter.line_segment(segment.map(|point| transform.to_screen(point)), guide);
+    }
     let stroke = |construction| if construction { guide } else { outline };
     for line in geometry
         .lines
@@ -669,10 +672,11 @@ fn draw_geometry(painter: &Painter, geometry: &Geometry, transform: &Transform, 
             }
         }
     }
-    for circle in geometry
+    for (index, circle) in geometry
         .circles
         .iter()
-        .filter(|circle| visible(geometry, circle.construction))
+        .enumerate()
+        .filter(|(_, circle)| visible(geometry, circle.construction))
     {
         let center = transform.to_screen(circle.center);
         painter.circle_stroke(
@@ -680,7 +684,13 @@ fn draw_geometry(painter: &Painter, geometry: &Geometry, transform: &Transform, 
             (circle.radius * transform.scale) as f32,
             stroke(circle.construction),
         );
-        if geometry.render.dimensions && !circle.construction {
+        if geometry.render.dimensions
+            && !circle.construction
+            && !geometry
+                .drafting_annotations
+                .iter()
+                .any(|mark| mark.centered_entity() == Some(SourceEntity::Circle(index)))
+        {
             painter.line_segment([center - Vec2::X * 4.0, center + Vec2::X * 4.0], guide);
             painter.line_segment([center - Vec2::Y * 4.0, center + Vec2::Y * 4.0], guide);
         }

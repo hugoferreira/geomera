@@ -139,6 +139,7 @@ fn same_render_settings(a: &Sketch, b: &Sketch) -> bool {
     a.grid == b.grid
         && a.render == b.render
         && a.dimension_annotations == b.dimension_annotations
+        && a.drafting_annotations == b.drafting_annotations
         && a.hatch_annotations == b.hatch_annotations
 }
 
@@ -375,6 +376,7 @@ fn refresh_presentation(
     let hatches_changed =
         topology_changed || previous.hatch_annotations != sketch.hatch_annotations;
     let dimensions_changed = previous.dimension_annotations != sketch.dimension_annotations;
+    let drafting_changed = previous.drafting_annotations != sketch.drafting_annotations;
     let refresh = |geometry: &mut Geometry| {
         if labels_changed {
             refresh_labels(geometry, sketch);
@@ -385,6 +387,11 @@ fn refresh_presentation(
             geometry
                 .dimension_annotations
                 .clone_from(&sketch.dimension_annotations);
+        }
+        if drafting_changed {
+            geometry
+                .drafting_annotations
+                .clone_from(&sketch.drafting_annotations);
         }
     };
     let Some(primary) = &mut report.geometry else {

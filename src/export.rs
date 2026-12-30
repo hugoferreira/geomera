@@ -73,6 +73,24 @@ pub fn render_svg_with_diagnostics(geometry: &Geometry) -> DrawingExport {
         }
         svg.push_str("</g>\n");
     }
+    let drafting = drafting_segments(geometry, size / 10.0);
+    if !drafting.is_empty() {
+        writeln!(
+            svg,
+            "<g class=\"drafting\" stroke=\"#526e7a\" stroke-width=\"{}\">",
+            stroke * 0.65
+        )
+        .unwrap();
+        for [a, b] in drafting {
+            writeln!(
+                svg,
+                "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\"/>",
+                a.x, -a.y, b.x, -b.y
+            )
+            .unwrap();
+        }
+        svg.push_str("</g>\n");
+    }
     for (construction, color) in [(false, "#164454"), (true, "#708597")] {
         if construction && !geometry.render.construction {
             continue;
@@ -257,15 +275,21 @@ pub fn render_dxf_with_diagnostics(geometry: &Geometry) -> DrawingExport {
         writeln!(dxf, "0\nLTYPE\n100\nAcDbSymbolTableRecord\n100\nAcDbLinetypeTableRecord\n2\nDASHED\n70\n0\n3\nDashed line\n72\n65\n73\n2\n40\n{}\n49\n{dash}\n74\n0\n49\n{}\n74\n0\n0\nENDTAB", dash + gap, -gap).unwrap();
     }
     let hatches = hatch_strokes(geometry, 0.0);
+    let drafting = drafting_segments(geometry, span.x.max(span.y).max(1e-6) / 10.0);
     let layers = [
         ("SKETCH", 7),
         ("CONSTRUCTION", 8),
         ("DIMENSIONS", 3),
         ("HATCHING", 8),
+        ("DRAFTING", 8),
     ];
-    let layers = &layers[..3 + usize::from(!hatches.is_empty())];
-    writeln!(dxf, "0\nTABLE\n2\nLAYER\n70\n{}", layers.len()).unwrap();
-    for (layer, color) in layers {
+    let count = 3 + usize::from(!hatches.is_empty()) + usize::from(!drafting.is_empty());
+    writeln!(dxf, "0\nTABLE\n2\nLAYER\n70\n{count}").unwrap();
+    for (layer, color) in layers.into_iter().filter(|(layer, _)| match *layer {
+        "HATCHING" => !hatches.is_empty(),
+        "DRAFTING" => !drafting.is_empty(),
+        _ => true,
+    }) {
         writeln!(dxf, "0\nLAYER\n100\nAcDbSymbolTableRecord\n100\nAcDbLayerTableRecord\n2\n{layer}\n70\n0\n62\n{color}\n6\nCONTINUOUS").unwrap();
     }
     dxf.push_str("0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n");
@@ -306,6 +330,11 @@ pub fn render_dxf_with_diagnostics(geometry: &Geometry) -> DrawingExport {
     };
     for [a, b] in hatches {
         dxf.push_str(&entity("LINE", "AcDbLine", "HATCHING", LineStyle::Default));
+        coordinates(&mut dxf, a, 10);
+        coordinates(&mut dxf, b, 11);
+    }
+    for [a, b] in drafting {
+        dxf.push_str(&entity("LINE", "AcDbLine", "DRAFTING", LineStyle::Default));
         coordinates(&mut dxf, a, 10);
         coordinates(&mut dxf, b, 11);
     }

@@ -25,7 +25,8 @@
 | Hole | A boundary nested directly inside a profile's outer boundary. | [Topology](solver.md#topology) |
 | Section view | A drawing view of a part at a cut, which can also show visible detail beyond the cut. Proposed as a drawing presentation role. | [Drawing views and drafting strokes](adr/0003-profile-topology-and-cad-exchange.md#drawing-views-and-drafting-strokes) |
 | Cutting-plane line | A labeled line on a source view with arrows identifying the cut and viewing direction for its section view. Proposed. | [Drawing views and drafting strokes](adr/0003-profile-topology-and-cad-exchange.md#drawing-views-and-drafting-strokes) |
-| Centerline | A drafting stroke marking an axis of symmetry or rotation. A center mark identifies a feature's center in the view. Proposed. | [Drawing views and drafting strokes](adr/0003-profile-topology-and-cad-exchange.md#drawing-views-and-drafting-strokes) |
+| Centerline | A long–short drafting stroke marking an axis of symmetry or rotation. | [Drafting strokes](language.md#drafting-strokes) |
+| Center mark | A small drafting cross that identifies a circle or arc center. | [Drafting strokes](language.md#drafting-strokes) |
 | Hatching | A pattern of thin strokes clipped to a selected profile to identify cut material. | [ADR 0011](adr/0011-section-hatching.md) |
 | CAD sketch JSON | Geomera's versioned export of the typed IR and selected solved geometry. | [Export formats](usage.md#export-a-sketch) |
 | Point reference | An operand that identifies a point, line endpoint, arc endpoint or center, circle center, or the sketch origin. | [Sketch language](language.md#placement-and-connectivity) |

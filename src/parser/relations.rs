@@ -3,6 +3,7 @@ use super::{Entity, syntax};
 use crate::dimensions::{
     AngularMeasure, DimensionAnnotation, DimensionMeasure, DimensionPlacement, DimensionSide,
 };
+use crate::drafting::{DraftingAnnotation, DraftingFeature};
 use crate::syntax::{
     Keyword as K, Property, Symbol as S, Token,
     Token::{Punct, Word},
@@ -22,6 +23,35 @@ pub(super) struct OperandReader<'a> {
 }
 
 impl OperandReader<'_> {
+    pub(super) fn drafting_annotation(
+        &self,
+        tokens: &[Token<'_>],
+    ) -> Result<DraftingAnnotation, Diagnostic> {
+        let feature = match tokens {
+            [Word(K::Centerline), a, b] => {
+                let (a, b) = (self.point_ref(a.text())?, self.point_ref(b.text())?);
+                if a == b {
+                    return Err(self.error("a centerline needs two distinct point references"));
+                }
+                DraftingFeature::Centerline(a, b)
+            }
+            [Word(K::Centermark), name] => match self.entities.get(name.text()) {
+                Some(Entity::Circle(index)) => DraftingFeature::CircleCenter(*index),
+                Some(Entity::Arc(index)) => DraftingFeature::ArcCenter(*index),
+                _ => return Err(self.error("expected a circle or arc for the center mark")),
+            },
+            [Word(K::Centerline), ..] => {
+                return Err(self.error("expected 'centerline POINT POINT'"));
+            }
+            _ => return Err(self.error("expected 'centermark CIRCLE_OR_ARC'")),
+        };
+        Ok(DraftingAnnotation {
+            source_line: self.line,
+            feature,
+            coincident: false,
+        })
+    }
+
     fn error(&self, message: impl Into<String>) -> Diagnostic {
         syntax(self.line, message)
     }

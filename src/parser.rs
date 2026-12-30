@@ -94,6 +94,7 @@ fn parse_sketch(
         constraints: Vec::new(),
         render: RenderOptions::default(),
         dimension_annotations: Vec::new(),
+        drafting_annotations: Vec::new(),
         hatch_annotations: Vec::new(),
     };
     let mut entities = HashMap::new();
@@ -101,6 +102,7 @@ fn parse_sketch(
     let mut pending_arcs = Vec::new();
     let mut pending_constraints = Vec::new();
     let mut pending_dimensions = Vec::new();
+    let mut pending_drafting = Vec::new();
     let mut pending_hatches = Vec::new();
     let mut dimension_visibility = None;
     let mut body_indent = None;
@@ -158,6 +160,15 @@ fn parse_sketch(
                             ));
                         }
                         pending_dimensions.push((line, tokens));
+                    } else if matches!(tokens.first(), Some(Word(K::Centerline | K::Centermark))) {
+                        if pending_drafting.len() == MAX_DECLARATIONS {
+                            return Err(diagnostic(
+                                "sketch_limit",
+                                Some(line),
+                                "at most 192 drafting annotations are supported",
+                            ));
+                        }
+                        pending_drafting.push((line, tokens));
                     } else if matches!(tokens.first(), Some(Word(K::Hatch))) {
                         if pending_hatches.len() == MAX_DECLARATIONS {
                             return Err(diagnostic(
@@ -505,6 +516,37 @@ fn parse_sketch(
         };
         let hatch = reader.hatch_annotation(&tokens[1..])?;
         sketch.hatch_annotations.push(hatch);
+    }
+    let mut drafting_vertices = None;
+    for (line, tokens) in pending_drafting {
+        let reader = OperandReader {
+            entities: &entities,
+            sketch: &sketch,
+            line,
+        };
+        let mut annotation = reader.drafting_annotation(&tokens)?;
+        if let drafting::DraftingFeature::Centerline(a, b) = annotation.feature {
+            let vertices =
+                drafting_vertices.get_or_insert_with(|| planar::coincident_vertices(&sketch));
+            annotation.coincident = vertices[a.slot(&sketch)] == vertices[b.slot(&sketch)];
+        }
+        if let (Some(map), Some(lines)) = (&mut source_map, &source_lines) {
+            let text = lines[line - 1].split('#').next().unwrap_or_default();
+            for (token, bytes) in syntax::tokens(text).skip(1) {
+                let name =
+                    syntax::Property::split(token.text()).map_or(token.text(), |(name, _)| name);
+                if let Some(&entity) = entities.get(name) {
+                    map.reference(
+                        entity,
+                        SourceSpan {
+                            line: line - 1,
+                            bytes,
+                        },
+                    );
+                }
+            }
+        }
+        sketch.drafting_annotations.push(annotation);
     }
     if let (Some(map), Some(lines)) = (source_map, source_lines) {
         if sketch.constraints.len() == MAX_CONSTRAINTS {

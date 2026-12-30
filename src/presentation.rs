@@ -58,6 +58,10 @@ pub fn view_bounds(geometry: &Geometry) -> Bounds {
             }
         }
     }
+    for ([start, end], _) in crate::drafting::strokes(geometry) {
+        include(start);
+        include(end);
+    }
     if !bounds.min.x.is_finite() {
         return Bounds {
             min: Position::new(-1.0, -1.0),

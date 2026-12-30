@@ -1,6 +1,7 @@
 //! Parse, solve, inspect and render a Geomera sketch.
 mod arc_geometry;
 mod dimensions;
+mod drafting;
 mod export;
 mod grid;
 mod parser;
@@ -21,6 +22,7 @@ pub use dimensions::{
     DimensionLayout, DimensionViewport, dimension_drawings, preview_dimension_drawings,
     preview_dimension_layout,
 };
+pub use drafting::{DraftingAnnotation, drafting_segments};
 pub use export::{
     DrawingExport, dimensions, render_dxf, render_dxf_with_diagnostics, render_svg,
     render_svg_with_diagnostics,
@@ -156,6 +158,8 @@ pub struct Sketch {
     render: RenderOptions,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     dimension_annotations: Vec<DimensionAnnotation>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    drafting_annotations: Vec<DraftingAnnotation>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     hatch_annotations: Vec<HatchAnnotation>,
 }
@@ -385,6 +389,8 @@ pub struct Geometry {
     pub render: RenderOptions,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub dimension_annotations: Vec<DimensionAnnotation>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub drafting_annotations: Vec<DraftingAnnotation>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub hatch_regions: Vec<HatchRegion>,
     #[serde(skip_serializing_if = "Vec::is_empty")]

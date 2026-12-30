@@ -413,6 +413,7 @@ impl<'a> Graph<'a> {
                 .collect(),
             render: sketch.render,
             dimension_annotations: sketch.dimension_annotations.clone(),
+            drafting_annotations: sketch.drafting_annotations.clone(),
             hatch_regions: Vec::new(),
             hatch_diagnostics: Vec::new(),
             profiles: Vec::new(),
@@ -1167,6 +1168,22 @@ mod preview_tests {
         }
         let cleared = reuse_without_search(&mut solver, parse(BRACKET).unwrap());
         assert!(cleared.geometry.as_ref().unwrap().grid.is_none());
+    }
+
+    #[test]
+    fn drafting_edits_refresh_all_preview_branches_without_search() {
+        let mut solver = PreviewSolver::default();
+        let before = solver.solve(parse(BRACKET).unwrap());
+        let source = format!("{BRACKET}\n        centerline A C\n        centermark H");
+        let updated = reuse_without_search(&mut solver, parse(&source).unwrap());
+        assert_eq!(updated.alternatives.len(), before.alternatives.len());
+        for branch in 0..=before.alternatives.len() {
+            let geometry = updated.branch_geometry(branch).unwrap();
+            let prior = before.branch_geometry(branch).unwrap();
+            assert_eq!(geometry.drafting_annotations.len(), 2);
+            assert_eq!(geometry.points[2].position, prior.points[2].position);
+            assert_eq!(geometry.profiles.len(), prior.profiles.len());
+        }
     }
 
     #[test]

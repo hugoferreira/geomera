@@ -56,6 +56,11 @@ perpendicular `offset` in sketch units alongside `side`. SVG and DXF
 exports report unresolved dimension placements and fixed label collisions
 on CLI stderr or in the MCP diagnostics content.
 
+Centerlines and center marks use a dedicated drafting group in SVG and
+the `DRAFTING` layer in DXF. CAD sketch JSON retains the typed
+`drafting_annotations` with their source lines and solved feature
+references.
+
 An arc records the point indices `start`, `end`, and `center`. A solved arc
 also records `radius` in sketch units and signed `sweep` in y-up radians.
 Numeric angle and sweep operands in the typed IR use y-up degrees.

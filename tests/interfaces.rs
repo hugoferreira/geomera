@@ -311,6 +311,45 @@ fn fixed_dimension_placement_is_exported_and_invalid_sides_report_the_render_row
 }
 
 #[test]
+fn drafting_strokes_have_separate_export_layers_and_keep_typed_operands() {
+    let source = include_str!("../examples/drafting-marks.geom");
+    let svg = run(&["export", "-", "--format", "svg"], source);
+    assert!(svg.status.success());
+    let svg = String::from_utf8(svg.stdout).unwrap();
+    assert!(svg.contains("<g class=\"drafting\""));
+    assert!(!svg.contains("id=\"L\""));
+
+    let dxf = run(&["export", "-", "--format", "dxf"], source);
+    assert!(dxf.status.success());
+    let dxf = String::from_utf8(dxf.stdout).unwrap();
+    assert!(
+        dxf.matches("\n0\nLINE\n100\nAcDbEntity\n8\nDRAFTING\n")
+            .count()
+            > 4
+    );
+
+    let output = run(&["export", "-", "--format", "cad-json"], source);
+    assert!(output.status.success());
+    let artifact: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let rows = &artifact["geometry"]["drafting_annotations"];
+    assert_eq!(*rows, artifact["sketch"]["drafting_annotations"]);
+    assert_eq!(
+        rows[0],
+        json!({"source_line": 14, "kind": "centerline", "operands": [
+            {"kind": "point", "index": 0}, {"kind": "point", "index": 1}
+        ]})
+    );
+    assert_eq!(
+        rows[2],
+        json!({"source_line": 16, "kind": "circle_center", "operands": 2})
+    );
+    assert_eq!(
+        artifact["geometry"]["profiles"].as_array().unwrap().len(),
+        2
+    );
+}
+
+#[test]
 fn hatch_diagnostics_follow_the_requested_branch_in_cli_and_mcp() {
     let source = "sketch parts
     point P

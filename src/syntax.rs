@@ -49,6 +49,8 @@ spellings!(Keyword {
     Render => "render",
     Dimension => "dimension",
     Dimensions => "dimensions",
+    Centerline => "centerline",
+    Centermark => "centermark",
     Hatch => "hatch",
     Spacing => "spacing",
     On => "on",
@@ -145,6 +147,14 @@ impl Keyword {
             Self::Dimensions => (
                 "dimensions on",
                 "Show automatic dimensions, or toggle the visibility of explicit dimension rows.",
+            ),
+            Self::Centerline => (
+                "centerline A B",
+                "Draw a long–short centerline between two solved point references.",
+            ),
+            Self::Centermark => (
+                "centermark Hole",
+                "Draw a cross at the solved center of a circle or arc.",
             ),
             Self::Hatch => (
                 "hatch Wall",

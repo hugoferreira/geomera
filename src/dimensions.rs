@@ -457,6 +457,7 @@ pub(crate) fn layout_dimensions(
     for (_, arc) in arcs.clone() {
         outline(&mut obstacles, |fraction| arc.point_at(geometry, fraction));
     }
+    obstacles.extend(crate::drafting::strokes(geometry).map(|(segment, _)| segment));
     let graphics: Vec<_> = if geometry.dimension_annotations.is_empty() {
         lines
             .map(|(index, line)| {

@@ -313,6 +313,17 @@ solution. See [dimension targets](../examples/dimension-targets.geom).
 Explicit rows can measure hidden construction geometry. Automatic
 dimensions follow the visibility of the underlying entities.
 
+### Drafting strokes
+
+Use `centerline A B` under `render` to draw a long–short stroke between
+two point references. These can be named points, endpoints such as
+`Edge.start`, centers such as `Hole.center`, or `origin`. When the
+points coincide on a solution branch, the stroke is omitted there.
+Use `centermark Hole` to draw a small cross at a circle or arc center.
+Both rows can reference hidden construction geometry. They add no
+constraints or profile edges.
+[Drafting marks example](../examples/drafting-marks.geom)
+
 ### Section hatching
 
 Use a `hatch` row under `render` to mark a material profile. Name any
