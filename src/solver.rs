@@ -1090,6 +1090,27 @@ fn contradiction(sketch: &Sketch, vertices: &[usize]) -> Option<Diagnostic> {
                 ));
             }
         }
+        if let Relation::Planar(Planar::SweepBound(_, direction, value)) = current.relation
+            && match direction {
+                planar::BoundDirection::AtLeast => value >= 360.0,
+                planar::BoundDirection::AtMost => value <= -360.0,
+            }
+        {
+            return Some(diagnostic(
+                "inconsistent",
+                Some(current.line),
+                "sweep bound leaves no sweep with magnitude less than 360 degrees",
+            ));
+        }
+        if let Relation::Planar(Planar::ArcBefore(a, b, _)) = current.relation
+            && vertices[a.slot(sketch)] == vertices[b.slot(sketch)]
+        {
+            return Some(diagnostic(
+                "inconsistent",
+                Some(current.line),
+                "coincident points cannot have a strict order on an arc",
+            ));
+        }
         if matches!(current.relation, Relation::Perpendicular(a, b) if a == b) {
             return Some(diagnostic(
                 "inconsistent",

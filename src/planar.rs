@@ -336,6 +336,8 @@ pub(super) enum Planar {
     ArcMidpoint(PointRef, usize),
     CircularArc(usize),
     Sweep(usize, f64),
+    SweepBound(usize, BoundDirection, f64),
+    ArcBefore(PointRef, PointRef, usize),
     LineAlong(usize, usize),
     ArcAlong(usize, usize),
     LineContinue(usize, usize),
@@ -392,6 +394,18 @@ impl Planar {
                 a == b && min.measure.is_none() && max.measure.is_none() && min.offset > max.offset
             }
 
+            (Self::Sweep(arc, target), Self::SweepBound(other, direction, degrees))
+            | (Self::SweepBound(other, direction, degrees), Self::Sweep(arc, target)) => {
+                arc == other && direction.violation(-target - degrees) != 0.0
+            }
+            (
+                Self::SweepBound(a, BoundDirection::AtLeast, min),
+                Self::SweepBound(b, BoundDirection::AtMost, max),
+            )
+            | (
+                Self::SweepBound(b, BoundDirection::AtMost, max),
+                Self::SweepBound(a, BoundDirection::AtLeast, min),
+            ) => a == b && (min > max || *min == 0.0 && *max == 0.0),
             (Self::Measure(a, p), Self::Measure(b, q)) => {
                 let sizes = constant_size(*a, *p).zip(constant_size(*b, *q));
                 sizes.is_some_and(|((a, p), (b, q))| a == b && p != q)
@@ -577,17 +591,33 @@ impl Planar {
                     (direction.dot(end) - edge.norm()).max(0.0),
                 ]);
             }
+            Self::SweepBound(index, direction, target) => {
+                return Residuals::equalities(ResidualValues::new()).with_bounds([
+                    direction.violation(-state.sweep(*index) - target.to_radians())
+                ]);
+            }
+            Self::ArcBefore(first, second, index) => {
+                let arc = state.arc(*index);
+                let a = point(*first).minus(arc.center);
+                let b = point(*second).minus(arc.center);
+                let [a_phase, b_phase] = [a, b].map(|radial| arc.phase(radial));
+                return Residuals::equalities(ResidualValues::from_slice(&[
+                    a.norm() - arc.radius(),
+                    b.norm() - arc.radius(),
+                ]))
+                .with_bounds([
+                    (-a_phase).max(0.0),
+                    (b_phase - arc.sweep.abs()).max(0.0),
+                    (a_phase - b_phase + 1e-8).max(0.0),
+                ]);
+            }
             Self::ArcAlong(part, guide) => {
                 let part = state.arc(*part);
                 let guide = state.arc(*guide);
                 let mut rows = pair(part.center.minus(guide.center));
                 rows.push(part.radius() - guide.radius());
-                // Unwrap from the guide midpoint so crossing its start does
-                // not jump from zero to a full turn during refinement.
                 let direction = guide.sweep.signum();
-                let half = guide.sweep.abs() / 2.0;
-                let start =
-                    half + guide.from.rotated(guide.sweep / 2.0).angle_to(part.from) * direction;
+                let start = guide.phase(part.from);
                 let travel = part.sweep * direction;
                 return Residuals::equalities(rows).with_bounds([
                     (-start).max(0.0),
@@ -655,6 +685,13 @@ impl ArcSample {
 
     fn midpoint(self) -> Position {
         self.center.plus(self.from.rotated(self.sweep / 2.0))
+    }
+
+    // Unwrap around the midpoint to keep both endpoints continuous
+    // during refinement, including across the angle branch cut.
+    fn phase(self, radial: Position) -> f64 {
+        let half_sweep = self.sweep / 2.0;
+        half_sweep.abs() + self.from.rotated(half_sweep).angle_to(radial) * self.sweep.signum()
     }
 
     fn outside(self, radial: Position) -> f64 {

@@ -520,3 +520,88 @@ fn invalid_arc_operands_and_proven_geometric_contradictions_are_diagnostic() {
     assert_eq!(open.status, SolveStatus::Underdetermined);
     assert_eq!(open.degrees_of_freedom, Some(1));
 }
+
+#[rstest]
+#[case(-270, "A P", true)]
+#[case(-270, "P B", true)]
+#[case(-270, "B P", false)]
+#[case(-270, "P Q", false)]
+#[case(90, "A P", false)]
+#[case(270, "A B", true)]
+#[case(270, "B A", false)]
+fn strict_order_follows_the_bounded_signed_sweep(
+    #[case] sweep: i32,
+    #[case] order: &str,
+    #[case] feasible: bool,
+) {
+    let b = if sweep == 270 { "(0, 5)" } else { "(0, -5)" };
+    let source = format!(
+        "sketch arc_order
+    point O, A, B, P, Q
+    arc Cap = A -- B around O
+    constrain
+        O = origin
+        A = (5, 0)
+        B = {b}
+        P = (0, 5)
+        Q = (0, 5)
+        Cap.sweep = {sweep}
+        before {order} on Cap"
+    );
+    let report = solve(&parse(&source).unwrap());
+    assert_eq!(report.status.is_feasible(), feasible, "{report:?}");
+}
+
+#[test]
+fn sweep_bounds_select_the_clockwise_branch_without_a_new_equality() {
+    let source = "sketch sweep_bound
+    point A, B, O
+    arc Cap = A -- B around O
+    constrain
+        O = origin
+        A = (5, 0)
+        B = (0, -5)
+        Cap.sweep >= 30
+        Cap.sweep <= 120";
+    let report = solve(&parse(source).unwrap());
+    assert_eq!(report.status, SolveStatus::Solved, "{report:?}");
+    assert_eq!(report.degrees_of_freedom, Some(0));
+    let arc = &report.geometry.unwrap().arcs[0];
+    assert!((arc.sweep.to_degrees() + 90.0).abs() < 1e-6);
+    assert!(report.alternatives.is_empty());
+}
+
+#[test]
+fn explicitly_coincident_points_cannot_be_strictly_ordered() {
+    let source = "sketch order_conflict
+    point O, A, B, P, Q
+    arc Cap = A -- B around O
+    constrain
+        O = origin
+        A = (5, 0)
+        B = (0, 5)
+        P = A
+        Q = P
+        before P Q on Cap";
+    let report = solve(&parse(source).unwrap());
+    assert_eq!(report.status, SolveStatus::Inconsistent);
+    assert_eq!(report.diagnostics[0].line, Some(10));
+}
+
+#[rstest]
+#[case("Cap.sweep >= 360")]
+#[case("Cap.sweep <= -360")]
+#[case("Cap.sweep >= 0\n        Cap.sweep <= 0")]
+fn bounds_excluding_all_valid_sweeps_are_inconsistent(#[case] bounds: &str) {
+    let sketch = parse(&format!(
+        "sketch impossible_sweep
+    point A, B, O
+    arc Cap = A -- B around O
+    constrain
+        {bounds}"
+    ))
+    .unwrap();
+    let report = solve(&sketch);
+    assert_eq!(report.status, SolveStatus::Inconsistent);
+    assert!(report.diagnostics[0].line.is_some());
+}

@@ -29,6 +29,8 @@ analytic line, arc, and circle geometry.
 [Bounds](../language.md#bounds) compare linear measurements and gaps with
 lower or upper targets. A pair of rows sets a range. Signed bounds express
 half-plane clearance and projected ordering without adding equality rank.
+Signed sweep bounds and strict order on a bounded arc select admissible
+arc configurations.
 [Disabled constraints](../language.md#disabled-constraints) retain their typed
 operands and source links while leaving solver dependencies inactive. The
 editor's point context menu can lock mobile axes at their solved position

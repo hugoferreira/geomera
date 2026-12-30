@@ -32,6 +32,7 @@ constraint_kinds! {
     Midpoint => "Midpoint",
     Incidence => "Point on geometry",
     Along => "Along guide",
+    ArcOrder => "Arc order",
     Continue => "Continuation",
     Extended => "Extended point",
     Horizontal => "Horizontal",
@@ -233,9 +234,15 @@ fn planar_operands(planar: &Planar, push: &mut impl FnMut(Option<Entity>)) -> Co
             push(Some(Entity::Arc(arc)));
             Kind::Midpoint
         }
-        P::CircularArc(arc) | P::Sweep(arc, _) => {
+        P::CircularArc(arc) | P::Sweep(arc, _) | P::SweepBound(arc, _, _) => {
             push(Some(Entity::Arc(arc)));
             Kind::Sweep
+        }
+        P::ArcBefore(a, b, arc) => {
+            push(point_entity(a));
+            push(point_entity(b));
+            push(Some(Entity::Arc(arc)));
+            Kind::ArcOrder
         }
         P::ArcAlong(part, guide) => {
             for arc in [part, guide] {

@@ -249,6 +249,14 @@ satisfy either side. Use a signed perpendicular distance bound to require
 strict clearance, or bound a signed projection to order two points along
 a direction. [Clearance and bounds example](../examples/clearance-bounds.geom)
 
+Arc sweep bounds use signed clockwise degrees. For example,
+`Cap.sweep >= -300` and `Cap.sweep <= -240` select a counterclockwise
+major arc. Use `before P Q on Cap` to put both points on the bounded
+arc in that order from its start toward its end. Equal positions fail
+the order condition, even when the points have distinct names. The solver
+requires an angular separation of at least `1e-8` radians within tolerance.
+[Ordered arc example](../examples/ordered-arc.geom)
+
 #### Named parameters
 
 Use `param` in the sketch body to name a value shared by driving dimensions.

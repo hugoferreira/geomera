@@ -87,6 +87,7 @@ spellings!(Keyword {
     Intersection => "intersection",
     Extended => "extended",
     Along => "along",
+    Before => "before",
     Continue => "continue",
     At => "at",
     Of => "of",
@@ -287,6 +288,10 @@ impl Keyword {
             Self::Continue => (
                 "continue Tail Guide",
                 "Join a line or arc tail at the guide's end and follow its direction.",
+            ),
+            Self::Before => (
+                "before P Q on Cap",
+                "Place P strictly before Q along a bounded arc’s solved sweep.",
             ),
             Self::Along => (
                 "along KeptLine LineGuide\nalong KeptArc ArcGuide",
@@ -859,6 +864,7 @@ fn keyword_indices(tokens: &[Token<'_>]) -> SmallVec<[usize; 8]> {
             Word(K::Length | K::Distance | K::Angle | K::Area | K::Perimeter),
             ..,
         ] => modifier(3),
+        [Word(K::Before), _, _, Word(K::On), _] => modifier(3),
         [Word(K::On), _, Word(K::Supporting), _]
         | [Word(K::Left | K::Right), _, Word(K::Of), _] => modifier(2),
         [Word(K::Dimensions), Word(K::On | K::Off)] => modifier(1),

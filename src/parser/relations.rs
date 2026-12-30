@@ -1045,6 +1045,15 @@ impl OperandReader<'_> {
         direction: BoundDirection,
         rhs: &[Token<'_>],
     ) -> Result<Relation, Diagnostic> {
+        if let [token] = lhs
+            && let Some((name, Property::Sweep)) = Property::split(token.text())
+        {
+            return Ok(Relation::Planar(Planar::SweepBound(
+                self.arc(name)?,
+                direction,
+                self.scalar(rhs, QuantityKind::Angle)?,
+            )));
+        }
         let subject = match lhs {
             [Word(K::Gap), operands @ ..] => {
                 BoundSubject::Gap(self.contact_pair(operands, false)?.0)
@@ -1266,6 +1275,13 @@ impl OperandReader<'_> {
             }
             [Word(K::Tangent), operands @ ..] if !matches!(operands, [Punct(S::Equal), ..]) => {
                 self.tangent(operands)?
+            }
+            [Word(K::Before), first, second, Word(K::On), arc] => {
+                let (first, second) = (p(first)?, p(second)?);
+                if first == second {
+                    return Err(self.error("'before' needs distinct point references"));
+                }
+                Planar::ArcBefore(first, second, self.arc(arc.text())?)
             }
             [Word(side @ (K::Left | K::Right)), point, Word(K::Of), line] => Planar::Bound(
                 BoundSubject::Measure(Measure::Offset(
