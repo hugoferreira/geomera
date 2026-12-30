@@ -1,0 +1,33 @@
+# 0005 egui-pop source editor
+
+## Status
+
+Accepted by implementation.
+
+## Context
+
+The source pane needs code editing features such as folding, search, and
+diagnostics tied to sketch source lines. The geometry preview solves source
+revisions independently of the editing widget.
+
+## Decision
+
+Use the standalone `egui-pop-editors` `CodeEditor` and `EditorState` in the
+desktop binary. Use a Geomera highlighter and four-space indentation. Geomera
+owns file I/O and only publishes solver diagnostics for the current source
+revision. The widget owns text editing, selection, navigation, and undo.
+[egui-pop editor documentation](https://github.com/quazardous/egui-pop/blob/main/docs/editors.md)
+
+## Consequences
+
+The standalone widget fits the existing eframe application. Pin the
+experimental editor crate and align eframe with its egui version so the widget
+and application share a context and UI types. The dependency is enabled
+through the existing `editor` feature.
+
+## Verification
+
+Run `cargo test --locked --all-features`. The editor tests exercise edit
+signals, stale diagnostics, and saving local files with external changes.
+Open the bracket in the desktop editor to check the source and geometry panes
+together.

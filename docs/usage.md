@@ -60,9 +60,15 @@ cargo run --locked --features editor --bin geomera-editor -- examples/bracket.ge
 
 The first command opens the built-in bracket. The second opens a local sketch
 file and enables **Save source**. Edit the left pane to solve in the background
-and update the preview. Drag to pan, scroll to zoom, or select **Fit**. The
-branch selector appears when alternatives are available. **Copy SVG** and
-**Copy DXF** copy the selected branch to the clipboard.
+and update the preview. The source pane supports search and replace, undo,
+and indentation-based folding. Hover over a gutter diagnostic for its message.
+Use Ctrl+F, or Command+F on macOS, to find text. Use Ctrl+S, or Command+S
+on macOS, to save an open file. If a file changed on disk, the editor reports
+the conflict and keeps the source in the editor.
+
+Drag to pan, scroll to zoom, or select **Fit**. The branch selector appears
+when alternatives are available. **Copy SVG** and **Copy DXF** copy the
+selected branch to the clipboard.
 
 ## MCP server
 

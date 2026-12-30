@@ -9,13 +9,15 @@ default-run = "geomera"
 [features]
 default = ["cli"]
 cli = ["dep:clap", "dep:serde_json"]
-editor = ["dep:eframe"]
+editor = ["dep:eframe", "dep:egui-pop-core", "dep:egui-pop-editors"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", optional = true }
 clap = { version = "4.6", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"], optional = true }
-eframe = { version = "0.38", default-features = false, features = ["default_fonts", "clipboard", "wgpu", "x11", "wayland"], optional = true }
+eframe = { version = "0.37", default-features = false, features = ["default_fonts", "clipboard", "wgpu", "x11", "wayland"], optional = true }
+egui-pop-core = { version = "0.22", default-features = false, optional = true }
+egui-pop-editors = { version = "=0.24.0", default-features = false, optional = true }
 
 [[bin]]
 name = "geomera"

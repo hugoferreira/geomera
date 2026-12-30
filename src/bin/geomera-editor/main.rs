@@ -1,4 +1,8 @@
+mod highlight;
+
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, Vec2};
+use egui_pop_editors::markers::{Diagnostic as SourceDiagnostic, Severity};
+use egui_pop_editors::{CodeEditor, EditorState, Signal};
 use geomera::{Diagnostic, Geometry, SolveReport};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -15,14 +19,14 @@ const DEBOUNCE: Duration = Duration::from_millis(160);
 type Preview = Result<SolveReport, Diagnostic>;
 
 struct Editor {
-    source: String,
+    source: EditorState,
     path: Option<PathBuf>,
     disk_source: String,
     file_error: Option<String>,
     preview: Option<Preview>,
-    revision: usize,
+    saved_revision: u64,
     pending: Option<Instant>,
-    worker: Option<Receiver<(usize, Preview)>>,
+    worker: Option<Receiver<(u64, Preview)>>,
     branch: usize,
     zoom: f32,
     pan: Vec2,
@@ -30,18 +34,23 @@ struct Editor {
 
 impl Editor {
     fn new(source: String, path: Option<PathBuf>, ctx: &egui::Context) -> Self {
+        use egui_pop_core::theme::{self, ThemeSpec};
+        theme::install(ctx, &ThemeSpec::new("pop-light"));
         let mut visuals = egui::Visuals::light();
         visuals.panel_fill = PAPER;
         visuals.override_text_color = Some(INK);
         visuals.extreme_bg_color = Color32::WHITE;
         ctx.set_visuals(visuals);
+        let editor = EditorState::new("sketch-source", &source)
+            .indent_with("    ")
+            .highlighter(Box::new(highlight::SketchHighlighter));
         Self {
-            disk_source: source.clone(),
-            source,
+            saved_revision: editor.version(),
+            disk_source: source,
+            source: editor,
             path,
             file_error: None,
             preview: None,
-            revision: 0,
             pending: Some(Instant::now()),
             worker: None,
             branch: 0,
@@ -55,19 +64,19 @@ impl Editor {
             match worker.try_recv() {
                 Ok((revision, result)) => {
                     self.worker = None;
-                    if revision == self.revision {
+                    if revision == self.source.version() {
                         if let Ok(report) = &result {
                             self.branch = self.branch.min(report.alternatives.len());
                         } else {
                             self.branch = 0;
                         }
-                        self.preview = Some(result);
+                        self.publish_preview(result);
                     }
                 }
                 Err(TryRecvError::Empty) => {}
                 Err(TryRecvError::Disconnected) => {
                     self.worker = None;
-                    self.preview = Some(Err(Diagnostic {
+                    self.publish_preview(Err(Diagnostic {
                         code: "preview_failed",
                         line: None,
                         message: "Preview worker stopped. Edit the source to retry.".into(),
@@ -85,8 +94,8 @@ impl Editor {
             }
             let (send, receive) = mpsc::channel();
             let ctx = ctx.clone();
-            let source = self.source.clone();
-            let revision = self.revision;
+            let source = self.source.text();
+            let revision = self.source.version();
             self.worker = Some(receive);
             self.pending = None;
             std::thread::spawn(move || {
@@ -95,6 +104,25 @@ impl Editor {
                 ctx.request_repaint();
             });
         }
+    }
+
+    fn publish_preview(&mut self, preview: Preview) {
+        let (diagnostics, severity) = match &preview {
+            Ok(report) if report.status.is_feasible() => {
+                (&report.diagnostics[..], Severity::Warning)
+            }
+            Ok(report) => (&report.diagnostics[..], Severity::Error),
+            Err(diagnostic) => (std::slice::from_ref(diagnostic), Severity::Error),
+        };
+        let markers = diagnostics
+            .iter()
+            .filter_map(|diagnostic| {
+                let line = diagnostic.line?.checked_sub(1)?;
+                Some(SourceDiagnostic::new(line, severity, &diagnostic.message).source("Geomera"))
+            })
+            .collect();
+        let _ = self.source.set_diagnostics(None, markers);
+        self.preview = Some(preview);
     }
 
     fn current_report(&self) -> Option<&SolveReport> {
@@ -114,24 +142,37 @@ impl Editor {
     }
 
     fn save(&mut self) {
-        if let Some(path) = &self.path
-            && self.disk_source != self.source
+        let Some(path) = &self.path else { return };
+        if self.saved_revision == self.source.version() {
+            return;
+        }
+        let text = self.source.text();
+        let source = if self.disk_source.contains("\r\n")
+            && self.disk_source.matches("\r\n").count() == self.disk_source.matches('\n').count()
         {
-            let result = std::fs::read_to_string(path).and_then(|current| {
-                if current != self.disk_source {
-                    return Err(std::io::Error::other(
-                        "The file changed on disk. Copy your source before reopening it.",
-                    ));
-                }
-                std::fs::write(path, &self.source)
-            });
-            match result {
-                Ok(()) => {
-                    self.disk_source.clone_from(&self.source);
-                    self.file_error = None;
-                }
-                Err(error) => self.file_error = Some(format!("{}: {error}", path.display())),
+            text.replace('\n', "\r\n")
+        } else {
+            text
+        };
+        let result = std::fs::read_to_string(path).and_then(|current| {
+            if current != self.disk_source {
+                return Err(std::io::Error::other(
+                    "The file changed on disk. Copy your source before reopening it.",
+                ));
             }
+            if source == current {
+                return Ok(());
+            }
+            std::fs::write(path, &source)
+        });
+        match result {
+            Ok(()) => {
+                self.disk_source = source;
+                self.saved_revision = self.source.version();
+                self.source.mark_saved();
+                self.file_error = None;
+            }
+            Err(error) => self.file_error = Some(format!("{}: {error}", path.display())),
         }
     }
 
@@ -145,7 +186,7 @@ impl Editor {
                 .and_then(|path| path.file_name())
                 .map_or_else(|| "Bracket example".into(), |name| name.to_string_lossy());
             ui.label(egui::RichText::new(filename).color(MUTED));
-            if self.path.is_some() && self.disk_source != self.source {
+            if self.path.is_some() && self.saved_revision != self.source.version() {
                 ui.label(egui::RichText::new("Unsaved").color(ALERT));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -168,7 +209,7 @@ impl Editor {
                     self.save();
                 }
                 if ui.button("Copy source").clicked() {
-                    ui.ctx().copy_text(self.source.clone());
+                    ui.ctx().copy_text(self.source.text());
                 }
             });
         });
@@ -178,67 +219,23 @@ impl Editor {
     }
 
     fn source_panel(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.heading("Sketch source");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    egui::RichText::new(format!("{} lines", self.source.lines().count()))
-                        .color(MUTED),
-                );
-            });
-        });
+        ui.heading("Sketch source");
         ui.add_space(8.0);
-        let height = ui.available_height();
-        let width = ui.available_width();
-        egui::ScrollArea::both()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                let response = ui.add_sized(
-                    [width, height],
-                    egui::TextEdit::multiline(&mut self.source)
-                        .font(egui::TextStyle::Monospace)
-                        .code_editor()
-                        .desired_width(width)
-                        .layouter(&mut |ui, buffer, _| {
-                            let mut job = egui::text::LayoutJob::default();
-                            for line in buffer.as_str().split_inclusive('\n') {
-                                let token = line.split_whitespace().next().unwrap_or_default();
-                                let color = if token.starts_with('#') {
-                                    MUTED
-                                } else if matches!(
-                                    token,
-                                    "sketch"
-                                        | "units"
-                                        | "point"
-                                        | "line"
-                                        | "circle"
-                                        | "constrain"
-                                        | "render"
-                                        | "construction"
-                                ) {
-                                    TEAL
-                                } else {
-                                    INK
-                                };
-                                job.append(
-                                    line,
-                                    0.0,
-                                    egui::TextFormat {
-                                        font_id: FontId::monospace(14.0),
-                                        color,
-                                        ..Default::default()
-                                    },
-                                );
-                            }
-                            ui.fonts_mut(|fonts| fonts.layout_job(job))
-                        }),
-                );
-                if response.changed() {
-                    self.revision += 1;
+        let output = CodeEditor::new()
+            .label("Sketch source")
+            .height(ui.available_height() - 56.0)
+            .show(ui, &self.source);
+        for signal in output.signals {
+            match signal {
+                Signal::Changed { .. } => {
+                    let _ = self.source.set_diagnostics(None, Vec::new());
                     self.pending = Some(Instant::now() + DEBOUNCE);
                     ui.ctx().request_repaint_after(DEBOUNCE);
                 }
-            });
+                Signal::Saved { .. } => self.save(),
+                _ => {}
+            }
+        }
     }
 
     fn status_panel(&self, ui: &mut egui::Ui) {
@@ -498,4 +495,79 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Box::new(move |creation| Ok(Box::new(Editor::new(source, path, &creation.egui_ctx)))),
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn editing_clears_diagnostics_and_queues_a_new_solve() {
+        let ctx = egui::Context::default();
+        let mut editor = Editor::new("sketch example\n    broken\n".into(), None, &ctx);
+        editor.pending = None;
+        editor.publish_preview(Err(geomera::parse(&editor.source.text()).unwrap_err()));
+        assert_eq!(editor.source.diagnostics()[0].line, 1);
+
+        let (send, receive) = mpsc::channel();
+        send.send((
+            editor.source.version(),
+            Ok(geomera::solve(&geomera::parse(geomera::BRACKET).unwrap())),
+        ))
+        .unwrap();
+        editor.worker = Some(receive);
+        editor.source.request_focus();
+        ctx.run_ui(egui::RawInput::default(), |ui| editor.source_panel(ui))
+            .textures_delta
+            .clear();
+        ctx.run_ui(
+            egui::RawInput {
+                events: vec![egui::Event::Text("!".into())],
+                ..Default::default()
+            },
+            |ui| editor.source_panel(ui),
+        )
+        .textures_delta
+        .clear();
+
+        assert!(editor.source.text().starts_with("!sketch"));
+        assert!(editor.source.diagnostics().is_empty());
+        assert!(editor.pending.is_some());
+        editor.poll_preview(&ctx);
+        assert!(matches!(editor.preview, Some(Err(_))));
+    }
+
+    #[test]
+    fn saving_preserves_crlf_and_refuses_external_changes() {
+        let ctx = egui::Context::default();
+        let path =
+            std::env::temp_dir().join(format!("geomera-save-test-{}.geom", std::process::id()));
+        let original = "sketch first\r\n";
+        std::fs::File::create_new(&path)
+            .unwrap()
+            .write_all(original.as_bytes())
+            .unwrap();
+        let mut editor = Editor::new(original.into(), Some(path.clone()), &ctx);
+
+        editor
+            .source
+            .set_text(None, "sketch second\n", "test")
+            .unwrap();
+        editor.save();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "sketch second\r\n");
+        assert_eq!(editor.saved_revision, editor.source.version());
+
+        std::fs::write(&path, "sketch external\r\n").unwrap();
+        editor
+            .source
+            .set_text(None, "sketch third\n", "test")
+            .unwrap();
+        editor.save();
+        let on_disk = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(on_disk, "sketch external\r\n");
+        assert!(editor.file_error.is_some());
+        assert_ne!(editor.saved_revision, editor.source.version());
+    }
 }
