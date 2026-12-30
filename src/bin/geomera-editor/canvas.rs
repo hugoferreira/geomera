@@ -151,8 +151,11 @@ impl View {
                 )
             });
             draw_geometry(&drawing, geometry, &transform, &tokens);
-            let (dimensions, hidden_dimensions) =
-                dimension_layout(&drawing, geometry, &transform, &tokens);
+            let geomera::DimensionLayout {
+                drawings: dimensions,
+                hidden: hidden_dimensions,
+                diagnostics: dimension_diagnostics,
+            } = dimension_layout(&drawing, geometry, &transform, &tokens);
             let mut highlighted = Vec::new();
             for entity in selection
                 .entity
@@ -330,10 +333,16 @@ impl View {
                 .as_ref()
                 .filter(|gesture| gesture.snap_blocked)
                 .map(|_| "No grid sites on the fixed coordinate".to_owned());
+            let placement_notice = match dimension_diagnostics.as_slice() {
+                [] => None,
+                [diagnostic] => Some(diagnostic.to_string()),
+                [first, others @ ..] => Some(format!("{first} (+{})", others.len())),
+            };
             let legend = grid_legend
                 .into_iter()
                 .chain(snap_notice)
                 .chain(dimension_notice)
+                .chain(placement_notice)
                 .chain(marker_notice)
                 .collect::<Vec<_>>()
                 .join(" · ");
@@ -722,7 +731,7 @@ fn dimension_layout(
     geometry: &Geometry,
     transform: &Transform,
     tokens: &Tokens,
-) -> (Vec<DimensionDrawing>, usize) {
+) -> geomera::DimensionLayout {
     let dimension = tokens.color("gold.9").unwrap_or(tokens.text.strong);
     let clip = painter.clip_rect();
     let mut label_area = clip.shrink(8.0);
@@ -735,7 +744,7 @@ fn dimension_layout(
         canvas: to_bounds(clip),
         labels: to_bounds(label_area),
     };
-    geomera::preview_dimension_drawings(geometry, 12.0 / transform.scale, viewport, |label| {
+    geomera::preview_dimension_layout(geometry, 12.0 / transform.scale, viewport, |label| {
         let galley = painter.layout_no_wrap(label.into(), FontId::monospace(12.0), dimension);
         let size = galley.size() + Vec2::new(8.0, 4.0);
         (
@@ -1137,7 +1146,7 @@ mod tests {
                     let painter = ui.painter().with_clip_rect(canvas.shrink(1.0));
                     targets =
                         dimension_layout(&painter, geometry, &transform, &Tokens::of(ui.ctx()))
-                            .0
+                            .drawings
                             .into_iter()
                             .map(|drawing| (drawing.id, transform.to_screen(drawing.anchor)))
                             .collect();

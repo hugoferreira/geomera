@@ -1,6 +1,8 @@
 //! Resolve constraint operands and lower source forms into the typed IR.
 use super::{Entity, syntax};
-use crate::dimensions::{AngularMeasure, DimensionAnnotation, DimensionMeasure, DimensionSide};
+use crate::dimensions::{
+    AngularMeasure, DimensionAnnotation, DimensionMeasure, DimensionPlacement, DimensionSide,
+};
 use crate::syntax::{
     Keyword as K, Property, Symbol as S, Token,
     Token::{Punct, Word},
@@ -318,7 +320,7 @@ impl OperandReader<'_> {
         if let Some(angular) = angular {
             return Ok(DimensionAnnotation {
                 measure: DimensionMeasure::Angular(angular),
-                side: DimensionSide::Auto,
+                placement: DimensionPlacement::AUTO,
                 source_line: self.line,
                 driver: None,
                 expression: None,
@@ -337,17 +339,28 @@ impl OperandReader<'_> {
         };
         let (operand, suffix) = tokens.split_at(arity);
         let measure = self.measure(operand)?;
-        let side = match suffix {
-            [] => DimensionSide::Auto,
-            [Word(K::Above)] => DimensionSide::Above,
-            [Word(K::Below)] => DimensionSide::Below,
-            [Word(K::Left)] => DimensionSide::Left,
-            [Word(K::Right)] => DimensionSide::Right,
+        let (side, offset_tokens) = match suffix {
+            [] => (DimensionSide::Auto, &[][..]),
+            [Word(K::Above), rest @ ..] => (DimensionSide::Above, rest),
+            [Word(K::Below), rest @ ..] => (DimensionSide::Below, rest),
+            [Word(K::Left), rest @ ..] => (DimensionSide::Left, rest),
+            [Word(K::Right), rest @ ..] => (DimensionSide::Right, rest),
             _ => {
                 return Err(
                     self.error("expected an optional dimension side: above, below, left or right")
                 );
             }
+        };
+        let offset = match offset_tokens {
+            [] => None,
+            [number] => {
+                let offset = self.number(number.text())?;
+                if offset <= 0.0 {
+                    return Err(self.error("dimension offset must be positive"));
+                }
+                Some(offset)
+            }
+            _ => return Err(self.error("expected a single dimension offset after the side")),
         };
         match measure {
             Measure::Length(_) | Measure::Distance(_, _) | Measure::Projection(..) => {}
@@ -370,7 +383,7 @@ impl OperandReader<'_> {
         }
         Ok(DimensionAnnotation {
             measure: DimensionMeasure::Linear(measure),
-            side,
+            placement: DimensionPlacement { side, offset },
             source_line: self.line,
             driver: None,
             expression: None,

@@ -285,6 +285,32 @@ fn cad_export_keeps_unique_dimension_links_and_omits_ambiguous_links() {
 }
 
 #[test]
+fn fixed_dimension_placement_is_exported_and_invalid_sides_report_the_render_row() {
+    let source = include_str!("../examples/fixed-dimensions.geom").replace(
+        "dimension length Right right 8",
+        "dimension length Right above 8",
+    );
+    let output = run(&["export", "-", "--format", "svg"], &source);
+    assert!(output.status.success());
+    let svg = String::from_utf8(output.stdout).unwrap();
+    assert!(svg.contains(">60 mm</text>"));
+    assert!(!svg.contains(">22 mm</text>"));
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("line 19: the placement side is parallel to the measured span")
+    );
+
+    let output = run(&["export", "-", "--format", "cad-json"], &source);
+    assert!(output.status.success());
+    let artifact: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let row = &artifact["geometry"]["dimension_annotations"][2];
+    assert_eq!(row["side"], "below");
+    assert_eq!(row["offset"], 14.0);
+    assert_eq!(*row, artifact["sketch"]["dimension_annotations"][2]);
+}
+
+#[test]
 fn hatch_diagnostics_follow_the_requested_branch_in_cli_and_mcp() {
     let source = "sketch parts
     point P

@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-4.8 -26.8 81.01249999999999 46.65" role="img">
+<title>fixed_dimensions</title>
+<desc>Reference measurement · 24 mm. Reference measurement · 36 mm. Reference measurement · 60 mm. Reference measurement · 22 mm</desc>
+<g fill="none" stroke="#164454" stroke-width="0.18">
+<line id="First" x1="0" y1="-0" x2="24" y2="-0"/>
+<line id="Second" x1="24" y1="-0" x2="60" y2="-0"/>
+<line id="Right" x1="60" y1="-0" x2="60" y2="-22"/>
+<line id="Top" x1="60" y1="-22" x2="0" y2="-22"/>
+<line id="Left" x1="0" y1="-22" x2="0" y2="-0"/>
+</g>
+<g fill="#355d70" font-family="sans-serif" font-size="2.1" text-anchor="middle" dominant-baseline="central">
+<line x1="0" y1="0.42000000000000004" x2="0" y2="6.567" stroke="#355d70" stroke-width="0.11699999999999999"/>
+<line x1="24" y1="0.42000000000000004" x2="24" y2="6.567" stroke="#355d70" stroke-width="0.11699999999999999"/>
+<line x1="0" y1="6" x2="8.2095" y2="6" stroke="#355d70" stroke-width="0.11699999999999999"/>
+<line x1="15.7905" y1="6" x2="24" y2="6" stroke="#355d70" stroke-width="0.11699999999999999"/>
+<line x1="0" y1="6" x2="1.008" y2="5.58" stroke="#355d70" stroke-width="0.11699999999999999"/>
+<line x1="0" y1="6" x2="1.008" y2="6.42" stroke="#355d70" stroke-width="0.11699999999999999"/>
+<line x1="24" y1="6" x2="22.992" y2="6.42" stroke="#355d70" stroke-width="0.11699999999999999"/>
+<line x1="24" y1="6" x2="22.992" y2="5.58" stroke="#355d70" stroke-width="0.11699999999999999"/>
+<text x="12" y="6">24 mm</text>
+<line x1="24" y1="0.42000000000000004" x2="24" y2="6.567" stroke="#355d70" stroke-width="0.11699999999999999"/>
+<line x1="60" y1="0.42000000000000004" x2="60" y2="6.567" stroke="#355d70" stroke-width="0.11699999999999999"/>
+<line x1="24" y1="6" x2="38.2095" y2="6" stroke="#355d70" stroke-width="0.11699999999999999"/>
+<line x1="45.7905" y1="6" x2="60" y2="6" stroke="#355d70" stroke-width="0.11699999999999999"/>
+<line x1="24" y1="6" x2="25.008" y2="5.58" stroke="#355d70" stroke-width="0.11699999999999999"/>
+<line x1="24" y1="6" x2="25.008" y2="6.42" stroke="#355d70" stroke-width="0.11699999999999999"/>
+<line x1="60" y1="6" x2="58.992" y2="6.42" stroke="#355d70" stroke-width="0.11699999999999999"/>
+<line x1="60" y1="6" x2="58.992" y2="5.58" stroke="#355d70" stroke-width="0.11699999999999999"/>
+<text x="42" y="6">36 mm</text>
+<line x1="0" y1="0.42000000000000004" x2="0" y2="14.567" stroke="#355d70" stroke-width="0.11699999999999999"/>
+<line x1="60" y1="0.42000000000000004" x2="60" y2="14.567" stroke="#355d70" stroke-width="0.11699999999999999"/>
+<line x1="0" y1="14" x2="26.2095" y2="14" stroke="#355d70" stroke-width="0.11699999999999999"/>
+<line x1="33.7905" y1="14" x2="60" y2="14" stroke="#355d70" stroke-width="0.11699999999999999"/>
+<line x1="0" y1="14" x2="1.008" y2="13.58" stroke="#355d70" stroke-width="0.11699999999999999"/>
+<line x1="0" y1="14" x2="1.008" y2="14.42" stroke="#355d70" stroke-width="0.11699999999999999"/>
+<line x1="60" y1="14" x2="58.992" y2="14.42" stroke="#355d70" stroke-width="0.11699999999999999"/>
+<line x1="60" y1="14" x2="58.992" y2="13.58" stroke="#355d70" stroke-width="0.11699999999999999"/>
+<text x="30" y="14">60 mm</text>
+<line x1="60.42" y1="-0" x2="68.567" y2="-0" stroke="#355d70" stroke-width="0.11699999999999999"/>
+<line x1="60.42" y1="-22" x2="68.567" y2="-22" stroke="#355d70" stroke-width="0.11699999999999999"/>
+<line x1="68" y1="-0" x2="68" y2="-9.572" stroke="#355d70" stroke-width="0.11699999999999999"/>
+<line x1="68" y1="-12.428" x2="68" y2="-22" stroke="#355d70" stroke-width="0.11699999999999999"/>
+<line x1="68" y1="-0" x2="67.58" y2="-1.008" stroke="#355d70" stroke-width="0.11699999999999999"/>
+<line x1="68" y1="-0" x2="68.42" y2="-1.008" stroke="#355d70" stroke-width="0.11699999999999999"/>
+<line x1="68" y1="-22" x2="68.42" y2="-20.992" stroke="#355d70" stroke-width="0.11699999999999999"/>
+<line x1="68" y1="-22" x2="67.58" y2="-20.992" stroke="#355d70" stroke-width="0.11699999999999999"/>
+<text x="68" y="-11">22 mm</text>
+</g>
+</svg>

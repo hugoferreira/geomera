@@ -1,7 +1,7 @@
 mod mcp;
 
 use clap::{Parser, Subcommand, ValueEnum};
-use geomera::{Diagnostic, Sketch, SolveReport};
+use geomera::{Diagnostic, DrawingExport, Sketch, SolveReport};
 use serde_json::{Value, json};
 use std::io::{self, IsTerminal, Read, Write};
 use std::process::ExitCode;
@@ -87,7 +87,7 @@ fn artifact(
     report: &SolveReport,
     format: Format,
     branch: usize,
-) -> Result<String, Diagnostic> {
+) -> Result<DrawingExport, Diagnostic> {
     let geometry = report.branch_geometry(branch).ok_or_else(|| Diagnostic {
         code: if report.status.is_feasible() {
             "branch_unavailable"
@@ -105,22 +105,25 @@ fn artifact(
         },
     })?;
     Ok(match format {
-        Format::Svg => geomera::render_svg(geometry),
-        Format::Dxf => geomera::render_dxf(geometry),
-        Format::CadJson => format!(
-            "{}\n",
-            serde_json::to_string_pretty(&json!({
-                "schema_version": 1,
-                "branch": branch,
-                "sketch": sketch,
-                "geometry": geometry,
-            }))
-            .map_err(|error| Diagnostic {
-                code: "serialization_error",
-                line: None,
-                message: error.to_string(),
-            })?
-        ),
+        Format::Svg => geomera::render_svg_with_diagnostics(geometry),
+        Format::Dxf => geomera::render_dxf_with_diagnostics(geometry),
+        Format::CadJson => DrawingExport {
+            data: format!(
+                "{}\n",
+                serde_json::to_string_pretty(&json!({
+                    "schema_version": 1,
+                    "branch": branch,
+                    "sketch": sketch,
+                    "geometry": geometry,
+                }))
+                .map_err(|error| Diagnostic {
+                    code: "serialization_error",
+                    line: None,
+                    message: error.to_string(),
+                })?
+            ),
+            diagnostics: Vec::new(),
+        },
     })
 }
 
@@ -181,8 +184,11 @@ fn execute(command: Command, mut stdout: impl Write, mut stderr: impl Write) -> 
         Command::Export { format, branch, .. } => {
             match artifact(&sketch, &report, format, branch) {
                 Ok(output) => {
-                    stdout.write_all(output.as_bytes())?;
+                    stdout.write_all(output.data.as_bytes())?;
                     write_diagnostics(&mut stderr, input, &report, branch)?;
+                    for diagnostic in output.diagnostics {
+                        writeln!(stderr, "{input}: {diagnostic}")?;
+                    }
                 }
                 Err(error) => {
                     writeln!(stderr, "{input}: {error}")?;

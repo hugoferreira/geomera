@@ -10,7 +10,7 @@ The preview retries automatic linear dimensions on the other side of the
 span and reports hidden labels. Explicit annotations carry unique driving
 constraints in CAD sketch JSON and link to their source in the editor.
 Their labels show both values when a driving target differs from the solved
-measurement. Fixed offsets remain pending.
+measurement. Linear annotations also support fixed perpendicular offsets.
 
 ## Context
 
@@ -65,10 +65,14 @@ Reuse typed measurement operands from constraints. For example,
 A bare measurement uses automatic placement. `above` and `below` use
 positive and negative Y in the drawing. `right` and `left` use positive
 and negative X. These qualifiers select a side and let layout choose the
-lane. Placement is automatic when the requested direction is parallel to
-the solved span. Reject side qualifiers on radial measurements during
-parsing. A future aligned offset may fix the dimension line at a signed
-distance in sketch units. Defer that spelling until fixed placement is needed.
+lane. An automatic lane may choose a normal when the requested side is
+parallel to the solved span. A positive number after the side fixes the
+perpendicular distance in sketch units, as in `dimension length Top above 12`.
+For a projected span, measure the offset from the projection line through the
+first operand. If a fixed annotation has no span direction or its side is
+parallel to the span, omit it from that branch's drawing and report the source
+row. A zero projected span has its named direction. Reject side qualifiers
+on radial measurements during parsing.
 Angular and radial placement use automatic layout. `dimension angle Top`
 uses the positive X axis as its reference and `dimension angle Top Bottom`
 measures the shortest signed turn between directions. `dimension Right.sweep`

@@ -1,9 +1,19 @@
 use super::*;
-use crate::dimensions::estimated_label;
+use crate::dimensions::{estimated_label, layout_dimensions};
 use crate::presentation::visible_arcs;
 use std::fmt::Write as _;
 
+/// A drawing export with diagnostics from placing its annotations.
+pub struct DrawingExport {
+    pub data: String,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
 pub fn render_svg(geometry: &Geometry) -> String {
+    render_svg_with_diagnostics(geometry).data
+}
+
+pub fn render_svg_with_diagnostics(geometry: &Geometry) -> DrawingExport {
     let mut bounds = view_bounds(geometry);
     let isolated = isolated_point_mask(geometry);
     let span = bounds.max.minus(bounds.min);
@@ -12,7 +22,11 @@ pub fn render_svg(geometry: &Geometry) -> String {
     let stroke = size * 0.003;
     let dash_pattern = format!(" stroke-dasharray=\"{} {}\"", stroke * 5.0, stroke * 4.0);
     let font = size * 0.035;
-    let drawings = dimension_drawings(geometry, font, |label| estimated_label(label, font));
+    let DimensionLayout {
+        drawings,
+        diagnostics,
+        ..
+    } = layout_dimensions(geometry, font, None, |label| estimated_label(label, font));
     for dimension in &drawings {
         let points = dimension.strokes.iter().flatten().copied();
         for point in points
@@ -184,7 +198,10 @@ pub fn render_svg(geometry: &Geometry) -> String {
         svg.push_str("</g>\n");
     }
     svg.push_str("</svg>\n");
-    svg
+    DrawingExport {
+        data: svg,
+        diagnostics,
+    }
 }
 
 fn xml(text: &str) -> String {
@@ -205,6 +222,10 @@ pub fn dimensions(geometry: &Geometry, text_height: f64) -> Vec<(Position, Strin
 }
 
 pub fn render_dxf(geometry: &Geometry) -> String {
+    render_dxf_with_diagnostics(geometry).data
+}
+
+pub fn render_dxf_with_diagnostics(geometry: &Geometry) -> DrawingExport {
     fn coordinates(dxf: &mut String, p: Position, x: u8) {
         writeln!(dxf, "{x}\n{}\n{}\n{}\n{}\n0", p.x, x + 10, p.y, x + 20).unwrap();
     }
@@ -340,7 +361,14 @@ pub fn render_dxf(geometry: &Geometry) -> String {
         coordinates(&mut dxf, point.position, 10);
     }
     let height = span.x.max(span.y).max(1e-6) * 0.028;
-    for dimension in dimension_drawings(geometry, height, |label| estimated_label(label, height)) {
+    let DimensionLayout {
+        drawings,
+        diagnostics,
+        ..
+    } = layout_dimensions(geometry, height, None, |label| {
+        estimated_label(label, height)
+    });
+    for dimension in drawings {
         for [a, b] in dimension.strokes {
             dxf.push_str(&entity(
                 "LINE",
@@ -371,5 +399,8 @@ pub fn render_dxf(geometry: &Geometry) -> String {
         dxf.push_str("100\nAcDbText\n73\n2\n");
     }
     dxf.push_str("0\nENDSEC\n0\nEOF\n");
-    dxf
+    DrawingExport {
+        data: dxf,
+        diagnostics,
+    }
 }

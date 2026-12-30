@@ -2,7 +2,9 @@
 
 use crate::arc_geometry::{angle_travel, directed_tangent, outside_sweep, point_on_circle};
 use crate::planar::{Angle, AngleTarget, Locus, Measure, MeasureTarget, Measurements, PointRef};
-use crate::{Bounds, Geometry, Planar, Position, Relation, SourceEntity, view_bounds};
+use crate::{
+    Bounds, Diagnostic, Geometry, Planar, Position, Relation, SourceEntity, diagnostic, view_bounds,
+};
 use serde::Serialize;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
@@ -11,7 +13,8 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 pub struct DimensionAnnotation {
     pub source_line: usize,
     pub(crate) measure: DimensionMeasure,
-    pub(crate) side: DimensionSide,
+    #[serde(flatten)]
+    pub(crate) placement: DimensionPlacement,
     /// Unique matching dimensional constraint, when one exists.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub driver: Option<DimensionDriver>,
@@ -93,6 +96,20 @@ pub(crate) enum DimensionSide {
     Right,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub(crate) struct DimensionPlacement {
+    pub side: DimensionSide,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offset: Option<f64>,
+}
+
+impl DimensionPlacement {
+    pub(crate) const AUTO: Self = Self {
+        side: DimensionSide::Auto,
+        offset: None,
+    };
+}
+
 impl DimensionSide {
     fn direction(self) -> Option<Position> {
         match self {
@@ -110,7 +127,8 @@ enum Graphic {
         anchors: [Position; 2],
         endpoints: [Position; 2],
         value: f64,
-        side: DimensionSide,
+        placement: DimensionPlacement,
+        projection: Option<Position>,
     },
     Angular {
         curve: DimensionArc,
@@ -125,9 +143,19 @@ enum Graphic {
     },
 }
 
+#[derive(Clone, Copy)]
+struct LinearLane {
+    tangent: Position,
+    offset: Position,
+}
+
 impl Graphic {
-    fn automatic(&self) -> bool {
-        !matches!(self, Self::Linear { side, .. } if *side != DimensionSide::Auto)
+    fn placement_priority(&self) -> u8 {
+        match self {
+            Self::Linear { placement, .. } if placement.offset.is_some() => 0,
+            Self::Linear { placement, .. } if placement.side != DimensionSide::Auto => 1,
+            _ => 2,
+        }
     }
 
     fn length(&self) -> f64 {
@@ -160,10 +188,43 @@ impl Graphic {
         matches!(
             self,
             Self::Linear {
-                side: DimensionSide::Auto,
+                placement: DimensionPlacement::AUTO,
                 ..
             }
         )
+    }
+
+    fn fixed_lane(&self) -> Result<Option<LinearLane>, &'static str> {
+        let Self::Linear {
+            endpoints,
+            projection,
+            placement,
+            ..
+        } = *self
+        else {
+            return Ok(None);
+        };
+        let Some(offset) = placement.offset else {
+            return Ok(None);
+        };
+        let run = endpoints[1].minus(endpoints[0]);
+        let tangent = if run.norm() > 0.0 {
+            run.unit()
+        } else {
+            projection.ok_or("the measured span has no direction")?
+        };
+        let normal = Position::new(-tangent.y, tangent.x);
+        let sign = placement
+            .side
+            .direction()
+            .map_or(0.0, |side| side.dot(normal));
+        if sign.abs() <= 1e-8 {
+            return Err("the placement side is parallel to the measured span");
+        }
+        Ok(Some(LinearLane {
+            tangent,
+            offset: normal.scaled(sign.signum() * offset),
+        }))
     }
 
     fn value(&self) -> f64 {
@@ -225,7 +286,7 @@ impl Graphic {
             Self::Linear {
                 anchors,
                 endpoints,
-                side,
+                placement,
                 ..
             } => {
                 let span = endpoints[1].minus(endpoints[0]);
@@ -238,7 +299,8 @@ impl Graphic {
                     .midpoint(endpoints[1])
                     .minus(middle)
                     .dot(normal);
-                let side = side
+                let side = placement
+                    .side
                     .direction()
                     .map_or(0.0, |direction| direction.dot(normal));
                 let side = if side.abs() > 1e-8 { side } else { outward };
@@ -252,6 +314,22 @@ impl Graphic {
             Self::Angular { curve, source } => angular_layout(curve, source, height, size, shift),
             Self::Leader { tip, direction, .. } => radial(tip, direction, height, size, shift),
         }
+    }
+
+    fn layout_fixed(
+        &self,
+        lane: LinearLane,
+        height: f64,
+        size: (f64, f64),
+        label: LinearLabel,
+    ) -> Layout {
+        let Self::Linear {
+            anchors, endpoints, ..
+        } = *self
+        else {
+            unreachable!("only linear dimensions have a fixed lane");
+        };
+        linear_on_lane(anchors, endpoints, lane, height, size, label)
     }
 }
 
@@ -279,6 +357,7 @@ pub struct DimensionDrawing {
     pub label_bounds: Bounds,
     label_role: Option<&'static str>,
     baseline: Option<[Position; 2]>,
+    fixed: bool,
 }
 
 impl DimensionDrawing {
@@ -298,7 +377,7 @@ pub fn dimension_drawings(
     text_height: f64,
     measure: impl Fn(&str) -> (f64, f64),
 ) -> Vec<DimensionDrawing> {
-    layout_dimensions(geometry, text_height, None, measure).0
+    layout_dimensions(geometry, text_height, None, measure).drawings
 }
 
 /// Canvas bounds and the inset area available for preview labels in sketch units.
@@ -318,17 +397,35 @@ pub fn preview_dimension_drawings(
     viewport: DimensionViewport,
     measure: impl Fn(&str) -> (f64, f64),
 ) -> (Vec<DimensionDrawing>, usize) {
+    let layout = preview_dimension_layout(geometry, text_height, viewport, measure);
+    (layout.drawings, layout.hidden)
+}
+
+/// Laid-out dimensions and placement diagnostics for the requested view.
+#[derive(Default)]
+pub struct DimensionLayout {
+    pub drawings: Vec<DimensionDrawing>,
+    pub hidden: usize,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+pub fn preview_dimension_layout(
+    geometry: &Geometry,
+    text_height: f64,
+    viewport: DimensionViewport,
+    measure: impl Fn(&str) -> (f64, f64),
+) -> DimensionLayout {
     layout_dimensions(geometry, text_height, Some(viewport), measure)
 }
 
-fn layout_dimensions(
+pub(crate) fn layout_dimensions(
     geometry: &Geometry,
     text_height: f64,
     viewport: Option<DimensionViewport>,
     measure: impl Fn(&str) -> (f64, f64),
-) -> (Vec<DimensionDrawing>, usize) {
+) -> DimensionLayout {
     if !geometry.render.dimensions || !text_height.is_finite() || text_height <= 0.0 {
-        return (Vec::new(), 0);
+        return DimensionLayout::default();
     }
 
     let visible = |construction| geometry.render.construction || !construction;
@@ -365,7 +462,7 @@ fn layout_dimensions(
             .map(|(index, line)| {
                 (
                     DimensionId::Automatic(SourceEntity::Line(index)),
-                    distance(line_points(line), DimensionSide::Auto),
+                    distance(line_points(line), DimensionPlacement::AUTO),
                     None,
                 )
             })
@@ -399,8 +496,8 @@ fn layout_dimensions(
     };
     let mut order: Vec<_> = graphics.iter().enumerate().collect();
     order.sort_by(|(_, (_, a, _)), (_, (_, b, _))| {
-        a.automatic()
-            .cmp(&b.automatic())
+        a.placement_priority()
+            .cmp(&b.placement_priority())
             .then_with(|| a.length().total_cmp(&b.length()))
     });
     let placement = Placement {
@@ -411,16 +508,50 @@ fn layout_dimensions(
     };
     let mut drawings = Vec::new();
     let mut hidden = 0;
+    let mut diagnostics = Vec::new();
     for (index, (id, graphic, annotation)) in order {
-        if viewport.is_some_and(|viewport| !graphic.touches(viewport.canvas)) {
+        let row = annotation.map(|annotation| annotation.source_line);
+        let fixed = match graphic.fixed_lane() {
+            Ok(fixed) => fixed,
+            Err(message) => {
+                diagnostics.push(diagnostic("dimension_placement", row, message));
+                continue;
+            }
+        };
+        if fixed.is_none() && viewport.is_some_and(|viewport| !graphic.touches(viewport.canvas)) {
             continue;
         }
         let label = graphic.label(geometry, *annotation);
         let size = measure(&label);
-        let candidate = |shift, flip| {
-            graphic.layout(middle, text_height, size, shift, flip, placement.viewport)
+        let layout = if let Some(lane) = fixed {
+            let candidate = |label| graphic.layout_fixed(lane, text_height, size, label);
+            let first = candidate(LinearLabel::Within(placement.viewport, 0.0));
+            if viewport.is_some_and(|viewport| {
+                !overlap(viewport.canvas, first.label_bounds)
+                    && !first
+                        .strokes
+                        .iter()
+                        .any(|&edge| crosses_box(edge, viewport.canvas))
+            }) {
+                continue;
+            }
+            let (layout, collision) =
+                placement.place_fixed(&drawings, candidate, first, lane.tangent);
+            if collision {
+                diagnostics.push(diagnostic(
+                    "dimension_collision",
+                    row,
+                    "fixed dimension label still overlaps after layout",
+                ));
+            }
+            layout
+        } else {
+            let candidate = |shift, flip| {
+                graphic.layout(middle, text_height, size, shift, flip, placement.viewport)
+            };
+            placement.place(&drawings, candidate, graphic.can_flip())
         };
-        if let Some(layout) = placement.place(&drawings, candidate, graphic.can_flip()) {
+        if let Some(layout) = layout {
             drawings.push((
                 index,
                 DimensionDrawing {
@@ -436,6 +567,7 @@ fn layout_dimensions(
                         None => "Reference measurement",
                     }),
                     baseline: layout.baseline,
+                    fixed: fixed.is_some(),
                 },
             ));
         } else {
@@ -443,24 +575,26 @@ fn layout_dimensions(
         }
     }
     drawings.sort_by_key(|(index, _)| *index);
-    (
-        drawings.into_iter().map(|(_, drawing)| drawing).collect(),
+    DimensionLayout {
+        drawings: drawings.into_iter().map(|(_, drawing)| drawing).collect(),
         hidden,
-    )
+        diagnostics,
+    }
 }
 
-fn distance(points: [Position; 2], side: DimensionSide) -> Graphic {
+fn distance(points: [Position; 2], placement: DimensionPlacement) -> Graphic {
     Graphic::Linear {
         anchors: points,
         endpoints: points,
         value: points[1].minus(points[0]).norm(),
-        side,
+        placement,
+        projection: None,
     }
 }
 
 fn graphic(geometry: &Geometry, annotation: DimensionAnnotation) -> Option<Graphic> {
     let resolve = |point| geometry.point(point);
-    let side = annotation.side;
+    let placement = annotation.placement;
     let measure = match annotation.measure {
         DimensionMeasure::Linear(measure) => measure,
         DimensionMeasure::Angular(measure) => return angular(geometry, measure),
@@ -468,9 +602,9 @@ fn graphic(geometry: &Geometry, annotation: DimensionAnnotation) -> Option<Graph
     Some(match measure {
         Measure::Length(index) => {
             let (a, b) = geometry.endpoints(index);
-            distance([a, b], side)
+            distance([a, b], placement)
         }
-        Measure::Distance(a, b) => distance([resolve(a), resolve(b)], side),
+        Measure::Distance(a, b) => distance([resolve(a), resolve(b)], placement),
         Measure::Projection(a, b, locus) => {
             let points = [resolve(a), resolve(b)];
             let (_, direction) = geometry.frame(locus);
@@ -479,7 +613,8 @@ fn graphic(geometry: &Geometry, annotation: DimensionAnnotation) -> Option<Graph
                 anchors: points,
                 endpoints: [points[0], points[0].plus(direction.scaled(value))],
                 value,
-                side,
+                placement,
+                projection: Some(direction),
             }
         }
         other => round(geometry, other),
@@ -831,24 +966,66 @@ struct Placement<'a> {
 }
 
 impl Placement<'_> {
+    fn available(
+        &self,
+        drawings: &[(usize, DimensionDrawing)],
+        layout: &Layout,
+        fixed: bool,
+    ) -> bool {
+        self.viewport
+            .is_none_or(|viewport| contains(viewport, layout.label_bounds))
+            && drawings.iter().all(|(_, previous)| {
+                !overlap(layout.label_bounds, previous.label_bounds)
+                    && (fixed || !shared_lane(layout.baseline, previous.baseline, self.height))
+                    && (!(fixed || previous.fixed)
+                        || (!strokes_cross_box(&previous.strokes, layout.label_bounds)
+                            && !strokes_cross_box(&layout.strokes, previous.label_bounds)))
+            })
+            && self
+                .obstacles
+                .iter()
+                .all(|&edge| !crosses_box(edge, layout.label_bounds))
+    }
+
+    fn place_fixed(
+        &self,
+        drawings: &[(usize, DimensionDrawing)],
+        candidate: impl Fn(LinearLabel) -> Layout,
+        first: Layout,
+        tangent: Position,
+    ) -> (Option<Layout>, bool) {
+        let available = |layout: &Layout| self.available(drawings, layout, true);
+        if available(&first) {
+            return (Some(first), false);
+        }
+        let label = first.label_bounds.max.minus(first.label_bounds.min);
+        let step = tangent.x.abs() * label.x + tangent.y.abs() * label.y + self.height;
+        let nearby = (1..=12).flat_map(|n| {
+            let slide = f64::from(n) * step;
+            [
+                LinearLabel::Within(self.viewport, -slide),
+                LinearLabel::Within(self.viewport, slide),
+            ]
+        });
+        let outside = (0..=12).flat_map(|n| {
+            let gap = f64::from(n) * step;
+            [LinearLabel::Before(gap), LinearLabel::After(gap)]
+        });
+        let alternative = nearby.chain(outside).map(candidate).find(available);
+        match alternative {
+            Some(layout) => (Some(layout), false),
+            None if self.viewport.is_none() => (Some(first), true),
+            None => (None, false),
+        }
+    }
+
     fn place(
         &self,
         drawings: &[(usize, DimensionDrawing)],
         candidate: impl Fn(f64, bool) -> Layout,
         can_flip: bool,
     ) -> Option<Layout> {
-        let available = |layout: &Layout| {
-            self.viewport
-                .is_none_or(|viewport| contains(viewport, layout.label_bounds))
-                && drawings.iter().all(|(_, previous)| {
-                    !overlap(layout.label_bounds, previous.label_bounds)
-                        && !shared_lane(layout.baseline, previous.baseline, self.height)
-                })
-                && self
-                    .obstacles
-                    .iter()
-                    .all(|&edge| !crosses_box(edge, layout.label_bounds))
-        };
+        let available = |layout: &Layout| self.available(drawings, layout, false);
         let first = candidate(0.0, false);
         if available(&first) {
             return Some(first);
@@ -928,6 +1105,10 @@ fn crosses_box(edge: [Position; 2], bounds: Bounds) -> bool {
     clip_interval(edge, bounds).is_some()
 }
 
+fn strokes_cross_box(strokes: &[[Position; 2]], bounds: Bounds) -> bool {
+    strokes.iter().any(|&edge| crosses_box(edge, bounds))
+}
+
 fn clip_interval([a, b]: [Position; 2], bounds: Bounds) -> Option<(f64, f64)> {
     if bounds.min.x > bounds.max.x || bounds.min.y > bounds.max.y {
         return None;
@@ -997,13 +1178,42 @@ fn linear(
     shift: f64,
     viewport: Option<Bounds>,
 ) -> Layout {
+    let lane = LinearLane {
+        tangent: endpoints[1].minus(endpoints[0]).unit(),
+        offset: normal.scaled(1.25 * height + shift),
+    };
+    linear_on_lane(
+        anchors,
+        endpoints,
+        lane,
+        height,
+        size,
+        LinearLabel::Within(viewport, 0.0),
+    )
+}
+
+#[derive(Clone, Copy)]
+enum LinearLabel {
+    Within(Option<Bounds>, f64),
+    Before(f64),
+    After(f64),
+}
+
+fn linear_on_lane(
+    anchors: [Position; 2],
+    endpoints: [Position; 2],
+    lane: LinearLane,
+    height: f64,
+    size: (f64, f64),
+    label: LinearLabel,
+) -> Layout {
     let run = endpoints[1].minus(endpoints[0]);
-    let tangent = run.unit();
-    let offset = normal.scaled(1.25 * height + shift);
+    let LinearLane { offset, tangent } = lane;
     let [start, end] = endpoints.map(|point| point.plus(offset));
     let space = (tangent.x.abs() * size.0 + tangent.y.abs() * size.1) / 2.0 + 0.18 * height;
-    let fits = end.minus(start).norm() >= 2.0 * space + 1.2 * height;
-    let anchor = if fits {
+    let fits = matches!(label, LinearLabel::Within(..))
+        && end.minus(start).norm() >= 2.0 * space + 1.2 * height;
+    let anchor = if fits && let LinearLabel::Within(viewport, slide) = label {
         let interval = viewport.and_then(|bounds| {
             let half = Position::new(size.0 / 2.0, size.1 / 2.0);
             clip_interval(
@@ -1015,20 +1225,25 @@ fn linear(
             )
         });
         let margin = (space + 0.6 * height) / run.norm();
+        let preferred = 0.5 + slide / run.norm();
         let fraction = interval
             .and_then(|(enter, leave)| {
                 let enter = enter.max(margin);
                 let leave = leave.min(1.0 - margin);
-                (enter <= leave).then(|| 0.5_f64.clamp(enter, leave))
+                (enter <= leave).then(|| preferred.clamp(enter, leave))
             })
-            .unwrap_or(0.5);
+            .unwrap_or_else(|| preferred.clamp(margin.min(0.5), (1.0 - margin).max(0.5)));
         if fraction == 0.5 {
             start.midpoint(end)
         } else {
             start.plus(run.scaled(fraction))
         }
     } else {
-        end.plus(tangent.scaled(space + 0.8 * height))
+        match label {
+            LinearLabel::Before(gap) => start.minus(tangent.scaled(space + 0.8 * height + gap)),
+            LinearLabel::After(gap) => end.plus(tangent.scaled(space + 0.8 * height + gap)),
+            LinearLabel::Within(..) => end.plus(tangent.scaled(space + 0.8 * height)),
+        }
     };
     let mut layout = Layout::new(anchor, size);
     layout.baseline = Some([start, end]);
@@ -1048,10 +1263,17 @@ fn linear(
         layout.arrow(start, tangent, height);
         layout.arrow(end, tangent.scaled(-1.0), height);
     } else {
-        layout.stroke(
-            start.minus(tangent.scaled(0.65 * height)),
-            anchor.minus(tangent.scaled(space)),
-        );
+        if matches!(label, LinearLabel::Before(_)) {
+            layout.stroke(
+                anchor.plus(tangent.scaled(space)),
+                end.plus(tangent.scaled(0.65 * height)),
+            );
+        } else {
+            layout.stroke(
+                start.minus(tangent.scaled(0.65 * height)),
+                anchor.minus(tangent.scaled(space)),
+            );
+        }
         layout.arrow(start, tangent.scaled(-1.0), height);
         layout.arrow(end, tangent, height);
     }
@@ -1096,6 +1318,103 @@ mod tests {
     use super::*;
     use crate::{parse, solve};
     use rstest::rstest;
+
+    #[test]
+    fn fixed_export_collision_keeps_the_baseline_and_reports_the_annotation() {
+        let source = "sketch blocked
+    point A, B, C, D
+    line Edge = A -- B
+    line Blocker = C -- D
+    constrain
+        Edge = (0, 0) -- (12, 0)
+        Blocker = (-200, 8) -- (200, 8)
+    render
+        dimension length Edge above 8
+";
+        let geometry = solve(&parse(source).unwrap()).geometry.unwrap();
+        let layout = layout_dimensions(&geometry, 0.25, None, |_| (2.0, 0.25));
+        assert_eq!(layout.drawings[0].anchor.y, 8.0);
+        assert_eq!(layout.diagnostics.len(), 1);
+        assert_eq!(layout.diagnostics[0].code, "dimension_collision");
+        assert_eq!(layout.diagnostics[0].line, Some(9));
+    }
+
+    #[test]
+    fn fixed_preview_slides_a_label_on_its_baseline_around_an_obstacle() {
+        let source = "sketch middle
+    point A, B, C, D
+    line Edge = A -- B
+    line Obstacle = C -- D
+    constrain
+        Edge = (0, 0) -- (60, 0)
+        Obstacle = (30, 7) -- (30, 9)
+    render
+        dimension length Edge above 8
+";
+        let geometry = solve(&parse(source).unwrap()).geometry.unwrap();
+        let bounds = Bounds {
+            min: Position::new(15.0, 5.0),
+            max: Position::new(45.0, 11.0),
+        };
+        let layout = preview_dimension_layout(
+            &geometry,
+            0.25,
+            DimensionViewport {
+                canvas: bounds,
+                labels: bounds,
+            },
+            |_| (2.0, 0.25),
+        );
+        assert_eq!(layout.hidden, 0);
+        assert_eq!(layout.drawings[0].anchor.y, 8.0);
+        assert!((layout.drawings[0].anchor.x - 30.0).abs() > 1.0);
+    }
+
+    #[test]
+    fn overlapping_fixed_baselines_warn_when_a_stroke_crosses_a_previous_label() {
+        let source = "sketch nested
+    point A, B, C
+    line Edge = A -- B
+    constrain
+        Edge = (0, 0) -- (60, 0)
+        C = (20, 0)
+    render
+        dimension distance A C along x_axis below 10
+        dimension length Edge below 10
+";
+        let geometry = solve(&parse(source).unwrap()).geometry.unwrap();
+        let layout = layout_dimensions(&geometry, 0.25, None, |_| (2.0, 0.25));
+        assert_eq!(layout.drawings.len(), 2);
+        assert_eq!(layout.diagnostics[0].code, "dimension_collision");
+        assert_eq!(layout.diagnostics[0].line, Some(9));
+    }
+
+    #[test]
+    fn automatic_lane_avoids_strokes_through_a_fixed_label() {
+        let source = "sketch mixed
+    point A, B, D, E
+    line Edge = A -- B
+    constrain
+        Edge = (0, 0) -- (100, 0)
+        D = (45.625, -30)
+        E = (45.625, -4)
+    render
+        dimension length Edge below 10
+        dimension distance D E along y_axis right
+";
+        let geometry = solve(&parse(source).unwrap()).geometry.unwrap();
+        let layout = layout_dimensions(&geometry, 3.5, None, |label| estimated_label(label, 3.5));
+        let [fixed, automatic] = layout.drawings.as_slice() else {
+            panic!("expected both dimensions")
+        };
+        assert_eq!(fixed.anchor, Position::new(50.0, -10.0));
+        assert!(
+            automatic
+                .strokes
+                .iter()
+                .all(|&edge| !crosses_box(edge, fixed.label_bounds))
+        );
+    }
 
     #[rstest]
     #[case(1.3)]

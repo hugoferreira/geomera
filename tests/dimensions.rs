@@ -286,3 +286,81 @@ fn solver_noise_on_zero_projection_does_not_create_a_second_value() {
         Some("Driving dimension · 0 mm")
     );
 }
+
+#[test]
+fn fixed_dimensions_keep_shared_and_separate_baselines_across_zoom() {
+    let source = "sketch offsets
+    point A, B, C
+    line Top = B -- A
+    constrain
+        Top = (24, 3) -- (0, 3)
+        C = (42, 8)
+    render
+        dimension length Top above 12
+        dimension distance B C along x_axis above 12
+        dimension distance C B along y_axis right 20
+";
+    let geometry = geometry(source);
+    let bounds = Bounds {
+        min: Position { x: -60.0, y: -60.0 },
+        max: Position { x: 100.0, y: 100.0 },
+    };
+    for height in [0.2, 1.0, 2.5] {
+        let (drawings, hidden) = preview_dimension_drawings(
+            &geometry,
+            height,
+            DimensionViewport {
+                canvas: bounds,
+                labels: bounds,
+            },
+            |_| (height * 5.0, height),
+        );
+        assert_eq!(hidden, 0, "at text height {height}");
+        let [length, horizontal, vertical] = drawings.as_slice() else {
+            panic!("expected three dimensions")
+        };
+        assert_eq!(length.anchor.y, 15.0);
+        assert_eq!(horizontal.anchor.y, 15.0);
+        assert_ne!(length.anchor.x, horizontal.anchor.x);
+        assert_eq!(vertical.anchor.x, 62.0);
+    }
+}
+
+#[test]
+fn fixed_zero_projection_uses_its_axis_and_parallel_side_is_diagnosed() {
+    let source = "sketch projected
+    point A, B
+    line Edge = A -- B
+    constrain
+        Edge = (2, 0) -- (2, 8)
+    render
+        dimension distance A B along x_axis above 12
+        dimension length Edge above 12
+";
+    let geometry = geometry(source);
+    let drawings = dimension_drawings(&geometry, 0.25, |_| (1.2, 0.25));
+    let [zero] = drawings.as_slice() else {
+        panic!("expected only the zero projection")
+    };
+    assert_eq!(zero.label, "0 mm");
+    assert_eq!(zero.anchor.y, 12.0);
+    let svg = geomera::render_svg_with_diagnostics(&geometry);
+    assert!(svg.data.contains(">0 mm</text>"));
+    let [diagnostic] = svg.diagnostics.as_slice() else {
+        panic!("expected one placement failure")
+    };
+    assert_eq!(diagnostic.code, "dimension_placement");
+    assert_eq!(diagnostic.line, Some(8));
+}
+
+#[rstest]
+#[case("dimension length Edge above 0")]
+#[case("dimension length Edge above -2")]
+#[case("dimension length Edge 12")]
+#[case("dimension H.radius above 12")]
+fn invalid_fixed_dimensions_are_rejected_on_the_render_row(#[case] row: &str) {
+    let source = format!(
+        "sketch invalid\n    point A, B\n    line Edge = A -- B\n    circle H\n    render\n        {row}"
+    );
+    assert_eq!(parse(&source).unwrap_err().line, Some(6));
+}

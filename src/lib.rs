@@ -18,9 +18,13 @@ use std::fmt;
 
 pub use dimensions::{
     DimensionAnnotation, DimensionArc, DimensionDrawing, DimensionDriver, DimensionId,
-    DimensionViewport, dimension_drawings, preview_dimension_drawings,
+    DimensionLayout, DimensionViewport, dimension_drawings, preview_dimension_drawings,
+    preview_dimension_layout,
 };
-pub use export::{dimensions, render_dxf, render_svg};
+pub use export::{
+    DrawingExport, dimensions, render_dxf, render_dxf_with_diagnostics, render_svg,
+    render_svg_with_diagnostics,
+};
 pub use grid::{Grid, GridShape, GridSite};
 pub use parser::{parse, parse_with_source_map};
 pub use presentation::{isolated_point_mask, view_bounds, visible_isolated_point};

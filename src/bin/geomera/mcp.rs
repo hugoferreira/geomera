@@ -202,18 +202,22 @@ fn call(id: &Value, params: &Value) -> Value {
     let report = geomera::solve(&sketch);
     if let Some((format, branch)) = export {
         return match artifact(&sketch, &report, format, branch) {
-            Ok(data) => {
-                let diagnostics = report
+            Ok(artifact) => {
+                let hatch_diagnostics = report
                     .branch_geometry(branch)
                     .map_or(&[][..], |geometry| &geometry.hatch_diagnostics);
+                let diagnostics: Vec<_> = hatch_diagnostics
+                    .iter()
+                    .chain(&artifact.diagnostics)
+                    .collect();
                 if diagnostics.is_empty() {
-                    content(id, data, false)
+                    content(id, artifact.data, false)
                 } else {
                     result(
                         id,
                         json!({
                             "content": [
-                                {"type": "text", "text": data},
+                                {"type": "text", "text": artifact.data},
                                 {"type": "text", "text": json!({"diagnostics": diagnostics}).to_string()}
                             ],
                             "isError": false

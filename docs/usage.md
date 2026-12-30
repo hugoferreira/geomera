@@ -51,6 +51,11 @@ sketch units or clockwise-positive degrees. Expression targets use the
 linked constraint. Reference measurements and ambiguous matches omit
 `driver`.
 
+An explicit linear dimension row with a fixed placement also stores its
+perpendicular `offset` in sketch units alongside `side`. SVG and DXF
+exports report unresolved dimension placements and fixed label collisions
+on CLI stderr or in the MCP diagnostics content.
+
 An arc records the point indices `start`, `end`, and `center`. A solved arc
 also records `radius` in sketch units and signed `sweep` in y-up radians.
 Numeric angle and sweep operands in the typed IR use y-up degrees.

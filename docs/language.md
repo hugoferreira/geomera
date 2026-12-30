@@ -286,7 +286,13 @@ Linear annotations accept a line length, the distance between two point
 references, or a projected distance such as `dimension distance A B along
 x_axis above`. A bare row uses automatic placement. Use `above`, `below`,
 `left`, or `right` to choose the side of the span in drawing coordinates.
-When a requested direction is parallel to the span, placement is automatic.
+With only a side, placement is automatic when that side is parallel to the
+span. Add a positive number after the side to fix the perpendicular offset
+in sketch units, as in `dimension length Top above 12`. A projected span
+uses the line through its first point parallel to the named axis as the
+offset datum. A fixed annotation needs a span direction and a side that
+selects one of its normals. A zero projected span can still use its named
+direction. See [fixed dimensions](../examples/fixed-dimensions.geom).
 Radius and diameter rows use automatic leaders. Use `dimension angle Top`
 for the bearing of a line from the positive X axis, or
 `dimension angle Top Bottom` for the turn between two line directions.

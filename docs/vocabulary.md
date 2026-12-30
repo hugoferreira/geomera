@@ -37,6 +37,7 @@
 | Reference dimension | A proposed measurement of solved geometry that contributes no solver residual. | [ADR 0006](adr/0006-planar-sketch-constraint-coverage.md#constraint-modes-and-geomera-extensions) |
 | Dimension annotation | A drawing element that relates a displayed measurement or driving value to the measured geometry. | [ADR 0010](adr/0010-graphical-dimensions.md) |
 | Dimension line | The line or arc along which arrowheads show the span of a measurement. | [ADR 0010](adr/0010-graphical-dimensions.md) |
+| Fixed dimension offset | A perpendicular distance in sketch units that fixes a linear dimension line on a chosen side of its measured span. | [Rendering](language.md#rendering) |
 | Extension line | A thin line from a measured point or feature to a dimension line offset from the geometry. | [ADR 0010](adr/0010-graphical-dimensions.md) |
 | Leader | A line that connects an annotation to the feature or measurement it identifies. | [ADR 0010](adr/0010-graphical-dimensions.md) |
 | Branch condition | A condition that restricts a relation to a valid geometric configuration, such as internal circle tangency. | [Contact and clearance](language.md#contact-and-clearance) |

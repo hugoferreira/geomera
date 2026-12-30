@@ -241,12 +241,12 @@ impl Keyword {
                 "Choose the right side of a directed contact line or the positive X side of a dimension.",
             ),
             Self::Above => (
-                "dimension length AB above",
-                "Place the dimension on the positive Y side of its measured span.",
+                "dimension length AB above 12",
+                "Place the dimension on the positive Y side. An optional number fixes the perpendicular offset in sketch units.",
             ),
             Self::Below => (
                 "dimension length AB below",
-                "Place the dimension on the negative Y side of its measured span.",
+                "Place the dimension on the negative Y side. An optional number fixes the perpendicular offset in sketch units.",
             ),
             Self::Internal => (
                 "tangent Outer Inner internal",
