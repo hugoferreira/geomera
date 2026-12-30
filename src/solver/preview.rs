@@ -1,7 +1,7 @@
 use super::*;
 use std::collections::HashMap;
 
-/// Keeps the last solved document so presentation edits can reuse its geometry.
+/// Keeps the last solved document for incremental preview edits.
 #[derive(Default)]
 pub struct PreviewSolver {
     cached: Option<(Sketch, Arc<SolveReport>)>,
@@ -61,13 +61,21 @@ fn reuse_report(
             return Some(Arc::clone(report));
         }
         let mut refreshed = (**report).clone();
-        refresh_presentation(&mut refreshed, previous, sketch, false);
+        refresh_presentation(&mut refreshed, previous, sketch, false, false);
         return Some(Arc::new(refreshed));
     }
-    if !same_numeric_inputs(previous, sketch) || !same_entity_slots(previous, sketch) {
+    if !same_parameter_layout(previous, sketch) || !same_entity_slots(previous, sketch) {
         return None;
     }
     let labels_changed = !same_entity_metadata(previous, sketch);
+    if previous
+        .constraints
+        .iter()
+        .zip(&sketch.constraints)
+        .any(|(old, new)| old.soft != new.soft || old.relation != new.relation)
+    {
+        return reuse_independent_radii(report, previous, sketch, labels_changed).map(Arc::new);
+    }
     if !labels_changed
         && same_render_settings(previous, sketch)
         && report.status != SolveStatus::Inconsistent
@@ -75,7 +83,7 @@ fn reuse_report(
     {
         return Some(Arc::clone(report));
     }
-    refresh_metadata(report, previous, sketch, labels_changed).map(Arc::new)
+    refresh_metadata((**report).clone(), previous, sketch, labels_changed, false).map(Arc::new)
 }
 
 fn same_solve_inputs(a: &Sketch, b: &Sketch) -> bool {
@@ -106,8 +114,8 @@ fn same_entity_metadata(a: &Sketch, b: &Sketch) -> bool {
             .all(|(a, b)| a.declaration == b.declaration && a.style == b.style)
 }
 
-fn same_numeric_inputs(a: &Sketch, b: &Sketch) -> bool {
-    // Operand indices and the order of residual rows and seed inputs must agree.
+fn same_parameter_layout(a: &Sketch, b: &Sketch) -> bool {
+    // Geometry indices must retain their roles. Check relation inputs separately.
     a.units == b.units
         && a.points.len() == b.points.len()
         && a.circles.len() == b.circles.len()
@@ -122,14 +130,10 @@ fn same_numeric_inputs(a: &Sketch, b: &Sketch) -> bool {
             .zip(&b.arcs)
             .all(|(a, b)| (a.start, a.end, a.center) == (b.start, b.end, b.center))
         && a.constraints.len() == b.constraints.len()
-        && a.constraints
-            .iter()
-            .zip(&b.constraints)
-            .all(|(a, b)| a.soft == b.soft && a.relation == b.relation)
 }
 
 fn entity_names(sketch: &Sketch) -> impl Iterator<Item = (&str, usize)> {
-    // Counts and entity-kind order are checked by same_numeric_inputs.
+    // Counts and entity-kind order are checked by same_parameter_layout.
     sketch
         .points
         .iter()
@@ -148,13 +152,102 @@ fn same_entity_slots(a: &Sketch, b: &Sketch) -> bool {
     entity_names(b).all(|(name, slot)| old_slots.get(name).is_none_or(|&old| old == slot))
 }
 
-fn refresh_metadata(
+fn reuse_independent_radii(
     report: &SolveReport,
     previous: &Sketch,
     sketch: &Sketch,
     labels_changed: bool,
 ) -> Option<SolveReport> {
-    let mut report = report.clone();
+    if !report.status.is_feasible() {
+        return None;
+    }
+    let mut radii = SmallVec::<[(usize, f64); 2]>::new();
+    for (old, new) in previous.constraints.iter().zip(&sketch.constraints) {
+        if old.soft == new.soft && old.relation == new.relation {
+            continue;
+        }
+        match (&old.relation, &new.relation) {
+            (Relation::Diameter(circle, _), Relation::Diameter(updated, diameter))
+                if !old.soft && !new.soft && circle == updated =>
+            {
+                radii.push((*circle, diameter / 2.0));
+            }
+            _ => return None,
+        }
+    }
+
+    // Diameter targets do not change coincidence. Both revisions can use these vertices.
+    let vertices = planar::coincident_vertices(sketch);
+    let previous_scale = Graph::normalization_scale(previous, &vertices);
+    let graph = Graph::new(sketch, &vertices);
+    if graph.scale != previous_scale {
+        return None;
+    }
+    for &(circle, _) in &radii {
+        let parameter = sketch.circle_offset(circle) + 2;
+        // Include soft constraints and all intrinsic relations. The changed
+        // scalar must occur only in its own hard diameter row.
+        let mut uses = graph
+            .edges
+            .iter()
+            .filter(|edge| edge.parameters.contains(&parameter));
+        uses.next()?;
+        if uses.next().is_some() {
+            return None;
+        }
+    }
+
+    let mut updated = report.clone();
+    let mut primary_residual = None;
+    let mut parameters = Vec::with_capacity(sketch.arc_offset(sketch.arcs.len()));
+    for geometry in updated.geometry.iter_mut().chain(&mut updated.alternatives) {
+        for &(circle, radius) in &radii {
+            geometry.circles[circle].radius = radius;
+        }
+        parameters.clear();
+        fill_parameters(geometry, graph.scale, &mut parameters);
+        let residual = graph.metrics(&parameters, 0.0).hard_max;
+        if residual > FEASIBILITY || !graph.valid_geometry(&parameters) {
+            return None;
+        }
+        // An independent affine radius row keeps its rank and leaves the
+        // other dimensions and preference costs unchanged on every branch.
+        primary_residual.get_or_insert(residual);
+    }
+    updated.max_residual = Some(primary_residual?);
+    let boundaries_changed = radii
+        .iter()
+        .any(|(circle, _)| !sketch.circles[*circle].construction);
+    refresh_metadata(
+        updated,
+        previous,
+        sketch,
+        labels_changed,
+        boundaries_changed,
+    )
+}
+
+fn fill_parameters(geometry: &Geometry, scale: f64, result: &mut Vec<f64>) {
+    for point in &geometry.points {
+        result.extend([point.position.x / scale, point.position.y / scale]);
+    }
+    for circle in &geometry.circles {
+        result.extend([
+            circle.center.x / scale,
+            circle.center.y / scale,
+            circle.radius / scale,
+        ]);
+    }
+    result.extend(geometry.arcs.iter().map(|arc| arc.sweep));
+}
+
+fn refresh_metadata(
+    mut report: SolveReport,
+    previous: &Sketch,
+    sketch: &Sketch,
+    labels_changed: bool,
+    boundaries_changed: bool,
+) -> Option<SolveReport> {
     if report.status == SolveStatus::Inconsistent {
         // A contradiction can mention a second statement or a declaration name.
         // Run the same direct checks to regenerate it without numerical search.
@@ -183,7 +276,13 @@ fn refresh_metadata(
             diagnostic.line = Some(*lines.get(&diagnostic.line?)?);
         }
     }
-    refresh_presentation(&mut report, previous, sketch, labels_changed);
+    refresh_presentation(
+        &mut report,
+        previous,
+        sketch,
+        labels_changed,
+        boundaries_changed,
+    );
     Some(report)
 }
 
@@ -196,23 +295,25 @@ fn refresh_presentation(
     previous: &Sketch,
     sketch: &Sketch,
     labels_changed: bool,
+    boundaries_changed: bool,
 ) {
-    let topology_changed = labels_changed
-        && (previous
-            .lines
-            .iter()
-            .zip(&sketch.lines)
-            .any(|(a, b)| a.declaration.construction != b.declaration.construction)
-            || previous
-                .arcs
+    let topology_changed = boundaries_changed
+        || labels_changed
+            && (previous
+                .lines
                 .iter()
-                .zip(&sketch.arcs)
+                .zip(&sketch.lines)
                 .any(|(a, b)| a.declaration.construction != b.declaration.construction)
-            || previous
-                .circles
-                .iter()
-                .zip(&sketch.circles)
-                .any(|(a, b)| a.construction != b.construction));
+                || previous
+                    .arcs
+                    .iter()
+                    .zip(&sketch.arcs)
+                    .any(|(a, b)| a.declaration.construction != b.declaration.construction)
+                || previous
+                    .circles
+                    .iter()
+                    .zip(&sketch.circles)
+                    .any(|(a, b)| a.construction != b.construction));
     let profile_names_changed = labels_changed && !entity_names(previous).eq(entity_names(sketch));
     let refresh_profile_diagnostics = topology_changed
         || profile_names_changed

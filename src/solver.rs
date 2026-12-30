@@ -62,48 +62,7 @@ struct Edge<'a> {
 
 impl<'a> Graph<'a> {
     fn new(sketch: &'a Sketch, vertices: &'a [usize]) -> Self {
-        let mut dimensions: Vec<_> = sketch
-            .constraints
-            .iter()
-            .filter(|constraint| !constraint.soft)
-            .filter_map(|constraint| match constraint.relation {
-                Relation::Length(_, size)
-                | Relation::Diameter(_, size)
-                | Relation::MinLength(_, size) => Some(size),
-                Relation::Planar(ref relation) => relation.dimension_scale(),
-                _ => None,
-            })
-            .collect();
-        if dimensions.is_empty() && !sketch.arcs.is_empty() {
-            let mut locked = vec![None; vertices.len()];
-            locked[vertices[PointRef::Origin.slot(sketch)]] = Some(Position::new(0.0, 0.0));
-            for (point, position) in sketch
-                .constraints
-                .iter()
-                .filter(|constraint| !constraint.soft)
-                .flat_map(|constraint| constraint.relation.point_locks())
-            {
-                locked[vertices[point.slot(sketch)]] = Some(position);
-            }
-            for arc in &sketch.arcs {
-                let [start, end, center] =
-                    [arc.start, arc.end, arc.center].map(|point| locked[vertices[point]]);
-                if let Some(center) = center {
-                    dimensions.extend(
-                        [start, end]
-                            .into_iter()
-                            .flatten()
-                            .map(|endpoint| endpoint.minus(center).norm())
-                            .filter(|radius| *radius > 1e-9),
-                    );
-                }
-            }
-        }
-        dimensions.sort_by(f64::total_cmp);
-        let scale = dimensions
-            .get(dimensions.len() / 2)
-            .copied()
-            .unwrap_or(20.0);
+        let scale = Self::normalization_scale(sketch, vertices);
         let intrinsic = sketch.arcs.iter().enumerate().map(|(index, arc)| {
             Cow::Owned(Constraint {
                 line: arc.source_line,
@@ -153,6 +112,51 @@ impl<'a> Graph<'a> {
             scale,
             edges,
         }
+    }
+
+    fn normalization_scale(sketch: &Sketch, vertices: &[usize]) -> f64 {
+        let mut dimensions: Vec<_> = sketch
+            .constraints
+            .iter()
+            .filter(|constraint| !constraint.soft)
+            .filter_map(|constraint| match constraint.relation {
+                Relation::Length(_, size)
+                | Relation::Diameter(_, size)
+                | Relation::MinLength(_, size) => Some(size),
+                Relation::Planar(ref relation) => relation.dimension_scale(),
+                _ => None,
+            })
+            .collect();
+        if dimensions.is_empty() && !sketch.arcs.is_empty() {
+            let mut locked = vec![None; vertices.len()];
+            locked[vertices[PointRef::Origin.slot(sketch)]] = Some(Position::new(0.0, 0.0));
+            for (point, position) in sketch
+                .constraints
+                .iter()
+                .filter(|constraint| !constraint.soft)
+                .flat_map(|constraint| constraint.relation.point_locks())
+            {
+                locked[vertices[point.slot(sketch)]] = Some(position);
+            }
+            for arc in &sketch.arcs {
+                let [start, end, center] =
+                    [arc.start, arc.end, arc.center].map(|point| locked[vertices[point]]);
+                if let Some(center) = center {
+                    dimensions.extend(
+                        [start, end]
+                            .into_iter()
+                            .flatten()
+                            .map(|endpoint| endpoint.minus(center).norm())
+                            .filter(|radius| *radius > 1e-9),
+                    );
+                }
+            }
+        }
+        dimensions.sort_by(f64::total_cmp);
+        dimensions
+            .get(dimensions.len() / 2)
+            .copied()
+            .unwrap_or(20.0)
     }
 
     fn residual(&self, relation: &Relation, x: &[f64]) -> Residuals {
@@ -994,7 +998,7 @@ mod preview_tests {
                 checks.set(checks.get() + 1);
                 checks.get() > 2
             })
-            .expect("metadata refresh should complete without entering numerical search");
+            .expect("incremental update should complete without entering numerical search");
         assert_eq!(checks.get(), 2);
         report
     }
@@ -1005,6 +1009,167 @@ mod preview_tests {
             .iter()
             .map(|item| (item.code, item.line, item.message.as_str()))
             .collect()
+    }
+
+    #[test]
+    fn an_independent_radius_edit_retains_all_branches_and_their_other_coordinates() {
+        let source = BRACKET.replace("dimensions on", "hatch AB\n        dimension H.diameter");
+        let mut solver = PreviewSolver::default();
+        let original = solver.solve(parse(&source).unwrap());
+        let sized = source
+            .replace("H.diameter = 10", "H.radius = 9")
+            .replace("circle H", "circle Hole")
+            .replace("H.", "Hole.");
+        let sketch = parse(&format!("# source line shifts too\n{sized}")).unwrap();
+        let preview = reuse_without_search(&mut solver, sketch.clone());
+        let fresh = solve(&sketch);
+        assert_eq!(preview.status, fresh.status);
+        assert_eq!(preview.degrees_of_freedom, fresh.degrees_of_freedom);
+        assert_eq!(diagnostic_rows(&preview), diagnostic_rows(&fresh));
+        assert!(preview.max_residual.unwrap() <= FEASIBILITY);
+        assert!(!original.alternatives.is_empty());
+        assert_eq!(original.alternatives.len(), preview.alternatives.len());
+        for branch in 0..=preview.alternatives.len() {
+            let before = original.branch_geometry(branch).unwrap();
+            let after = preview.branch_geometry(branch).unwrap();
+            assert!(
+                before
+                    .points
+                    .iter()
+                    .zip(&after.points)
+                    .all(|(a, b)| a.position == b.position)
+            );
+            assert_eq!(before.circles[0].center, after.circles[0].center);
+            assert_eq!(after.circles[0].radius, 9.0);
+            assert_eq!(after.circles[0].name, "Hole");
+            assert!(render_svg(after).contains("Ø18"));
+            assert_eq!(after.profiles[0].holes.len(), 1);
+            assert!(!after.hatch_regions.is_empty());
+        }
+    }
+
+    #[test]
+    fn isolated_radius_edits_rebuild_intersections_and_hatching() {
+        let source = "sketch plate
+    point A, B, C, D
+    line AB = A -- B
+    line BC = B -- C
+    line CD = C -- D
+    line DA = D -- A
+    circle H
+    constrain
+        AB = (0, 0) -- (80, 0)
+        CD = (80, 40) -- (0, 40)
+        length AB = 80
+        length BC = 40
+        H.center = (40, 10)
+        H.diameter = 10
+    render
+        hatch AB";
+        let mut solver = PreviewSolver::default();
+        let original = solver.solve(parse(source).unwrap());
+        assert_eq!(
+            original.geometry.as_ref().unwrap().profiles[0].holes.len(),
+            1
+        );
+        let sketch = parse(&source.replace("diameter = 10", "diameter = 30")).unwrap();
+        let preview = reuse_without_search(&mut solver, sketch.clone());
+        let geometry = preview.geometry.as_ref().unwrap();
+        assert!(geometry.profiles.is_empty());
+        assert!(geometry.hatch_regions.is_empty());
+        assert!(
+            preview
+                .diagnostics
+                .iter()
+                .any(|item| item.code == "intersecting_profiles")
+        );
+        assert_eq!(diagnostic_rows(&preview), diagnostic_rows(&solve(&sketch)));
+        let restored = reuse_without_search(&mut solver, parse(source).unwrap());
+        assert_eq!(
+            render_svg(restored.geometry.as_ref().unwrap()),
+            render_svg(original.geometry.as_ref().unwrap())
+        );
+    }
+
+    #[test]
+    fn multiple_independent_radii_keep_underdetermined_centers_and_mobility() {
+        let source = "sketch floating
+    point P
+    circle A, B, C
+    constrain
+        A.diameter = 4
+        B.diameter = 6
+        C.diameter = 20";
+        let (sketch, mut map) = parse_with_source_map(source).unwrap();
+        let mut solver = PreviewSolver::default();
+        let original = solver.solve(sketch);
+        solver.populate_source_mobility(&mut map);
+        assert_eq!(map.point_mobility(0), [true; 2]);
+        let changed = source
+            .replace("A.diameter = 4", "A.diameter = 5")
+            .replace("C.diameter = 20", "C.diameter = 22");
+        let (sketch, mut map) = parse_with_source_map(&changed).unwrap();
+        let preview = reuse_without_search(&mut solver, sketch);
+        assert_eq!(preview.status, SolveStatus::Underdetermined);
+        assert_eq!(preview.degrees_of_freedom, original.degrees_of_freedom);
+        solver.populate_source_mobility(&mut map);
+        assert_eq!(map.point_mobility(0), [true; 2]);
+        let before = original.geometry.as_ref().unwrap();
+        let after = preview.geometry.as_ref().unwrap();
+        assert_eq!(before.points[0].position, after.points[0].position);
+        assert!(
+            before
+                .circles
+                .iter()
+                .zip(&after.circles)
+                .all(|(a, b)| a.center == b.center)
+        );
+        assert_eq!(after.circles[0].radius, 2.5);
+        assert_eq!(after.circles[1].radius, before.circles[1].radius);
+        assert_eq!(after.circles[2].radius, 11.0);
+    }
+
+    #[test]
+    fn coupled_radius_edits_and_normalization_changes_use_full_search() {
+        for extra in [
+            "tangent H J external",
+            "J.diameter = H.diameter",
+            "prefer H.radius = 5",
+        ] {
+            let source = format!(
+                "sketch paired\n    circle H, J, K\n    constrain\n        H.center = origin\n        H.diameter = 10\n        K.diameter = 20\n        {extra}\n"
+            );
+            assert_radius_edit_runs_search(&source, "12");
+        }
+        assert_radius_edit_runs_search(BRACKET, "60");
+    }
+
+    fn assert_radius_edit_runs_search(source: &str, diameter: &str) {
+        let mut solver = PreviewSolver::default();
+        let original = solver.solve(parse(source).unwrap());
+        assert!(
+            original.status.is_feasible(),
+            "{source}: {:?}",
+            original.diagnostics
+        );
+        let changed =
+            parse(&source.replace("H.diameter = 10", &format!("H.diameter = {diameter}"))).unwrap();
+        let checks = Cell::new(0);
+        assert!(
+            solver
+                .solve_until(changed.clone(), || {
+                    checks.set(checks.get() + 1);
+                    checks.get() > 2
+                })
+                .is_none(),
+            "{source}: required full search but returned from cache"
+        );
+        assert!(Arc::ptr_eq(
+            &original,
+            &solver.solve(parse(source).unwrap())
+        ));
+        let updated = solver.solve(changed.clone());
+        assert_eq!(updated.status, solve(&changed).status);
     }
 
     #[test]

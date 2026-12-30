@@ -35,6 +35,15 @@ construction.
 | Consistently rename one mounting hole | 1,605.7 ms | 4.8 ms |
 | Insert a comment before the sketch | 1,607.6 ms | 4.5 ms |
 
+## Independent circle size edits
+
+The same release-build probe alternated the [bracket](../examples/bracket.geom)
+between a 10 mm and an 18 mm hole diameter for 300 revisions per run.
+The median of five runs was **181.1 ms** for parsing and full solves and
+**3.8 ms** for parsing and incremental updates. The dimensions keep the
+solver normalization scale fixed in this workload. Incremental time includes
+checking the retained branches and rebuilding profile topology.
+
 ## Native profiling
 
 Use the built-in bracket example and compare builds with the same Cargo profile

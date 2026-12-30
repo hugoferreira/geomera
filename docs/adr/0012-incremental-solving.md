@@ -4,9 +4,9 @@
 
 Proposed.
 
-Implemented for source metadata and presentation changes when resolved numeric
-inputs and declaration slots still match. Re-solving isolated dimensions and
-affected solve components remains pending.
+Implemented for source metadata, presentation changes, and independent literal
+circle size edits that keep the solver's normalization scale. General
+component solving remains pending.
 
 ## Context
 
@@ -56,6 +56,13 @@ the same circle. Its center follows the rectangle's diagonal midpoint. The
 radius is driven independently, so a diameter edit leaves the center and the
 rectangle reusable.
 
+The circle size milestone uses the solver graph's parameter dependencies to
+identify a radius used only by its own hard size constraint. Substitute the
+new radius in every retained branch, validate each branch against the current
+graph, and rebuild profiles and hatching. A size edit that changes the
+normalization scale or touches a coupled radius currently takes the full-solve
+path.
+
 Keep cached coordinates in sketch units. Today the solver uses a sketch-wide
 normalization scale and ranks candidates across the whole sketch. Component
 reuse needs local normalization with documented tolerances, or a full solve
@@ -102,5 +109,5 @@ that alter nesting, cancellation, and invalid source recovery.
 Profile these sequences against full recomputation on a corpus with independent
 and coupled geometry. Record component solves, wall time, and retained memory.
 The [editor profiling notes](../editor-performance.md#metadata-edits) record
-the first milestone measurements. Component solve and memory measurements
-remain pending.
+the metadata and independent size measurements. General component solve and
+memory measurements remain pending.
