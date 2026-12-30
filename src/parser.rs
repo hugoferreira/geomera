@@ -47,7 +47,7 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
     parse_sketch(source, None)
 }
 
-/// Parse a sketch and locate declaration names and point references in line and arc declarations.
+/// Parse a sketch with source ranges for declarations, point references, and dimensions.
 pub fn parse_with_source_map(source: &str) -> Result<(Sketch, SourceMap), Diagnostic> {
     let mut map = SourceMap::default();
     let sketch = parse_sketch(source, Some(&mut map))?;
@@ -437,6 +437,9 @@ fn parse_sketch(
     }
     sketch.render.dimensions =
         dimension_visibility.unwrap_or(!sketch.dimension_annotations.is_empty());
+    if let Some(map) = source_map {
+        map.map_dimensions(&sketch, source);
+    }
     Ok(sketch)
 }
 

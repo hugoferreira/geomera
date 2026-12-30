@@ -2,7 +2,7 @@
 
 use crate::arc_geometry::{angle_travel, point_on_circle};
 use crate::planar::{Angle, Locus, Measure, PointRef};
-use crate::{Bounds, Geometry, Position, view_bounds};
+use crate::{Bounds, Geometry, Position, SourceEntity, view_bounds};
 use serde::Serialize;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
@@ -14,14 +14,14 @@ pub struct DimensionAnnotation {
     pub(crate) side: DimensionSide,
 }
 
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(untagged)]
 pub(crate) enum DimensionMeasure {
     Linear(Measure),
     Angular(AngularMeasure),
 }
 
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(tag = "kind", content = "operands", rename_all = "snake_case")]
 pub(crate) enum AngularMeasure {
     Angle(Angle),
@@ -165,9 +165,18 @@ impl Graphic {
     }
 }
 
+/// Stable identity of a dimension within the current source revision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DimensionId {
+    Automatic(SourceEntity),
+    /// One-based source line of an explicit render row.
+    Annotation(usize),
+}
+
 /// A laid-out dimension with open arrowheads and a horizontal label.
 #[derive(Debug, Clone)]
 pub struct DimensionDrawing {
+    pub id: DimensionId,
     pub strokes: Vec<[Position; 2]>,
     pub arc: Option<DimensionArc>,
     pub anchor: Position,
@@ -225,7 +234,8 @@ fn layout_dimensions(
     let lines = geometry
         .lines
         .iter()
-        .filter(|line| visible(line.construction));
+        .enumerate()
+        .filter(|(_, line)| visible(line.construction));
     let circles = geometry
         .circles
         .iter()
@@ -237,7 +247,7 @@ fn layout_dimensions(
         .enumerate()
         .filter(|(_, arc)| visible(arc.construction));
     let line_points = |line: &crate::SolvedLine| [position(line.start), position(line.end)];
-    let mut obstacles: Vec<_> = lines.clone().map(line_points).collect();
+    let mut obstacles: Vec<_> = lines.clone().map(|(_, line)| line_points(line)).collect();
     for (_, circle) in circles.clone() {
         outline(&mut obstacles, |fraction| {
             point_on_circle(circle.center, circle.radius, fraction * TAU)
@@ -248,23 +258,42 @@ fn layout_dimensions(
     }
     let graphics: Vec<_> = if geometry.dimension_annotations.is_empty() {
         lines
-            .map(line_points)
-            .map(|points| distance(points, DimensionSide::Auto))
-            .chain(circles.map(|(index, _)| round(geometry, Measure::Diameter(index))))
-            .chain(arcs.map(|(index, _)| round(geometry, Measure::ArcRadius(index))))
+            .map(|(index, line)| {
+                (
+                    DimensionId::Automatic(SourceEntity::Line(index)),
+                    distance(line_points(line), DimensionSide::Auto),
+                )
+            })
+            .chain(circles.map(|(index, _)| {
+                (
+                    DimensionId::Automatic(SourceEntity::Circle(index)),
+                    round(geometry, Measure::Diameter(index)),
+                )
+            }))
+            .chain(arcs.map(|(index, _)| {
+                (
+                    DimensionId::Automatic(SourceEntity::Arc(index)),
+                    round(geometry, Measure::ArcRadius(index)),
+                )
+            }))
             .collect()
     } else {
         geometry
             .dimension_annotations
             .iter()
-            .map(|annotation| graphic(geometry, *annotation))
+            .map(|annotation| {
+                (
+                    DimensionId::Annotation(annotation.source_line),
+                    graphic(geometry, *annotation),
+                )
+            })
             .collect()
     };
     let mut order: Vec<_> = graphics.iter().enumerate().collect();
-    order.sort_by(|a, b| {
-        a.1.automatic()
-            .cmp(&b.1.automatic())
-            .then_with(|| a.1.length().total_cmp(&b.1.length()))
+    order.sort_by(|(_, (_, a)), (_, (_, b))| {
+        a.automatic()
+            .cmp(&b.automatic())
+            .then_with(|| a.length().total_cmp(&b.length()))
     });
     let placement = Placement {
         obstacles: &obstacles,
@@ -274,7 +303,7 @@ fn layout_dimensions(
     };
     let mut drawings = Vec::new();
     let mut hidden = 0;
-    for (index, graphic) in order {
+    for (index, (id, graphic)) in order {
         if viewport.is_some_and(|viewport| !graphic.touches(viewport.canvas)) {
             continue;
         }
@@ -287,6 +316,7 @@ fn layout_dimensions(
             drawings.push((
                 index,
                 DimensionDrawing {
+                    id: *id,
                     strokes: layout.strokes,
                     arc: layout.arc,
                     anchor: layout.anchor,

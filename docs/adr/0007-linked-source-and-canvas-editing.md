@@ -6,8 +6,10 @@ Proposed.
 
 Clicking points, lines, arcs, and circles reveals their declaration names.
 Selecting declaration names and point references in line and arc declarations
-highlights the matching geometry. Constraint and dimension links, overlays,
-and direct edits are pending.
+highlights the matching geometry. Clicking a dimension label reveals its
+unique target, explicit render row, or entity declaration. Moving the
+source cursor onto a linked target or render row highlights the dimension
+and its operands. Constraint overlays and direct edits are pending.
 
 ## Context
 
@@ -114,8 +116,10 @@ position targets already recorded in the sketch.
 Parser and editor tests check exact declaration and endpoint spans, distinct
 coincident point identities, and revision checks for canvas selection. Canvas
 tests exercise clicks on lines, arcs, and circles, point priority, overlap
-cycling, and visibility at several zoom levels. Constraint overlays and
-direct editing checks remain pending.
+cycling, and visibility at several zoom levels. Dimension tests check
+literal, expression, and reference labels, along with exact source ranges
+and ambiguous target handling. Constraint overlays and direct editing
+checks remain pending.
 
 - Select the middle point of `point A, B, C` on the canvas and verify that
   only `B` is highlighted in source. Move the cursor over a point reference,

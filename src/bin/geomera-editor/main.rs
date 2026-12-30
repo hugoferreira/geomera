@@ -158,6 +158,27 @@ impl Editor {
         }
     }
 
+    fn reveal_dimension(&self, id: geomera::DimensionId) {
+        let Some(map) = self.current_source_map() else {
+            return;
+        };
+        let Some(dimension) = map.dimension(id) else {
+            return;
+        };
+        let span = dimension
+            .target
+            .as_ref()
+            .map(|target| &target.value)
+            .or(dimension.annotation.as_ref())
+            .or_else(|| match id {
+                geomera::DimensionId::Automatic(entity) => map.declaration(entity),
+                geomera::DimensionId::Annotation(_) => None,
+            });
+        if let Some(span) = span {
+            links::reveal(&self.source, span);
+        }
+    }
+
     fn geometry(&self) -> Option<&Geometry> {
         self.current_report()?.branch_geometry(self.branch)
     }
@@ -223,16 +244,24 @@ impl Editor {
     }
 
     fn preview_panel(&mut self, ui: &mut egui::Ui) {
-        let source_map = self.current_source_map();
-        let interactive = source_map.is_some();
-        let selection = source_map.and_then(|map| links::selected_entity(&self.source, map));
-        // Borrow the preview separately so the view can keep its pan and zoom state.
+        let source_map = self.preview.as_ref().and_then(|(revision, preview)| {
+            if *revision != self.source.version() {
+                return None;
+            }
+            preview.as_ref().ok().map(|(_, map)| map)
+        });
+        let selection = source_map.map_or_else(links::CanvasSelection::default, |map| {
+            links::CanvasSelection::from_source(&self.source, map)
+        });
         let geometry = self.preview.as_ref().and_then(|(_, preview)| {
             let (report, _) = preview.as_ref().ok()?;
             report.branch_geometry(self.branch)
         });
-        if let Some(entity) = self.view.show(ui, geometry, selection, interactive) {
-            self.reveal_entity(entity);
+        if let Some(pick) = self.view.show(ui, geometry, &selection, source_map) {
+            match pick {
+                canvas::Pick::Entity(entity) => self.reveal_entity(entity),
+                canvas::Pick::Dimension(id) => self.reveal_dimension(id),
+            }
             self.workspace.reveal_source();
             ui.ctx().request_repaint();
         }

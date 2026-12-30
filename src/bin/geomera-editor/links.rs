@@ -1,7 +1,33 @@
 use egui_pop_editors::EditorState;
 use egui_pop_editors::buffer::{Pos, byte_at};
 use egui_pop_editors::selection::Selection;
-use geomera::{SourceEntity, SourceMap, SourceSpan};
+use geomera::{DimensionId, DimensionSource, SourceEntity, SourceMap, SourceSpan};
+
+#[derive(Default)]
+pub(super) struct CanvasSelection<'a> {
+    pub entity: Option<SourceEntity>,
+    pub dimensions: Vec<&'a DimensionSource>,
+}
+
+impl<'a> CanvasSelection<'a> {
+    pub fn from_source(source: &EditorState, map: &'a SourceMap) -> Self {
+        let span = source.selection().span();
+        let mut dimensions = Vec::new();
+        if span.start.line == span.end.line {
+            let line = source.lines(span.start.line, span.start.line + 1);
+            let start = byte_at(&line, span.start.col);
+            let end = byte_at(&line, span.end.col);
+            dimensions.extend(map.dimensions_at(span.start.line, start..end));
+        }
+        let entity = selected_entity(source, map);
+        if let Some(dimension) =
+            entity.and_then(|entity| map.dimension(DimensionId::Automatic(entity)))
+        {
+            dimensions.push(dimension);
+        }
+        Self { entity, dimensions }
+    }
+}
 
 pub(super) fn selected_entity(source: &EditorState, map: &SourceMap) -> Option<SourceEntity> {
     let span = source.selection().span();

@@ -1,6 +1,16 @@
+use crate::links::CanvasSelection;
 use eframe::egui::{self, Align2, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2};
 use egui_pop_core::theme::Tokens;
-use geomera::{Geometry, LineStyle, Position, SolvedArc, SourceEntity};
+use geomera::{
+    DimensionDrawing, DimensionId, Geometry, LineStyle, Position, SolvedArc, SourceEntity,
+    SourceMap,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Pick {
+    Entity(SourceEntity),
+    Dimension(DimensionId),
+}
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum GridMode {
@@ -56,9 +66,9 @@ impl View {
         &mut self,
         ui: &mut egui::Ui,
         geometry: Option<&Geometry>,
-        selection: Option<SourceEntity>,
-        interactive: bool,
-    ) -> Option<SourceEntity> {
+        selection: &CanvasSelection<'_>,
+        source_map: Option<&SourceMap>,
+    ) -> Option<Pick> {
         let (response, painter) =
             ui.allocate_painter(ui.available_size(), egui::Sense::click_and_drag());
         let mut picked = None;
@@ -83,27 +93,42 @@ impl View {
         if let Some(geometry) = geometry {
             let transform = Transform::fit(rect, geometry, self.zoom, self.pan);
             let spacing = draw_grid(&drawing, rect, &transform, &tokens, self.grid);
-            let hidden_dimensions = draw_geometry(&drawing, geometry, &transform, &tokens);
-            if let Some(selection) = selection {
-                draw_selection(&drawing, geometry, &transform, &tokens, selection);
-            }
-            if interactive {
-                if response.clicked_by(egui::PointerButton::Primary)
-                    && let Some(pointer) = response.interact_pointer_pos()
-                {
-                    picked =
-                        pick_entity(&entity_candidates(geometry, &transform, pointer), selection);
+            draw_geometry(&drawing, geometry, &transform, &tokens);
+            let (dimensions, hidden_dimensions) =
+                dimension_layout(&drawing, geometry, &transform, &tokens);
+            let mut highlighted = Vec::new();
+            for entity in selection.entity.into_iter().chain(
+                selection
+                    .dimensions
+                    .iter()
+                    .flat_map(|dimension| dimension.entities.iter().copied()),
+            ) {
+                if !highlighted.contains(&entity) {
+                    draw_selection(&drawing, geometry, &transform, &tokens, entity);
+                    highlighted.push(entity);
                 }
-                if let Some(pointer) = pointer {
-                    let candidates = entity_candidates(geometry, &transform, pointer);
-                    let message = match candidates.as_slice() {
-                        [] => None,
-                        [.., _, _] => Some("Click again to cycle through overlapping entities"),
-                        [_] => Some("Click to reveal this entity in source"),
-                    };
-                    if let Some(message) = message {
-                        response.clone().on_hover_text(message);
-                    }
+            }
+            draw_dimensions(&drawing, &transform, &tokens, &dimensions, selection);
+            if let Some(map) = source_map
+                && let Some(pointer) = response.interact_pointer_pos().or(pointer)
+            {
+                let candidates = entity_candidates(geometry, &transform, pointer);
+                let label = dimension_at(&dimensions, transform.to_world(pointer))
+                    .and_then(|id| map.dimension(id))
+                    .filter(|_| !matches!(candidates.first(), Some(SourceEntity::Point(_))));
+                if response.clicked_by(egui::PointerButton::Primary) {
+                    picked = label
+                        .map(|dimension| Pick::Dimension(dimension.id))
+                        .or_else(|| pick_entity(&candidates, selection.entity).map(Pick::Entity));
+                }
+                let message = match (label, candidates.as_slice()) {
+                    (Some(_), _) => Some("Click to reveal this dimension in source"),
+                    (_, []) => None,
+                    (_, [.., _, _]) => Some("Click again to cycle through overlapping entities"),
+                    (_, [_]) => Some("Click to reveal this entity in source"),
+                };
+                if let Some(message) = message {
+                    response.clone().on_hover_text(message);
                 }
             }
             let grid_legend = spacing
@@ -287,12 +312,7 @@ fn draw_grid(
     Some(spacing)
 }
 
-fn draw_geometry(
-    painter: &Painter,
-    geometry: &Geometry,
-    transform: &Transform,
-    tokens: &Tokens,
-) -> usize {
+fn draw_geometry(painter: &Painter, geometry: &Geometry, transform: &Transform, tokens: &Tokens) {
     let outline = Stroke::new(2.0, tokens.accent.default);
     let guide = Stroke::new(1.25, tokens.text.muted);
     let hatch = Stroke::new(1.0, tokens.text.muted.gamma_multiply(0.7));
@@ -374,6 +394,14 @@ fn draw_geometry(
             );
         }
     }
+}
+
+fn dimension_layout(
+    painter: &Painter,
+    geometry: &Geometry,
+    transform: &Transform,
+    tokens: &Tokens,
+) -> (Vec<DimensionDrawing>, usize) {
     let dimension = tokens.color("gold.9").unwrap_or(tokens.text.strong);
     let clip = painter.clip_rect();
     let mut label_area = clip.shrink(8.0);
@@ -386,38 +414,70 @@ fn draw_geometry(
         canvas: to_bounds(clip),
         labels: to_bounds(label_area),
     };
-    let (layout, hidden) =
-        geomera::preview_dimension_drawings(geometry, 12.0 / transform.scale, viewport, |label| {
-            let galley = painter.layout_no_wrap(label.into(), FontId::monospace(12.0), dimension);
-            let size = galley.size() + Vec2::new(8.0, 4.0);
-            (
-                f64::from(size.x) / transform.scale,
-                f64::from(size.y) / transform.scale,
-            )
-        });
-    for drawing in &layout {
+    geomera::preview_dimension_drawings(geometry, 12.0 / transform.scale, viewport, |label| {
+        let galley = painter.layout_no_wrap(label.into(), FontId::monospace(12.0), dimension);
+        let size = galley.size() + Vec2::new(8.0, 4.0);
+        (
+            f64::from(size.x) / transform.scale,
+            f64::from(size.y) / transform.scale,
+        )
+    })
+}
+
+fn draw_dimensions(
+    painter: &Painter,
+    transform: &Transform,
+    tokens: &Tokens,
+    layout: &[DimensionDrawing],
+    selection: &CanvasSelection<'_>,
+) {
+    let color = tokens.color("gold.9").unwrap_or(tokens.text.strong);
+    let selected = |id| {
+        selection
+            .dimensions
+            .iter()
+            .any(|dimension| dimension.id == id)
+    };
+    for drawing in layout {
+        let stroke = if selected(drawing.id) {
+            Stroke::new(1.75, tokens.text.strong)
+        } else {
+            Stroke::new(1.0, color)
+        };
         if let Some(arc) = drawing.arc {
             let points = screen_curve(arc.radius, arc.sweep, transform, |t| arc.point_at(t));
-            painter.add(egui::Shape::line(points, Stroke::new(1.0, dimension)));
+            painter.add(egui::Shape::line(points, stroke));
         }
-        for stroke in &drawing.strokes {
-            painter.line_segment(
-                stroke.map(|point| transform.to_screen(point)),
-                Stroke::new(1.0, dimension),
-            );
+        for edge in &drawing.strokes {
+            painter.line_segment(edge.map(|point| transform.to_screen(point)), stroke);
         }
     }
     for drawing in layout {
+        let (text, background) = if selected(drawing.id) {
+            (tokens.text.strong, tokens.surface.panel)
+        } else {
+            (color, tokens.surface.sunken)
+        };
         draw_label(
             painter,
             transform.to_screen(drawing.anchor),
             Align2::CENTER_CENTER,
             &drawing.label,
-            dimension,
-            tokens.surface.sunken,
+            text,
+            background,
         );
     }
-    hidden
+}
+
+fn dimension_at(layout: &[DimensionDrawing], point: Position) -> Option<DimensionId> {
+    layout
+        .iter()
+        .find(|drawing| {
+            let bounds = drawing.label_bounds;
+            (bounds.min.x..=bounds.max.x).contains(&point.x)
+                && (bounds.min.y..=bounds.max.y).contains(&point.y)
+        })
+        .map(|drawing| drawing.id)
 }
 
 fn arc_screen_points(geometry: &Geometry, arc: &SolvedArc, transform: &Transform) -> Vec<Pos2> {
@@ -724,6 +784,73 @@ mod tests {
 ";
 
     #[test]
+    fn clicking_dimension_labels_reveals_their_measurement_source() {
+        let source = include_str!("../../../examples/rounded-slot.geom").replace(
+            "dimensions on",
+            "dimension length Top above\n        dimension length Bottom below\n        dimension Left.radius",
+        );
+        let ctx = egui::Context::default();
+        let mut editor = crate::Editor::new(source.clone(), None, &ctx);
+        let (sketch, map) = geomera::parse_with_source_map(&source).unwrap();
+        editor.publish_preview(editor.source.version(), Ok((geomera::solve(&sketch), map)));
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(680.0, 420.0));
+        let mut frame = |events| {
+            let mut targets = Vec::new();
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let geometry = editor.geometry().unwrap();
+                    let canvas = ui.available_rect_before_wrap();
+                    let transform = Transform::fit(canvas, geometry, 1.0, Vec2::ZERO);
+                    let painter = ui.painter().with_clip_rect(canvas.shrink(1.0));
+                    targets =
+                        dimension_layout(&painter, geometry, &transform, &Tokens::of(ui.ctx()))
+                            .0
+                            .into_iter()
+                            .map(|drawing| (drawing.id, transform.to_screen(drawing.anchor)))
+                            .collect();
+                    editor.preview_panel(ui);
+                },
+            )
+            .textures_delta
+            .clear();
+            let selection =
+                CanvasSelection::from_source(&editor.source, editor.current_source_map().unwrap());
+            (
+                targets,
+                editor.source.selected_text(),
+                selection
+                    .dimensions
+                    .into_iter()
+                    .map(|item| item.id)
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let (targets, _, _) = frame(Vec::new());
+        assert_eq!(targets.len(), 3);
+        for ((id, pos), expected) in
+            targets
+                .into_iter()
+                .zip(["30", "length Top", "dimension Left.radius"])
+        {
+            let press = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(vec![egui::Event::PointerMoved(pos), press(true)]);
+            let (_, text, selection) = frame(vec![press(false)]);
+            assert_eq!(text, expected);
+            assert_eq!(selection, [id]);
+        }
+    }
+
+    #[test]
     fn clicking_strokes_selects_their_declaration_and_cycles_overlaps() {
         let ctx = egui::Context::default();
         let mut editor = crate::Editor::new(SHAPES.into(), None, &ctx);
@@ -836,11 +963,12 @@ mod tests {
         )
         .unwrap();
         let geometry = geomera::solve(&sketch).geometry.unwrap();
+        let map = SourceMap::default();
         let ctx = egui::Context::default();
         let mut view = View::default();
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(480.0, 320.0));
         let mut pointer = Pos2::ZERO;
-        let mut frame = |events, interactive| {
+        let mut frame = |events, interactive: bool| {
             let mut result = None;
             let input = egui::RawInput {
                 screen_rect: Some(rect),
@@ -851,7 +979,12 @@ mod tests {
                 let transform =
                     Transform::fit(ui.available_rect_before_wrap(), &geometry, 1.0, Vec2::ZERO);
                 pointer = transform.to_screen(geometry.points[1].position);
-                result = view.show(ui, Some(&geometry), None, interactive);
+                result = view.show(
+                    ui,
+                    Some(&geometry),
+                    &CanvasSelection::default(),
+                    interactive.then_some(&map),
+                );
             })
             .textures_delta
             .clear();
@@ -868,7 +1001,7 @@ mod tests {
         frame(vec![egui::Event::PointerMoved(pointer), press(true)], true);
         assert_eq!(
             frame(vec![press(false)], true).0,
-            Some(SourceEntity::Point(1))
+            Some(Pick::Entity(SourceEntity::Point(1)))
         );
 
         frame(vec![press(true)], false);
