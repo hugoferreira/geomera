@@ -686,8 +686,12 @@ fn draw_geometry(painter: &Painter, geometry: &Geometry, transform: &Transform, 
             }
         }
     }
-    for (index, point) in geometry.points.iter().enumerate() {
-        if geomera::visible_isolated_point(geometry, index) {
+    for (point, isolated) in geometry
+        .points
+        .iter()
+        .zip(geomera::isolated_point_mask(geometry))
+    {
+        if isolated {
             painter.circle_filled(
                 transform.to_screen(point.position),
                 3.0,
@@ -874,9 +878,7 @@ fn point_candidates(
     transform: &Transform,
     pointer: Pos2,
 ) -> Vec<SourceEntity> {
-    let mut visible_points: Vec<_> = (0..geometry.points.len())
-        .map(|index| geomera::visible_isolated_point(geometry, index))
-        .collect();
+    let mut visible_points = geomera::isolated_point_mask(geometry);
     for line in &geometry.lines {
         if !line.construction {
             visible_points[line.start] = true;

@@ -15,10 +15,14 @@ pub fn view_bounds(geometry: &Geometry) -> Bounds {
         bounds.max.x = bounds.max.x.max(point.x);
         bounds.max.y = bounds.max.y.max(point.y);
     };
-    for (index, point) in geometry.points.iter().enumerate() {
-        if visible_isolated_point(geometry, index) {
-            include(point.position);
-        }
+    // Visible endpoints are included again by their strokes. Including them
+    // here avoids checking each point's connectivity just to find the bounds.
+    for point in geometry
+        .points
+        .iter()
+        .filter(|point| geometry.render.construction || !point.construction)
+    {
+        include(point.position);
     }
     for line in geometry
         .lines
@@ -73,9 +77,54 @@ pub fn visible_isolated_point(geometry: &Geometry, index: usize) -> bool {
         && !visible_arcs(geometry).any(|arc| arc.start == index || arc.end == index)
 }
 
+/// Whether each declared point is visible and has no visible line or arc endpoint.
+pub fn isolated_point_mask(geometry: &Geometry) -> Vec<bool> {
+    let construction = geometry.render.construction;
+    let mut isolated: Vec<_> = geometry
+        .points
+        .iter()
+        .map(|point| construction || !point.construction)
+        .collect();
+    let endpoints = geometry
+        .lines
+        .iter()
+        .filter(|line| construction || !line.construction)
+        .map(|line| [line.start, line.end])
+        .chain(visible_arcs(geometry).map(|arc| [arc.start, arc.end]));
+    for [start, end] in endpoints {
+        isolated[start] = false;
+        isolated[end] = false;
+    }
+    isolated
+}
+
 pub(crate) fn visible_arcs(geometry: &Geometry) -> impl Iterator<Item = &SolvedArc> {
     geometry
         .arcs
         .iter()
         .filter(|arc| geometry.render.construction || !arc.construction)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn batch_visibility_matches_individual_points_with_construction_on_and_off() {
+        let sketch = crate::parse(include_str!("../examples/rounded-slot.geom")).unwrap();
+        let mut geometry = crate::solve(&sketch).geometry.unwrap();
+        geometry.arcs[0].construction = true;
+        geometry.lines[0].construction = true;
+        geometry.points[0].construction = true;
+        let arc_center = geometry.arcs[0].center;
+        for construction in [false, true] {
+            geometry.render.construction = construction;
+            let expected: Vec<_> = (0..geometry.points.len())
+                .map(|index| visible_isolated_point(&geometry, index))
+                .collect();
+            let actual = isolated_point_mask(&geometry);
+            assert_eq!(actual, expected);
+            assert_eq!(actual[arc_center], construction);
+        }
+    }
 }

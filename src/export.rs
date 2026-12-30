@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 
 pub fn render_svg(geometry: &Geometry) -> String {
     let mut bounds = view_bounds(geometry);
+    let isolated = isolated_point_mask(geometry);
     let span = bounds.max.minus(bounds.min);
     let size = span.x.max(span.y).max(1e-6);
     let margin = size * 0.08;
@@ -122,10 +123,13 @@ pub fn render_svg(geometry: &Geometry) -> String {
             )
             .unwrap();
         }
-        for (index, point) in geometry.points.iter().enumerate().filter(|(index, point)| {
-            point.construction == construction && visible_isolated_point(geometry, *index)
-        }) {
-            let p = geometry.points[index].position;
+        for (point, _) in geometry
+            .points
+            .iter()
+            .zip(&isolated)
+            .filter(|(point, isolated)| point.construction == construction && **isolated)
+        {
+            let p = point.position;
             writeln!(
                 svg,
                 "<circle id=\"{}\" cx=\"{}\" cy=\"{}\" r=\"{}\" fill=\"{color}\"/>",
@@ -314,11 +318,11 @@ pub fn render_dxf(geometry: &Geometry) -> String {
             arc.style,
         );
     }
-    for (index, point) in geometry
+    for (point, _) in geometry
         .points
         .iter()
-        .enumerate()
-        .filter(|(index, _)| visible_isolated_point(geometry, *index))
+        .zip(isolated_point_mask(geometry))
+        .filter(|(_, isolated)| *isolated)
     {
         dxf.push_str(&entity(
             "POINT",
@@ -326,7 +330,7 @@ pub fn render_dxf(geometry: &Geometry) -> String {
             layer(point.construction),
             LineStyle::Default,
         ));
-        coordinates(&mut dxf, geometry.points[index].position, 10);
+        coordinates(&mut dxf, point.position, 10);
     }
     let height = span.x.max(span.y).max(1e-6) * 0.028;
     for dimension in dimension_drawings(geometry, height, |label| estimated_label(label, height)) {
