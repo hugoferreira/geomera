@@ -17,6 +17,10 @@ in the y-up sketch plane. Export geometry and topology together with the typed
 IR in CAD sketch JSON. Apply render options to the SVG, DXF and desktop
 projections.
 
+The preview and drawing exporters use a shared presentation layer for
+visible extents and isolated points.
+[Presentation geometry](../../src/presentation.rs)
+
 ### Drawing views and drafting strokes
 
 Proposed extension.

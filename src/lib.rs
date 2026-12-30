@@ -4,6 +4,7 @@ mod dimensions;
 mod export;
 mod parser;
 mod planar;
+mod presentation;
 
 use planar::Planar;
 mod solver;
@@ -18,8 +19,9 @@ pub use dimensions::{
     DimensionAnnotation, DimensionArc, DimensionDrawing, DimensionId, DimensionViewport,
     dimension_drawings, preview_dimension_drawings,
 };
-pub use export::{dimensions, render_dxf, render_svg, view_bounds, visible_isolated_point};
+pub use export::{dimensions, render_dxf, render_svg};
 pub use parser::{parse, parse_with_source_map};
+pub use presentation::{view_bounds, visible_isolated_point};
 pub use solver::{PreviewSolver, solve};
 pub use source_map::{
     ConstraintKind, ConstraintSource, DimensionSource, DimensionTarget, PointPositionSource,
