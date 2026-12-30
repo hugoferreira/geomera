@@ -77,6 +77,7 @@ spellings!(Keyword {
     Collinear => "collinear",
     Symmetric => "symmetric",
     Midpoint => "midpoint",
+    Intersection => "intersection",
     Along => "along",
     At => "at",
     Left => "left",
@@ -244,6 +245,10 @@ impl Keyword {
             Self::Midpoint => (
                 "M = midpoint(A, B)",
                 "Use the point halfway between two points or halfway along an arc's sweep.",
+            ),
+            Self::Intersection => (
+                "point P = intersection(Edge, Cap.support)",
+                "Declare a point on both operands. Use .support to extend a line or use an arc's full circle.",
             ),
             Self::Along => (
                 "distance A B along x_axis = 10",
@@ -689,6 +694,13 @@ fn keyword_indices(tokens: &[Token<'_>]) -> SmallVec<[usize; 8]> {
 
     let mut modifier = |index| mark(start + index);
     match statement {
+        [
+            Word(K::Point),
+            _,
+            Punct(Symbol::Equal),
+            Word(K::Intersection),
+            ..,
+        ] => modifier(3),
         [
             Word(K::Grid),
             Token::Text(spacing),

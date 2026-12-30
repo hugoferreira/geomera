@@ -131,8 +131,9 @@ fn reports_redundant_constraints_and_source_locations() {
 
 #[test]
 fn distinguishes_arc_branch_selection_from_local_dependence() {
-    let source = include_str!("../examples/trim-with-guides.geom");
     let selector = "        angle ArcGuide KeptArc at ArcStart = 0\n";
+    let source = include_str!("../examples/trim-with-guides.geom")
+        .replace("        prefer KeptArc.sweep = -180\n", selector);
     let selector_line = source
         .lines()
         .position(|line| line == selector.trim_end())
@@ -140,10 +141,10 @@ fn distinguishes_arc_branch_selection_from_local_dependence() {
         + 1;
     let incidence_line = source
         .lines()
-        .position(|line| line.trim() == "on ArcCut ArcGuide")
+        .position(|line| line.trim() == "point ArcCut = intersection(ArcGuide, ArcCutter)")
         .unwrap()
         + 1;
-    let sketch = parse(source).unwrap();
+    let sketch = parse(&source).unwrap();
     let mut preview = geomera::PreviewSolver::default();
     let report = preview.solve(sketch);
     assert_eq!(report.status, SolveStatus::Solved);

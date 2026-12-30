@@ -306,7 +306,8 @@ fn refresh_metadata(
         return Some(report);
     }
     if report.diagnostics.iter().any(has_solver_line) {
-        let lines: HashMap<_, _> = previous
+        let mut lines = HashMap::new();
+        for (old, new) in previous
             .constraints
             .iter()
             .zip(&sketch.constraints)
@@ -318,7 +319,16 @@ fn refresh_metadata(
                     .zip(&sketch.arcs)
                     .map(|(old, new)| (old.source_line, new.source_line)),
             )
-            .collect();
+        {
+            // One intersection row can become two explicit incidence rows.
+            // Rebuild diagnostics when one old location now has two destinations.
+            if lines
+                .insert(old, new)
+                .is_some_and(|previous| previous != new)
+            {
+                return None;
+            }
+        }
         for diagnostic in report
             .diagnostics
             .iter_mut()

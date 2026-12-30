@@ -1,4 +1,5 @@
-use geomera::{SolveReport, SolveStatus, parse, solve};
+use geomera::{SolveReport, SolveStatus, SourceEntity, parse, parse_with_source_map, solve};
+use rstest::rstest;
 
 fn solve_body(body: &str) -> SolveReport {
     solve(&parse(body).unwrap())
@@ -6,6 +7,80 @@ fn solve_body(body: &str) -> SolveReport {
 
 fn near(actual: f64, expected: f64) {
     assert!((actual - expected).abs() < 1e-6, "{actual} != {expected}");
+}
+
+#[rstest]
+#[case("Cap", "Cutter", -9, 9, &[8.0])]
+#[case("Cap.support", "Cutter", -9, 9, &[-8.0, 8.0])]
+#[case("Cap", "Cutter", -9, -7, &[])]
+#[case("Cap", "Cutter.support", -9, -7, &[8.0])]
+fn intersection_uses_each_operands_own_bounds(
+    #[case] arc: &str,
+    #[case] cutter: &str,
+    #[case] bottom: i32,
+    #[case] top: i32,
+    #[case] expected: &[f64],
+) {
+    let source = format!(
+        "sketch crossing
+    construction point P = intersection({arc}, {cutter})
+    point A, B, O, U, V
+    arc Cap = A -- B around O
+    line Cutter = U -- V
+    constrain
+        A = (10, 0)
+        O = origin
+        Cap.sweep = -180
+        Cutter = (-6, {bottom}) -- (-6, {top})
+"
+    );
+    let (sketch, map) = parse_with_source_map(&source).unwrap();
+    let incidences: Vec<_> = map
+        .constraints()
+        .iter()
+        .filter(|entry| entry.statement.line == 1)
+        .collect();
+    assert_eq!(incidences.len(), 1);
+    assert_eq!(
+        incidences[0].entities,
+        [
+            SourceEntity::Point(0),
+            SourceEntity::Arc(0),
+            SourceEntity::Line(0)
+        ]
+    );
+    let report = solve(&sketch);
+    if expected.is_empty() {
+        assert!(!report.status.is_feasible());
+    } else {
+        assert_eq!(report.status, SolveStatus::Solved);
+    }
+    let mut heights: Vec<_> = report
+        .geometry
+        .iter()
+        .chain(&report.alternatives)
+        .map(|geometry| {
+            let point = &geometry.points[0];
+            assert!(point.construction);
+            near(point.position.x, -6.0);
+            point.position.y
+        })
+        .collect();
+    heights.sort_by(f64::total_cmp);
+    assert_eq!(heights.len(), expected.len());
+    for (&expected, actual) in expected.iter().zip(heights) {
+        near(actual, expected);
+    }
+}
+
+#[test]
+fn intersection_is_contextual_and_accepts_axes() {
+    let report = solve_body("sketch axes\n    point intersection = intersection(x_axis,y_axis)");
+    assert_eq!(report.status, SolveStatus::Solved);
+    let point = &report.geometry.unwrap().points[0];
+    assert_eq!(point.name, "intersection");
+    near(point.position.x, 0.0);
+    near(point.position.y, 0.0);
 }
 
 #[test]

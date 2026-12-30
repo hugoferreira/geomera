@@ -88,13 +88,31 @@ pub(super) fn completions(request: &Request) -> Vec<CompletionItem> {
         );
     }
 
-    let keywords = source_keywords().filter(|word| {
-        *word != "param"
-            || ("param".starts_with(prefix)
+    if before_word
+        .trim_end()
+        .strip_suffix('=')
+        .is_some_and(|left| {
+            let mut words = left.split_ascii_whitespace();
+            let operation = match words.next() {
+                Some("construction") => words.next(),
+                operation => operation,
+            };
+            operation == Some("point") && words.next().is_some() && words.next().is_none()
+        })
+    {
+        return language_items(["intersection"], prefix, ItemKind::Keyword);
+    }
+
+    let keywords = source_keywords().filter(|word| match *word {
+        "param" => {
+            "param".starts_with(prefix)
                 && !before_word.is_empty()
                 && before_word.bytes().all(|byte| byte == b' ')
                 && request.at.line > 0
-                && at_sketch_body(request, before_word.len()))
+                && at_sketch_body(request, before_word.len())
+        }
+        "intersection" => false,
+        _ => true,
     });
     let mut items = language_items(keywords, prefix, ItemKind::Keyword);
     items.extend(document_words(request, prefix));
@@ -262,6 +280,25 @@ mod tests {
         let source = format!("sketch demo\n{}  point A\n  para", "# comment\n".repeat(20));
         let items = complete(&source, Trigger::Typing);
         assert!(items.iter().any(|item| item.label == "param"));
+    }
+
+    #[test]
+    fn completes_and_explains_intersection_in_a_point_declaration() {
+        let items = complete("sketch demo\n    construction point P=int", Trigger::Typing);
+        assert_eq!(
+            items,
+            [CompletionItem::new("intersection").kind(ItemKind::Keyword)]
+        );
+        let items = complete("sketch demo\n    point int", Trigger::Typing);
+        assert!(items.iter().all(|item| item.label != "intersection"));
+        let line = "    point P = intersection(Edge, Arc.support)";
+        let start = line.find("intersection").unwrap();
+        assert!(
+            hover_at(line, Pos::new(0, start))
+                .unwrap()
+                .text
+                .contains("both operands")
+        );
     }
 
     #[test]

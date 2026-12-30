@@ -109,6 +109,7 @@ fn parse_sketch(
     let mut pending_lines = Vec::new();
     let mut pending_arcs = Vec::new();
     let mut pending_constraints = Vec::new();
+    let mut intersection_references = Vec::new();
     let mut pending_dimensions = Vec::new();
     let mut pending_drafting = Vec::new();
     let mut pending_hatches = Vec::new();
@@ -213,6 +214,53 @@ fn parse_sketch(
                     line: line - 1,
                     bytes: indent + span.start..indent + span.end,
                 })
+        };
+        let tokens = match tokens {
+            [
+                Word(K::Point),
+                name,
+                Punct(S::Equal),
+                Word(K::Intersection),
+                Punct(S::Open),
+                first,
+                Punct(S::Comma),
+                second,
+                Punct(S::Close),
+            ] => {
+                if pending_constraints.len() + 2 > MAX_CONSTRAINTS {
+                    return Err(diagnostic(
+                        "sketch_limit",
+                        Some(line),
+                        "an intersection counts as two constraints toward the limit of 192",
+                    ));
+                }
+                for (index, operand) in [(5, first), (7, second)] {
+                    pending_constraints.push((
+                        line,
+                        PendingConstraint::Statement(vec![Word(K::On), *name, *operand]),
+                    ));
+                    let operand_name = operand.text();
+                    let entity_name = syntax::Property::split(operand_name)
+                        .map_or(operand_name, |(name, _)| name);
+                    if let Some(span) = token_spans.get(index + usize::from(construction)) {
+                        intersection_references.push((
+                            entity_name,
+                            SourceSpan {
+                                line: line - 1,
+                                bytes: indent + span.start..indent + span.end,
+                            },
+                        ));
+                    }
+                }
+                &tokens[..2]
+            }
+            [Word(K::Point), _, Punct(S::Equal), ..] => {
+                return Err(syntax(
+                    line,
+                    "expected 'point NAME = intersection(FIRST, SECOND)'",
+                ));
+            }
+            _ => tokens,
         };
         match tokens {
             [Word(K::Constrain)] if !construction => {
@@ -589,6 +637,11 @@ fn parse_sketch(
         sketch.drafting_annotations.push(annotation);
     }
     if let (Some(map), Some(lines)) = (source_map, source_lines) {
+        for (name, span) in intersection_references {
+            if let Some(&entity) = entities.get(name) {
+                map.reference(entity, span);
+            }
+        }
         if sketch.constraints.len() == MAX_CONSTRAINTS {
             map.constraint_insertion = None;
         } else {

@@ -158,6 +158,14 @@ always denotes `(0, 0)`.
 | `symmetric AB CD about x_axis reversed` | Mirror one segment onto the other. The default matches start to start and end to end. `reversed` exchanges the second segment's endpoints. Segment symmetry also accepts `around M`. |
 | `symmetric Cap Other about x_axis` | Mirror two arcs, including their centers. A mirror flips their directions. Central symmetry with `around M` preserves their directions. Adding `reversed` exchanges the second arc's endpoints and flips the required direction. |
 
+Declare `point P = intersection(Edge, Cap)` to place a new point on both
+operands. This adds the same hard constraints as `on P Edge` and `on P Cap`.
+Operands can refer forward and use the same bounded geometry and axes as
+`on`. Use `.support` on either operand to select a line extension or an
+arc's full circle. Multiple crossings can yield separate solution branches.
+Use `construction point` to hide the point by default.
+[Trim with guides](../examples/trim-with-guides.geom)
+
 ### Dimensions and angles
 
 Lengths and distances use sketch units. Projection follows the named line

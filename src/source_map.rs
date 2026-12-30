@@ -217,14 +217,27 @@ impl SourceMap {
         let text = lines[line - 1].split('#').next().unwrap_or_default();
         let statement = span(line);
         self.map_point_position(relation, &statement, text, soft);
-        self.constraints.push(ConstraintSource::new(
+        let constraint = ConstraintSource::new(
             relation,
             statement,
             members.into_iter().map(span).collect(),
             soft,
             text,
             names,
-        ));
+        );
+        // A point declared at an intersection lowers to two incidence
+        // relations. The editor selects their shared source statement.
+        if let Some(previous) = self.constraints.last_mut()
+            && previous.statement == constraint.statement
+        {
+            for entity in constraint.entities {
+                if !previous.entities.contains(&entity) {
+                    previous.entities.push(entity);
+                }
+            }
+        } else {
+            self.constraints.push(constraint);
+        }
     }
 
     fn map_point_position(
