@@ -43,6 +43,7 @@ pub(super) struct View {
     zoom: f32,
     pan: Vec2,
     pub(super) grid: GridMode,
+    pub(super) grid_opacity: u8,
     pub(super) constraints: Overlay,
 }
 
@@ -52,6 +53,7 @@ impl Default for View {
             zoom: 1.0,
             pan: Vec2::ZERO,
             grid: GridMode::default(),
+            grid_opacity: 50,
             constraints: Overlay::default(),
         }
     }
@@ -104,7 +106,14 @@ impl View {
         let drawing = painter.with_clip_rect(rect.shrink(frame.stroke.width));
         if let Some(geometry) = geometry {
             let transform = Transform::fit(rect, geometry, self.zoom, self.pan);
-            let spacing = draw_grid(&drawing, rect, &transform, &tokens, self.grid);
+            let spacing = draw_grid(
+                &drawing,
+                rect,
+                &transform,
+                &tokens,
+                self.grid,
+                self.grid_opacity,
+            );
             draw_geometry(&drawing, geometry, &transform, &tokens);
             let (dimensions, hidden_dimensions) =
                 dimension_layout(&drawing, geometry, &transform, &tokens);
@@ -306,6 +315,7 @@ fn draw_grid(
     transform: &Transform,
     tokens: &Tokens,
     mode: GridMode,
+    opacity: u8,
 ) -> Option<f64> {
     if mode == GridMode::Off {
         return None;
@@ -323,23 +333,25 @@ fn draw_grid(
         return None;
     }
     let background = tokens.surface.sunken;
-    let grid = background.lerp_to_gamma(tokens.border.strong, 0.36);
-    let major = background.lerp_to_gamma(tokens.border.strong, 0.72);
-    for (step, color, radius) in [(step_px, grid, 1.25), (step_px * 5.0, major, 1.75)] {
-        let columns = grid_positions(rect.x_range(), origin.x, step);
-        let rows = grid_positions(rect.y_range(), origin.y, step);
-        if mode == GridMode::Lines {
-            for x in columns {
-                painter.vline(x, rect.y_range(), Stroke::new(1.0, color));
-            }
-            for y in rows {
-                painter.hline(rect.x_range(), y, Stroke::new(1.0, color));
-            }
-        } else {
-            let rows: Vec<_> = rows.collect();
-            for x in columns {
-                for &y in &rows {
-                    painter.circle_filled(Pos2::new(x, y), radius, color);
+    if opacity > 0 {
+        let strength = f32::from(opacity) / 100.0;
+        for (step, blend, radius) in [(step_px, 0.36, 1.25), (step_px * 5.0, 0.72, 1.75)] {
+            let color = background.lerp_to_gamma(tokens.border.strong, blend * strength);
+            let columns = grid_positions(rect.x_range(), origin.x, step);
+            let rows = grid_positions(rect.y_range(), origin.y, step);
+            if mode == GridMode::Lines {
+                for x in columns {
+                    painter.vline(x, rect.y_range(), Stroke::new(1.0, color));
+                }
+                for y in rows {
+                    painter.hline(rect.x_range(), y, Stroke::new(1.0, color));
+                }
+            } else {
+                let rows: Vec<_> = rows.collect();
+                for x in columns {
+                    for &y in &rows {
+                        painter.circle_filled(Pos2::new(x, y), radius, color);
+                    }
                 }
             }
         }
@@ -370,7 +382,7 @@ fn draw_grid(
             tokens.radius.widget,
         );
     }
-    Some(spacing)
+    (opacity > 0).then_some(spacing)
 }
 
 fn draw_geometry(painter: &Painter, geometry: &Geometry, transform: &Transform, tokens: &Tokens) {
@@ -779,31 +791,47 @@ mod tests {
             world_center: Position { x: 0.0, y: 0.0 },
             scale: 10.0,
         };
-        let render = |mode, transform: &Transform| {
+        let render = |mode, opacity, transform: &Transform| {
             let mut spacing = None;
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-                spacing = draw_grid(ui.painter(), rect, transform, &Tokens::of(ui.ctx()), mode);
+                spacing = draw_grid(
+                    ui.painter(),
+                    rect,
+                    transform,
+                    &Tokens::of(ui.ctx()),
+                    mode,
+                    opacity,
+                );
             });
             output.textures_delta.clear();
             (spacing, output.shapes)
         };
 
-        let (spacing, lines) = render(GridMode::Lines, &transform);
+        let opacity = View::default().grid_opacity;
+        assert_eq!(opacity, 50);
+        let (spacing, lines) = render(GridMode::Lines, opacity, &transform);
         assert_eq!(spacing, Some(5.0));
+        let tokens = Tokens::of(&ctx);
+        let subdued = tokens
+            .surface
+            .sunken
+            .lerp_to_gamma(tokens.border.strong, 0.18);
         assert!(lines.iter().any(|shape| matches!(
             shape.shape,
-            egui::Shape::LineSegment { points: [a, b], .. } if a.x == 45.0 && b.x == 45.0
+            egui::Shape::LineSegment { points: [a, b], stroke }
+                if a.x == 45.0 && b.x == 45.0 && stroke.color == subdued
         )));
         assert!(lines.iter().any(|shape| matches!(
             shape.shape,
             egui::Shape::LineSegment { points: [a, b], .. } if a.y == 47.0 && b.y == 47.0
         )));
 
-        let (spacing, points) = render(GridMode::Points, &transform);
+        let (spacing, points) = render(GridMode::Points, opacity, &transform);
         assert_eq!(spacing, Some(5.0));
         assert!(points.iter().any(|shape| matches!(
             &shape.shape,
-            egui::Shape::Circle(circle) if circle.center == Pos2::new(45.0, 47.0)
+            egui::Shape::Circle(circle)
+                if circle.center == Pos2::new(45.0, 47.0) && circle.fill == subdued
         )));
         assert!(
             !points
@@ -815,23 +843,33 @@ mod tests {
             screen_center: rect.center(),
             ..transform
         };
-        let (spacing, hidden) = render(GridMode::Off, &centered);
+        let (spacing, axes) = render(GridMode::Lines, 0, &centered);
+        assert_eq!(spacing, None);
+        assert_eq!(
+            axes.iter()
+                .filter(|shape| matches!(shape.shape, egui::Shape::LineSegment { .. }))
+                .count(),
+            2,
+        );
+        let (spacing, hidden) = render(GridMode::Off, opacity, &centered);
         assert_eq!(spacing, None);
         assert!(hidden.is_empty());
     }
 
     #[test]
-    fn fit_resets_the_transform_and_preserves_grid_mode() {
+    fn fit_resets_the_transform_and_preserves_grid_settings() {
         let mut view = View {
             zoom: 2.0,
             pan: Vec2::new(20.0, 30.0),
             grid: GridMode::Points,
+            grid_opacity: 35,
             constraints: Overlay::default(),
         };
         view.fit();
         assert_eq!(view.zoom_percent(), 100);
         assert_eq!(view.pan, Vec2::ZERO);
         assert!(view.grid == GridMode::Points);
+        assert_eq!(view.grid_opacity, 35);
     }
 
     const SHAPES: &str = "sketch selection

@@ -222,12 +222,16 @@ impl Editor {
             canvas::GridMode::Points => Icon::GridPoints,
             canvas::GridMode::Off => Icon::GridOff,
         };
-        grid.menu(
+        let grid_button = grid.button(
             ui,
             tokens,
             &format!("Grid: {}", self.view.grid.label()),
+            true,
             false,
-            |ui| {
+        );
+        egui::Popup::menu(&grid_button)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
                 for mode in canvas::GridMode::ALL {
                     if ui
                         .selectable_value(&mut self.view.grid, mode, mode.label())
@@ -236,8 +240,13 @@ impl Editor {
                         ui.close();
                     }
                 }
-            },
-        );
+                ui.separator();
+                ui.add_enabled_ui(self.view.grid != canvas::GridMode::Off, |ui| {
+                    let label = ui.label("Grid opacity");
+                    ui.add(egui::Slider::new(&mut self.view.grid_opacity, 0..=100).suffix("%"))
+                        .labelled_by(label.id);
+                });
+            });
         let constraints = Self::source_map_at(self.preview.as_ref(), self.source.version())
             .map_or(&[][..], geomera::SourceMap::constraints);
         self.view.constraints.menu(ui, tokens, constraints);

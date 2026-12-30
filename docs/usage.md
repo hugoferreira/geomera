@@ -95,7 +95,9 @@ an example. Hover over a gutter marker or open **Diagnostics** in the status
 bar to see solver messages.
 
 Use **Grid** in the top toolbar to show **Lines**, **Points**, or **Off**.
-The grid is anchored at the sketch origin. **Off** hides the grid and axes while
+**Grid opacity** starts at 50% and applies to lines and points for the current
+editor session. At 0%, only the axes remain. The grid is anchored at the sketch
+origin. **Off** hides the grid and axes while
 keeping the pointer coordinates visible. Drag to pan, scroll to zoom around
 the pointer, or use the zoom controls and **Fit sketch to view**. A branch selector appears
 when alternatives are available. Use **Copy source or preview** in the top toolbar to copy
