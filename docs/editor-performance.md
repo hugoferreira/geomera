@@ -201,3 +201,27 @@ Over one five-second bracket idle comparison, cumulative CPU time increased by
 Both displayed 0.0% CPU. Pending solves now wake the UI on completion or failure
 without a repeating status animation. Native memory samples varied between runs,
 so they did not establish an overall footprint reduction.
+
+## Coupled conic and spline edits
+
+A release-mode probe on ARM64 macOS alternated edits to a sketch with 22 hard
+constraint statements, four closed profiles, and five conic or spline
+declarations plus an ellipse guide. The ellipse trim shares its axis tips
+with two lines and has a signed sweep. The rational spline has a bounded trim
+with three constrained parameter points. Independent parabolic and
+hyperbolic sections also have constrained endpoints and hatching.
+
+Timings are medians of five runs of 40 edits, after warming the preview
+session. The full preview column includes parsing, source maps, and mobility.
+The solve column starts after parsing and includes mobility publication.
+The regression tests separately compare the same edits against fresh solves,
+including degrees of freedom, diagnostics, curve samples, profiles, and
+hatching. They verify that unaffected coordinates are retained exactly.
+
+| Edit | Fresh solve | Scoped solve | Fresh preview | Scoped preview |
+| --- | ---: | ---: | ---: | ---: |
+| Ellipse semimajor axis | 40.56 ms | 1.08 ms | 40.61 ms | 1.11 ms |
+| Rational spline weight | 32.75 ms | 24.17 ms | 32.79 ms | 24.21 ms |
+
+`cargo test --release --locked --lib coupled_curve_preview_timings -- --ignored --nocapture`
+runs the probe. The measurements exclude UI scheduling and drawing.

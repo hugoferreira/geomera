@@ -161,12 +161,19 @@ fn same_entity_metadata(a: &Sketch, b: &Sketch) -> bool {
             .iter()
             .zip(&b.arcs)
             .all(|(a, b)| a.declaration == b.declaration && a.style == b.style)
+        && a.curves
+            .iter()
+            .zip(&b.curves)
+            .all(|(a, b)| a.declaration == b.declaration)
 }
 
 fn same_parameter_layout(a: &Sketch, b: &Sketch) -> bool {
     // Geometry indices must retain their roles. Check relation inputs separately.
     same_entity_counts(a, b)
-        && a.curves == b.curves
+        && a.curves
+            .iter()
+            .zip(&b.curves)
+            .all(|(a, b)| a.definition.same_geometry_inputs(&b.definition))
         && a.lines
             .iter()
             .zip(&b.lines)
@@ -214,6 +221,11 @@ fn entity_names(sketch: &Sketch) -> impl Iterator<Item = (&str, SourceEntity)> {
                 .enumerate()
                 .map(|(index, arc)| (arc.declaration.name.as_str(), SourceEntity::Arc(index))),
         )
+        .chain(
+            sketch.curves.iter().enumerate().map(|(index, curve)| {
+                (curve.declaration.name.as_str(), SourceEntity::Curve(index))
+            }),
+        )
 }
 
 fn same_entity_slots(a: &Sketch, b: &Sketch) -> bool {
@@ -224,6 +236,7 @@ fn same_entity_slots(a: &Sketch, b: &Sketch) -> bool {
         || !unchanged_prefix(&a.circles, &b.circles, |circle| &circle.name)
         || !unchanged_prefix(&a.lines, &b.lines, |line| &line.declaration.name)
         || !unchanged_prefix(&a.arcs, &b.arcs, |arc| &arc.declaration.name)
+        || !unchanged_prefix(&a.curves, &b.curves, |curve| &curve.declaration.name)
     {
         return false;
     }
@@ -335,6 +348,13 @@ fn refresh_metadata(
                     .zip(&sketch.arcs)
                     .map(|(old, new)| (old.source_line, new.source_line)),
             )
+            .chain(
+                previous
+                    .curves
+                    .iter()
+                    .zip(&sketch.curves)
+                    .map(|(old, new)| (old.source_line, new.source_line)),
+            )
         {
             // One intersection row can become two explicit incidence rows.
             // Rebuild diagnostics when one old location now has two destinations.
@@ -372,6 +392,7 @@ fn has_solver_line(diagnostic: &Diagnostic) -> bool {
             | "residual"
             | "grid_search"
             | "extension_hit"
+            | "ambiguous_trim"
     ) && diagnostic.line.is_some()
 }
 
@@ -393,6 +414,11 @@ fn refresh_presentation(
                     .arcs
                     .iter()
                     .zip(&sketch.arcs)
+                    .any(|(a, b)| a.declaration.construction != b.declaration.construction)
+                || previous
+                    .curves
+                    .iter()
+                    .zip(&sketch.curves)
                     .any(|(a, b)| a.declaration.construction != b.declaration.construction)
                 || previous
                     .circles
@@ -505,5 +531,9 @@ fn refresh_labels(geometry: &mut Geometry, sketch: &Sketch) {
         solved.name.clone_from(&declared.declaration.name);
         solved.construction = declared.declaration.construction;
         solved.style = declared.style;
+    }
+    for (solved, declared) in geometry.curves.iter_mut().zip(&sketch.curves) {
+        solved.name.clone_from(&declared.declaration.name);
+        solved.construction = declared.declaration.construction;
     }
 }

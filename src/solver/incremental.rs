@@ -11,8 +11,8 @@ struct Layout {
 
 impl Layout {
     fn new(old: &Sketch, new: &Sketch) -> Self {
-        let new_count = new.arc_offset(new.arcs.len());
-        let mut old_to_joint = vec![usize::MAX; old.arc_offset(old.arcs.len())];
+        let new_count = new.parameter_count();
+        let mut old_to_joint = vec![usize::MAX; old.parameter_count()];
         let mut new_to_old = vec![None; new_count];
         let mut bind = |old_start, new_start, count| {
             for offset in 0..count {
@@ -33,6 +33,16 @@ impl Layout {
             new.arc_offset(0),
             old.arcs.len().min(new.arcs.len()),
         );
+        // Ellipse sweep slots follow the order of trimmed ellipses, not the
+        // curve index. Match the owning declaration before mapping the scalar.
+        for (before, after) in old.curves.iter().zip(&new.curves) {
+            if let (Some(a), Some(b)) = (
+                before.definition.sweep_slot(),
+                after.definition.sweep_slot(),
+            ) {
+                bind(old.curve_sweep_offset(a), new.curve_sweep_offset(b), 1);
+            }
+        }
         // Keep deleted indices in the union so old dependencies through a
         // removed entity can still invalidate its surviving neighbors.
         let mut joint_count = new_count;
@@ -196,6 +206,28 @@ fn affected_parameters(
             mark(&[sketch.arc_offset(index)]);
         }
     }
+    // Spline weights, knots and operand order can change without changing
+    // either the relation's curve index or its set of scalar dependencies.
+    for i in 0..old.sketch.curves.len().max(sketch.curves.len()) {
+        let before = old.sketch.curves.get(i);
+        let after = sketch.curves.get(i);
+        if before
+            .zip(after)
+            .is_some_and(|(a, b)| a.definition.same_geometry_inputs(&b.definition))
+        {
+            continue;
+        }
+        if before.is_some() {
+            let parameters: SmallVec<[usize; 8]> = planar::curves::parameters(old.sketch, i)
+                .into_iter()
+                .map(old_parameter)
+                .collect();
+            mark(&parameters);
+        }
+        if after.is_some() {
+            mark(&planar::curves::parameters(sketch, i));
+        }
+    }
     (0..count)
         .map(|parameter| roots[sets.root(parameter)])
         .collect()
@@ -222,11 +254,6 @@ pub(super) fn refine(
     previous_rank: &RankCache,
     cancelled: &impl Fn() -> bool,
 ) -> Option<Refined> {
-    // Curve parameters need stable layout identities before numerical
-    // refinement can be scoped. The fresh solver uses the complete graph.
-    if !previous.curves.is_empty() || !sketch.curves.is_empty() {
-        return None;
-    }
     if cancelled() || !report.status.is_feasible() {
         return None;
     }
@@ -1289,3 +1316,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod curve_tests;

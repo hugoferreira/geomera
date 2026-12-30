@@ -15,6 +15,56 @@ pub(crate) fn ellipse_tips(sketch: &Sketch, curve: usize) -> Option<[usize; 3]> 
     }
 }
 
+/// Include the geometry read by validity checks as well as equality rows.
+pub(crate) fn parameters(sketch: &Sketch, index: usize) -> Vec<usize> {
+    let definition = &sketch.curves[index].definition;
+    let mut points = match *definition {
+        CurveDefinition::Ellipse {
+            center,
+            major,
+            minor,
+        } => vec![center, major, minor],
+        CurveDefinition::EllipseTrim {
+            guide, start, end, ..
+        } => {
+            let [center, major, minor] = ellipse_tips(sketch, guide).expect("ellipse trim");
+            vec![center, major, minor, start, end]
+        }
+        CurveDefinition::Parabola {
+            vertex,
+            focus,
+            start,
+            end,
+        } => vec![vertex, focus, start, end],
+        CurveDefinition::Hyperbola {
+            center,
+            vertex,
+            conjugate,
+            start,
+            end,
+        } => {
+            vec![center, vertex, conjugate, start, end]
+        }
+        CurveDefinition::Spline { ref controls, .. } => controls.clone(),
+        CurveDefinition::SplineTrim { start, end, .. } => {
+            let mut points = spline_source(sketch, index).controls.to_vec();
+            points.extend([start, end]);
+            points
+        }
+    };
+    points.sort_unstable();
+    points.dedup();
+    points
+        .into_iter()
+        .flat_map(|point| [2 * point, 2 * point + 1])
+        .chain(
+            definition
+                .sweep_slot()
+                .map(|slot| sketch.curve_sweep_offset(slot)),
+        )
+        .collect()
+}
+
 struct SplineSource<'a> {
     degree: usize,
     controls: &'a [usize],

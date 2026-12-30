@@ -73,6 +73,26 @@ impl CurveDefinition {
         }
     }
 
+    pub(crate) fn same_geometry_inputs(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::EllipseTrim {
+                    guide: a,
+                    start: p,
+                    end: q,
+                    ..
+                },
+                Self::EllipseTrim {
+                    guide: b,
+                    start: r,
+                    end: s,
+                    ..
+                },
+            ) => (a, p, q) == (b, r, s),
+            _ => self == other,
+        }
+    }
+
     pub(crate) fn is_spline(&self) -> bool {
         matches!(self, Self::Spline { .. } | Self::SplineTrim { .. })
     }

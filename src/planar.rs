@@ -545,6 +545,9 @@ impl Planar {
     }
 
     pub(super) fn parameters(&self, sketch: &Sketch) -> Vec<usize> {
+        if let Self::IntrinsicCurve(index) = *self {
+            return curves::parameters(sketch, index);
+        }
         // Every operand is read through this accessor, including those in inactive bounds.
         let parameters = RefCell::new(Vec::new());
         self.residual(&Evaluation {

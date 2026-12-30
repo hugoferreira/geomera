@@ -6,7 +6,8 @@ Proposed.
 
 Implemented in preview sessions for source metadata, presentation changes,
 dependency-scoped continuous solving, scoped search for new grid assignments,
-and reuse of component rank and mobility. Scoped solves reuse profiles and
+and reuse of component rank and mobility. Conics and splines participate in
+dependency-scoped solving. Scoped solves reuse profiles and
 hatch resolution when the boundary inputs agree. Finer invalidation within
 changed boundaries remains pending.
 
@@ -70,6 +71,12 @@ reference. A compact solve varies only the affected parameters and carries
 forward the other coordinates in sketch units. The same path handles
 point assignments, line and arc dimensions, constraints between entities,
 and entity additions and removals when surviving slots can be matched safely.
+
+Track ellipse sweep slots by their owning curve declaration. Include
+conic frame points, bounded endpoints, spline controls, and trim guides
+in the intrinsic curve dependencies. A change to spline weights, knots,
+degree, or control order invalidates those dependencies even when the
+authored point names and relation operands are unchanged.
 
 Keep cached coordinates in sketch units. Today the solver uses a sketch-wide
 normalization scale and scores candidates across the whole sketch. A scale
@@ -178,3 +185,6 @@ shifts a snapped circle's parameter offsets, cancellation, and both scoped
 search and fallback for grid edits and relations that connect or separate
 components. The [coupled grid measurements](../editor-performance.md#searching-for-new-grid-sites)
 compare full preview updates with several interacting constraints per assembly.
+
+The [coupled curve measurements](../editor-performance.md#coupled-conic-and-spline-edits)
+compare scoped and fresh solves on a mixed conic and spline sketch.
