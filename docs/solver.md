@@ -15,10 +15,11 @@ least squares with local finite differences and up to eight deterministic
 initial configurations. A candidate must pass each hard constraint within
 a normalized residual of `1e-9`. Parallel and perpendicular residuals use
 normalized directions. Zero-length lines and zero-radius circles are rejected.
-An arc adds an intrinsic hard equality for the distances from both endpoints
-to the center. Its three points must occupy distinct positions. Bounded arc
-incidence and contact also check that the relevant direction falls within the
-chosen sweep.
+An arc adds a sweep parameter and intrinsic hard equalities for the radius
+at both endpoints and the turn between them. Its three points must occupy
+distinct positions. Search seeds include both sweep directions when the source
+leaves the direction open. Bounded arc incidence and contact also check that
+the relevant direction falls within the chosen sweep.
 
 For soft constraints, the solver tries progressively smaller preference weights,
 then repairs the candidate against hard constraints. It ranks feasible candidates

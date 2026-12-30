@@ -37,10 +37,10 @@ Use `construction` on any entity declaration to mark it as construction
 geometry. For example, `construction line Diagonal = A --- C` combines
 construction visibility with an explicit dashed line style.
 
-An arc turns counterclockwise from `A` to `B` about `O`. Add `clockwise`
-after the center name to take the other sweep. Both endpoints stay the same
-distance from the center. The endpoints must have distinct positions. Use a
-circle for a full turn. As with a line, `---` gives the arc a dashed stroke.
+An arc runs from `A` to `B` about `O`. Both endpoints stay the same distance
+from the center and must have distinct positions. The constraints determine
+the sweep. Use `Cap.sweep = 90` to drive a clockwise quarter turn, or a circle
+for a full turn. As with a line, `---` gives the arc a dashed stroke.
 See the [rounded slot](../examples/rounded-slot.geom) for a closed profile
 made from arcs and lines.
 
@@ -89,7 +89,8 @@ name has not been declared. `A = origin` always fixes `A` at `(0, 0)`.
 Lengths and distances use sketch units. Projection follows the named line
 from start to end, or the positive direction of `x_axis` or `y_axis`.
 A declared name takes precedence over a built-in axis name. Angles are
-counterclockwise in degrees, from the first direction to the second.
+in degrees, clockwise when positive and counterclockwise when negative.
+They run from the first direction to the second.
 With one direction, the first direction is the sketch's positive X axis.
 
 | Entry | Effect |
@@ -100,7 +101,7 @@ With one direction, the first direction is the sketch's positive X axis.
 | `length AB = length CD` | Set two lengths equal. The same comparison works for distances, radii, and diameters. |
 | `length AB = 2 * length CD` or `length AB = length CD + 5` | Compare one measurement with a scaled or offset measurement. Put spaces around `*`, `+`, and `-`. The multiplier has no units. |
 | `H.radius = 5` or `H.radius = Cap.radius` | Set a radius or relate circle and arc radii. The `.diameter` property uses the same comparison form. |
-| `Cap.sweep = -90` | Set a clockwise arc's sweep to 90 degrees. Use positive degrees for a counterclockwise arc. The magnitude is strictly between 0 and 360 degrees. |
+| `Cap.sweep = 90` or `Cap.sweep = -90` | Drive a clockwise or counterclockwise quarter turn. The sign selects the direction and the magnitude must be strictly between 0 and 360 degrees. |
 | `length Cap = 2 * length AB` | Compare the length along the curved arc with a segment or another arc. Use `distance Cap.start Cap.end` to measure the chord. |
 | `angle AB = 30` or `angle AB CD = -45` | Set the bearing or angle between directions. Use 0° for the same heading and 180° for opposite headings. |
 | `angle AB CD = angle EF GH` | Require two directed angles to agree. |
@@ -109,7 +110,7 @@ With one direction, the first direction is the sketch's positive X axis.
 
 | Entry | Effect |
 | --- | --- |
-| `angle AB Cap at P = 90` | Put `P` on both entities and set the directed angle between their tangents there. The arc tangent follows its declared sweep. A circle's tangent is counterclockwise. A line refers to its bounded segment. |
+| `angle AB Cap at P = 90` | Put `P` on both entities and set a clockwise quarter turn from the line's direction to the arc tangent at `P`. The arc tangent follows its solved sweep. A circle's tangent is counterclockwise. A line refers to its bounded segment. |
 | `tangent AB H` | Make a circle tangent to a line segment on either side. |
 | `tangent AB H left at P` | Require the circle center on the left of AB and name the contact point. `right` selects the opposite side. Both qualifiers are optional. |
 | `tangent AB.support H` | Allow contact anywhere on the supporting line. |
@@ -136,7 +137,7 @@ Use `fix AB = (0, 0) -- (5, 0)` to fix both endpoints in declaration order,
 or `fix H = (2, 3) radius 1` to fix a circle's center and radius. A point
 already accepts `A = (0, 0)`.
 Use `fix Cap = (4, 0) -- (0, 4) around (0, 0)` to fix an arc's two endpoints
-and center. Its direction comes from the declaration.
+and center. Set the sweep if the profile needs a specific turn between them.
 
 Use a `rigid` block inside `constrain` to describe a shape in its own
 reference pose. The group moves and rotates as one shape, preserving point
@@ -152,11 +153,11 @@ radius or diameter. For an arc, give its start, end, and center references.
             H.center = (10, 5)
             H.radius = 2
         A = origin
-        angle AB = 30
+        angle AB = -30
 ```
 
 The assignments inside `rigid` describe only the reference pose. `A = origin`
-and `angle AB = 30` outside the block place it on the sketch plane.
+and `angle AB = -30` outside the block place it on the sketch plane.
 See the complete [rigid bracket example](../examples/rigid-bracket.geom).
 
 ## Soft constraints

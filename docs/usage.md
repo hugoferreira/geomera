@@ -44,7 +44,10 @@ refer to entries by index. Branch zero selects the preferred geometry.
 Positive indices select from the alternatives in report order.
 
 An arc records the point indices `start`, `end`, and `center`. A solved arc
-also records `radius` in sketch units and signed `sweep` in radians.
+also records `radius` in sketch units and signed `sweep` in y-up radians.
+Numeric angle and sweep operands in the typed IR use y-up degrees.
+Both export forms use positive values for counterclockwise turns. The arc
+declaration leaves direction to the constraints and the solved sweep.
 Profiles that include arcs use a boundary with `kind: "path"` and an ordered
 `edges` array. Each edge refers to a line or arc by index and records whether
 traversal reverses its declared direction. Sketches without arcs omit the

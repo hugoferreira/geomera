@@ -37,7 +37,6 @@ struct PendingLine<'a> {
 struct PendingArc<'a> {
     chord: PendingLine<'a>,
     center: &'a str,
-    direction: ArcDirection,
 }
 
 enum PendingConstraint<'a> {
@@ -151,8 +150,8 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
                         }
                         continue;
                     }
-                    if 2 * sketch.points.len()
-                        + 3 * sketch.circles.len()
+                    if sketch.circle_offset(sketch.circles.len())
+                        + pending_arcs.len()
                         + if is_point { 2 } else { 3 }
                         > MAX_PARAMETERS
                     {
@@ -213,13 +212,25 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
                 end,
                 Word(K::Around),
                 center,
-                direction @ ..,
+                extra @ ..,
             ] => {
-                let direction = match direction {
-                    [] => ArcDirection::Counterclockwise,
-                    [Word(K::Clockwise)] => ArcDirection::Clockwise,
-                    _ => return Err(syntax(line, "expected optional 'clockwise'")),
-                };
+                if !extra.is_empty() {
+                    return Err(syntax(
+                        line,
+                        format!(
+                            "set the arc direction with '{}.sweep' in constrain",
+                            name.text()
+                        ),
+                    ));
+                }
+                if sketch.circle_offset(sketch.circles.len()) + pending_arcs.len() >= MAX_PARAMETERS
+                {
+                    return Err(diagnostic(
+                        "sketch_limit",
+                        Some(line),
+                        "at most 96 geometric parameters are supported",
+                    ));
+                }
                 declare(
                     &mut entities,
                     name.text(),
@@ -238,7 +249,6 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
                         style: stroke_style(*operator),
                     },
                     center: center.text(),
-                    direction,
                 });
             }
             _ => {
@@ -269,12 +279,7 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
             style,
         });
     }
-    for PendingArc {
-        chord,
-        center,
-        direction,
-    } in pending_arcs
-    {
+    for PendingArc { chord, center } in pending_arcs {
         let start = point(&entities, chord.start, chord.line)?;
         let end = point(&entities, chord.end, chord.line)?;
         let center = point(&entities, center, chord.line)?;
@@ -290,7 +295,6 @@ pub fn parse(source: &str) -> Result<Sketch, Diagnostic> {
             start,
             end,
             center,
-            direction,
             style: chord.style,
         });
     }

@@ -182,7 +182,7 @@ fn bearings_are_directed_and_circle_dimensions_can_be_shared() {
         A=origin
         B=(1,0)
         C=(0,4)
-        angle AB CD=-120
+        angle AB CD=120
         length CD=2
         H.center=A
         J.center=C
@@ -224,6 +224,26 @@ fn radius_and_diameter_conflicts_use_the_same_dimension() {
         "sketch radii\n    circle H\n    constrain\n        H.radius=4\n        H.diameter=6\n",
     );
     assert_eq!(report.status, SolveStatus::Inconsistent);
+}
+
+#[test]
+fn positive_contact_angle_turns_clockwise() {
+    let source = r"sketch contact_angle
+    point A, B, P
+    line Edge = A -- B
+    circle H
+    constrain
+        fix Edge = (-2, 0) -- (2, 0)
+        fix H = (1, 0) radius 1
+        P = origin
+        angle Edge H at P = 90
+";
+    assert!(solve_body(source).status.is_feasible());
+    assert!(
+        !solve_body(&source.replace("= 90", "= -90"))
+            .status
+            .is_feasible()
+    );
 }
 
 #[test]
@@ -442,7 +462,7 @@ fn fixed_entities_can_share_a_contact_constraint() {
 #[test]
 fn rigid_group_rotates_without_distorting_or_reflecting_the_shape() {
     let source = include_str!("../examples/rigid-bracket.geom");
-    let floating = source.replace("        A = origin\n        angle AB = 30\n", "");
+    let floating = source.replace("        A = origin\n        angle AB = -30\n", "");
     assert_eq!(solve_body(&floating).degrees_of_freedom, Some(3));
     let moved = source.replace("A = origin", "A = (3, -2)");
     let report = solve_body(&moved);

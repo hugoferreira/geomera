@@ -22,11 +22,11 @@ fn signed_sweep_radius_and_midpoint_infer_a_major_arc() {
         "sketch major
   construction point O
   point A, B, M
-  construction arc Major = A --- B around O clockwise
+  construction arc Major = A --- B around O
   constrain
     O = origin
     A = (4, 0)
-    Major.sweep = -270
+    Major.sweep = 270
     Major.diameter = 8
     M = midpoint(Major)",
     );
@@ -41,6 +41,32 @@ fn signed_sweep_radius_and_midpoint_infer_a_major_arc() {
     close(geometry.points[3].position.y, -8.0_f64.sqrt());
 }
 
+#[test]
+fn unconstrained_direction_can_offer_both_arc_sweeps() {
+    let source = "sketch two_sweeps
+  point A, B, O
+  arc Cap = A -- B around O
+  constrain
+    fix Cap = (4, 0) -- (0, 4) around (0, 0)";
+    let report = solve_source(source);
+    assert_eq!(report.status, SolveStatus::Solved, "{report:?}");
+    let sweeps: Vec<_> = report
+        .geometry
+        .iter()
+        .chain(&report.alternatives)
+        .map(|geometry| geometry.arcs[0].sweep)
+        .collect();
+    assert_eq!(sweeps.len(), 2);
+    assert!(sweeps.iter().any(|sweep| (sweep - FRAC_PI_2).abs() < 1e-6));
+    assert!(
+        sweeps
+            .iter()
+            .any(|sweep| (sweep + 3.0 * FRAC_PI_2).abs() < 1e-6)
+    );
+    let legacy = source.replace("around O", "around O clockwise");
+    assert!(parse(&legacy).unwrap_err().message.contains("Cap.sweep"));
+}
+
 #[rstest]
 #[case::small(1e-6)]
 #[case::centimeter(0.01)]
@@ -53,7 +79,7 @@ fn fixed_radial_coordinates_supply_scale_without_a_radius_dimension(#[case] radi
   constrain
     O = origin
     A = ({radius}, 0)
-    Cap.sweep = 90",
+    Cap.sweep = -90",
     );
     let report = solve_source(&source);
     assert_eq!(report.status, SolveStatus::Solved, "{report:?}");
@@ -69,7 +95,7 @@ fn arc_lengths_compare_with_lines_and_arcs_and_chords_use_endpoints() {
         "sketch measures
   point A, B, O, C, D, Q, S, T
   arc First = A -- B around O
-  arc Second = C -- D around Q clockwise
+  arc Second = C -- D around Q
   line Reference = S -- T
   circle H
   constrain
@@ -80,7 +106,8 @@ fn arc_lengths_compare_with_lines_and_arcs_and_chords_use_endpoints() {
     S = (0, 20)
     T = (4, 20)
     H.center = (20, 0)
-    First.sweep = 90
+    First.sweep = -90
+    Second.sweep = 180
     H.radius = First.radius
     Second.radius = H.radius
     length First = 1.5707963267948966 * length Reference
@@ -100,6 +127,7 @@ fn arc_incidence_distinguishes_a_bounded_arc_from_its_support() {
   arc Cap = A -- B around O
   constrain
     fix Cap = (4, 0) -- (0, 4) around (0, 0)
+    Cap.sweep = -90
     P = (-4, 0)
 ";
     assert!(
@@ -135,12 +163,7 @@ fn tangency_and_contact_angle_use_the_sweep_at_named_points() {
     tangent Cap H external at P
 ";
     assert!(solve_source(setup).status.is_feasible());
-    let clockwise = setup.replace(
-        "around O
-",
-        "around O clockwise
-",
-    );
+    let clockwise = format!("{setup}    Cap.sweep = 180");
     assert!(solve_source(&clockwise).geometry.is_none());
 
     let setup = "sketch internal
@@ -162,7 +185,7 @@ fn arc_symmetry_concentricity_and_clearance_use_selected_branches() {
     let setup = "sketch mirror
   point A, B, O, C, D, Q, U, V
   arc Upper = A -- B around O
-  arc Lower = C -- D around Q clockwise
+  arc Lower = C -- D around Q
   line Baseline = U -- V
   circle Inner
   constrain
@@ -184,8 +207,8 @@ fn arc_symmetry_concentricity_and_clearance_use_selected_branches() {
     );
     let supported = format!("{setup}    gap Baseline Lower.support right = 2");
     assert!(solve_source(&supported).status.is_feasible());
-    let incompatible = setup.replace("around Q clockwise", "around Q");
-    assert_eq!(parse(&incompatible).unwrap_err().line, Some(12));
+    let incompatible = format!("{setup}    Lower.sweep = -180");
+    assert!(!solve_source(&incompatible).status.is_feasible());
 }
 
 #[test]
@@ -197,6 +220,8 @@ fn concentric_gap_requires_a_shared_ray_for_bounded_arcs() {
   constrain
     fix Outer = (4, 0) -- (0, 4) around (0, 0)
     fix Inner = (-2, 0) -- (0, -2) around (0, 0)
+    Outer.sweep = -90
+    Inner.sweep = -90
 ";
     let blocked = format!("{setup}    gap Outer Inner internal = 2");
     assert!(solve_source(&blocked).geometry.is_none());
@@ -241,6 +266,7 @@ fn tangency_extends_only_the_operands_marked_support() {
   constrain
     fix Base = (1, -2) -- (3, -2)
     fix Cap = (2, 0) -- (0, 2) around (0, 0)
+    Cap.sweep = -90
 ";
     for relation in ["tangent Base.support Cap", "tangent Base Cap.support"] {
         assert!(
@@ -320,7 +346,7 @@ fn invalid_arc_operands_and_proven_geometric_contradictions_are_diagnostic() {
 ";
     for relation in [
         "Cap.sweep = 0",
-        "Cap.sweep = -90",
+        "Cap.sweep = -360",
         "Cap.sweep = 360",
         "Cap.radius = -2",
         "A = midpoint(B)",

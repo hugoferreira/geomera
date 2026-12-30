@@ -300,6 +300,13 @@ pub(super) enum Planar {
     CollinearPoints(PointRef, PointRef, PointRef),
     CollinearLines(usize, usize),
     Symmetric(Vec<(PointRef, PointRef)>, Symmetry),
+    ArcSymmetric {
+        pairs: [(PointRef, PointRef); 3],
+        symmetry: Symmetry,
+        first: usize,
+        second: usize,
+        flips_direction: bool,
+    },
     Measure(Measure, MeasureTarget),
     Angle(Angle, AngleTarget),
     ContactAngle(Locus, Locus, PointRef, AngleTarget),
@@ -446,9 +453,10 @@ impl Planar {
             Self::ArcMidpoint(p, index) => pair(point(*p).minus(state.arc(*index).midpoint())),
             Self::CircularArc(index) => {
                 let arc = state.arc(*index);
-                vec![arc.from.norm() - arc.to.norm()]
+                let expected = arc.from.rotated(arc.sweep);
+                vec![arc.from.norm() - arc.to.norm(), expected.angle_to(arc.to)]
             }
-            Self::Sweep(index, degrees) => vec![state.arc(*index).sweep() - degrees.to_radians()],
+            Self::Sweep(index, degrees) => vec![state.sweep(*index) - degrees.to_radians()],
             Self::On(p, locus) => return state.incidence(point(*p), *locus),
             Self::CoordinateDifference(axis, a, b, value) => {
                 let delta = point(*b).minus(point(*a));
@@ -470,21 +478,18 @@ impl Planar {
                     direction.cross(q.minus(start)),
                 ]
             }
-            Self::Symmetric(pairs, symmetry) => {
-                let reflect = |p: Position| match *symmetry {
-                    Symmetry::Central(center) => point(center).scaled(2.0).minus(p),
-                    Symmetry::Mirror(locus) => {
-                        let (start, direction) = state.frame(locus);
-                        let offset = p.minus(start);
-                        start
-                            .plus(direction.scaled(2.0 * offset.dot(direction)))
-                            .minus(offset)
-                    }
-                };
-                pairs
-                    .iter()
-                    .flat_map(|&(a, b)| pair(point(b).minus(reflect(point(a)))))
-                    .collect()
+            Self::Symmetric(pairs, symmetry) => state.symmetry(pairs, *symmetry),
+            Self::ArcSymmetric {
+                pairs,
+                symmetry,
+                first,
+                second,
+                flips_direction,
+            } => {
+                let mut rows = state.symmetry(pairs, *symmetry);
+                let sign = if *flips_direction { -1.0 } else { 1.0 };
+                rows.push(state.sweep(*second) - sign * state.sweep(*first));
+                rows
             }
         };
         Residuals::equalities(equalities)
@@ -502,7 +507,7 @@ struct ArcSample {
     center: Position,
     from: Position,
     to: Position,
-    direction: ArcDirection,
+    sweep: f64,
 }
 
 impl ArcSample {
@@ -510,21 +515,13 @@ impl ArcSample {
         self.from.norm()
     }
 
-    fn sweep(self) -> f64 {
-        self.direction.sign() * self.direction.angle(self.from, self.to)
-    }
-
     fn midpoint(self) -> Position {
-        let (sin, cos) = (self.sweep() / 2.0).sin_cos();
-        self.center.plus(Position::new(
-            self.from.x * cos - self.from.y * sin,
-            self.from.x * sin + self.from.y * cos,
-        ))
+        self.center.plus(self.from.rotated(self.sweep / 2.0))
     }
 
     fn outside(self, radial: Position) -> f64 {
-        let phase = self.direction.angle(self.from, radial);
-        (phase - self.sweep().abs()).min(TAU - phase).max(0.0)
+        let phase = (self.sweep.signum() * self.from.angle_to(radial)).rem_euclid(TAU);
+        (phase - self.sweep.abs()).min(TAU - phase).max(0.0)
     }
 }
 
@@ -595,8 +592,32 @@ impl Evaluation<'_> {
             center,
             from: self.point(PointRef::Point(arc.start)).minus(center),
             to: self.point(PointRef::Point(arc.end)).minus(center),
-            direction: arc.direction,
+            sweep: self.sweep(index),
         }
+    }
+
+    fn sweep(&self, index: usize) -> f64 {
+        (self.read)(self.sketch.arc_offset(index))
+    }
+
+    fn symmetry(&self, pairs: &[(PointRef, PointRef)], symmetry: Symmetry) -> Vec<f64> {
+        let reflect = |point: Position| match symmetry {
+            Symmetry::Central(center) => self.point(center).scaled(2.0).minus(point),
+            Symmetry::Mirror(locus) => {
+                let (start, direction) = self.frame(locus);
+                let offset = point.minus(start);
+                start
+                    .plus(direction.scaled(2.0 * offset.dot(direction)))
+                    .minus(offset)
+            }
+        };
+        pairs
+            .iter()
+            .flat_map(|&(a, b)| {
+                let delta = self.point(b).minus(reflect(self.point(a)));
+                [delta.x, delta.y]
+            })
+            .collect()
     }
 
     fn curve(&self, curve: RoundCurve) -> (Position, f64) {
@@ -658,7 +679,7 @@ impl Evaluation<'_> {
             Measure::Diameter(index) => 2.0 * self.radius(index),
             Measure::ArcLength(index) => {
                 let arc = self.arc(index);
-                arc.radius() * arc.sweep().abs()
+                arc.radius() * arc.sweep.abs()
             }
             Measure::ArcRadius(index) => self.arc(index).radius(),
             Measure::ArcDiameter(index) => 2.0 * self.arc(index).radius(),
@@ -691,7 +712,7 @@ impl Evaluation<'_> {
             Locus::Arc(index) | Locus::SupportingArc(index) => {
                 let arc = self.arc(index);
                 let radial = at.minus(arc.center).unit();
-                Position::new(-radial.y, radial.x).scaled(arc.direction.sign())
+                Position::new(-radial.y, radial.x).scaled(arc.sweep.signum())
             }
             _ => self.frame(locus).1,
         }

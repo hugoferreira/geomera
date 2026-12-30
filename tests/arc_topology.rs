@@ -1,19 +1,20 @@
 use geomera::{Boundary, Geometry, PathEdge, SolveStatus, parse, render_dxf, render_svg, solve};
 use rstest::rstest;
 
-fn sector(direction: &str, hole: (i32, i32)) -> (Geometry, Vec<&'static str>) {
+fn sector(sweep: i32, hole: (i32, i32)) -> (Geometry, Vec<&'static str>) {
     let (x, y) = hole;
     let source = format!(
         "sketch sector
     point A, B
     construction point O
     line Chord = A -- B
-    arc Rim = A --- B around O{direction}
+    arc Rim = A --- B around O
     circle Hole
     constrain
         A = (10, 0)
         B = (0, 10)
         O = origin
+        Rim.sweep = {sweep}
         fix Hole = ({x}, {y}) radius 1
 "
     );
@@ -21,20 +22,25 @@ fn sector(direction: &str, hole: (i32, i32)) -> (Geometry, Vec<&'static str>) {
     assert_eq!(report.status, SolveStatus::Solved);
     (
         report.geometry.unwrap(),
-        report.diagnostics.iter().map(|entry| entry.code).collect(),
+        report
+            .diagnostics
+            .iter()
+            .filter(|entry| entry.code != "redundant")
+            .map(|entry| entry.code)
+            .collect(),
     )
 }
 
 #[rstest]
-#[case::minor("", (6, 6), [0.0, 0.0], "0 0")]
-#[case::major(" clockwise", (0, 0), [-10.0, -10.0], "1 1")]
+#[case::minor(-90, (6, 6), [0.0, 0.0], "0 0")]
+#[case::major(270, (0, 0), [-10.0, -10.0], "1 1")]
 fn two_edge_profiles_nest_holes_on_the_selected_sweep(
-    #[case] direction: &str,
+    #[case] sweep: i32,
     #[case] hole: (i32, i32),
     #[case] minimum: [f64; 2],
     #[case] flags: &str,
 ) {
-    let (geometry, diagnostics) = sector(direction, hole);
+    let (geometry, diagnostics) = sector(sweep, hole);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let [profile] = geometry.profiles.as_slice() else {
         panic!("expected one profile, got {:?}", geometry.profiles);
@@ -72,10 +78,10 @@ fn two_edge_profiles_nest_holes_on_the_selected_sweep(
 
 #[test]
 fn an_outside_circle_touches_only_the_major_arc() {
-    let (major, diagnostics) = sector(" clockwise", (-11, 0));
+    let (major, diagnostics) = sector(270, (-11, 0));
     assert!(major.profiles.is_empty());
     assert!(diagnostics.contains(&"intersecting_profiles"));
-    let (minor, diagnostics) = sector("", (-11, 0));
+    let (minor, diagnostics) = sector(-90, (-11, 0));
     assert_eq!(minor.profiles.len(), 2);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
 }

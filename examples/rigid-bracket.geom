@@ -15,6 +15,6 @@ sketch rigid_bracket
             H.center = (10, 5)
             H.radius = 2
         A = origin
-        angle AB = 30
+        angle AB = -30
     render
         dimensions on

@@ -63,6 +63,15 @@ impl Position {
         self.x * other.y - self.y * other.x
     }
 
+    fn rotated(self, radians: f64) -> Self {
+        let (sin, cos) = radians.sin_cos();
+        Self::new(self.x * cos - self.y * sin, self.x * sin + self.y * cos)
+    }
+
+    fn angle_to(self, other: Self) -> f64 {
+        self.cross(other).atan2(self.dot(other))
+    }
+
     fn dot(self, other: Self) -> f64 {
         self.x * other.x + self.y * other.y
     }
@@ -126,6 +135,10 @@ impl Sketch {
         2 * self.points.len() + 3 * circle
     }
 
+    fn arc_offset(&self, arc: usize) -> usize {
+        self.circle_offset(self.circles.len()) + arc
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -158,29 +171,8 @@ struct Arc {
     start: usize,
     end: usize,
     center: usize,
-    direction: ArcDirection,
     #[serde(skip_serializing_if = "LineStyle::is_default")]
     style: LineStyle,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum ArcDirection {
-    Counterclockwise,
-    Clockwise,
-}
-
-impl ArcDirection {
-    fn sign(self) -> f64 {
-        match self {
-            Self::Counterclockwise => 1.0,
-            Self::Clockwise => -1.0,
-        }
-    }
-
-    fn angle(self, from: Position, to: Position) -> f64 {
-        (self.sign() * from.cross(to).atan2(from.dot(to))).rem_euclid(std::f64::consts::TAU)
-    }
 }
 
 /// Stroke styling for a line or arc, independent of its construction status.

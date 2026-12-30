@@ -7,7 +7,7 @@
 | Constraint graph | Geometric parameters and the constraints that refer to them. | `Graph` in [the solver](../src/solver.rs) |
 | Entity | A declared point, line, circle, or circular arc. A line is the finite segment between two named points. | [Sketch language](language.md#entities) |
 | Circular arc | A bounded portion of a circle between named endpoints, with a named center and a chosen direction. | [Sketch language](language.md#entities) |
-| Sweep | An arc's signed angle from start to end about its center. Counterclockwise is positive in the sketch plane. | [Sketch language](language.md#dimensions-and-angles) |
+| Sweep | An arc's signed angle from start to end about its center. In source, a positive value turns clockwise. | [Sketch language](language.md#dimensions-and-angles) |
 | Chord | The straight segment between an arc's endpoints. | [Sketch language](language.md#dimensions-and-angles) |
 | Line style | The presentation of a line or arc stroke, independent of its constraint, profile, and construction behavior. | `LineStyle` in [the library](../src/lib.rs) |
 | Construction geometry | An entity marked as a reference. It participates in solving and is excluded from profile boundaries. | [Sketch language](language.md#entities) |

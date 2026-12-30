@@ -161,24 +161,22 @@ impl OperandReader<'_> {
                 ))
             }
             (Some(Entity::Arc(a)), Some(Entity::Arc(b))) => {
-                let (a, b) = (&self.sketch.arcs[*a], &self.sketch.arcs[*b]);
+                let (first, second) = (*a, *b);
+                let (a, b) = (&self.sketch.arcs[first], &self.sketch.arcs[second]);
                 let flips_direction = matches!(symmetry, Symmetry::Mirror(_)) != reversed;
-                if (a.direction != b.direction) != flips_direction {
-                    return Err(self.error("arc directions do not match the selected symmetry"));
-                }
                 let (start, end) = if reversed {
                     (b.end, b.start)
                 } else {
                     (b.start, b.end)
                 };
                 let pairs = [(a.start, start), (a.end, end), (a.center, b.center)];
-                Ok(Planar::Symmetric(
-                    pairs
-                        .into_iter()
-                        .map(|(a, b)| (PointRef::Point(a), PointRef::Point(b)))
-                        .collect(),
+                Ok(Planar::ArcSymmetric {
+                    pairs: pairs.map(|(a, b)| (PointRef::Point(a), PointRef::Point(b))),
                     symmetry,
-                ))
+                    first,
+                    second,
+                    flips_direction,
+                })
             }
             _ if reversed => Err(self.error("'reversed' requires two lines or two arcs")),
             _ => Ok(Planar::Symmetric(
@@ -305,7 +303,7 @@ impl OperandReader<'_> {
 
     fn angle_relation(&self, lhs: &[Token<'_>], rhs: &[Token<'_>]) -> Result<Relation, Diagnostic> {
         let target = match rhs {
-            [number] => AngleTarget::Degrees(self.number(number.text())?.rem_euclid(360.0)),
+            [number] => AngleTarget::Degrees((-self.number(number.text())?).rem_euclid(360.0)),
             tokens => AngleTarget::Angle(self.angle(tokens)?),
         };
         let relation = match lhs {
@@ -633,10 +631,7 @@ impl OperandReader<'_> {
                             self.error("the sweep magnitude must be between 0 and 360 degrees")
                         );
                     }
-                    if degrees.signum() != self.sketch.arcs[index].direction.sign() {
-                        return Err(self.error("the sweep sign must match the arc direction"));
-                    }
-                    return Ok(Relation::Planar(Planar::Sweep(index, degrees)));
+                    return Ok(Relation::Planar(Planar::Sweep(index, -degrees)));
                 }
                 _ => {}
             }

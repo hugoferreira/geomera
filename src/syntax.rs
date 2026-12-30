@@ -32,7 +32,6 @@ spellings!(Keyword {
     Line => "line",
     Circle => "circle",
     Arc => "arc",
-    Clockwise => "clockwise",
     Construction => "construction",
     Constrain => "constrain",
     Render => "render",

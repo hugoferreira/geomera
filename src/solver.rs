@@ -1,6 +1,7 @@
 use super::*;
 use planar::PointRef;
 use std::borrow::Cow;
+use std::f64::consts::TAU;
 
 const FEASIBILITY: f64 = 1e-9;
 
@@ -280,15 +281,15 @@ impl<'a> Graph<'a> {
             })
             && (0..self.sketch.circles.len())
                 .all(|index| x[self.sketch.circle_offset(index) + 2] * self.scale > 1e-9)
-            && self.sketch.arcs.iter().all(|arc| {
+            && self.sketch.arcs.iter().enumerate().all(|(index, arc)| {
                 let start = position(x, 2 * arc.start);
                 let end = position(x, 2 * arc.end);
                 let center = position(x, 2 * arc.center);
                 let from = start.minus(center);
                 let to = end.minus(center);
-                let sweep = arc.direction.angle(from, to);
+                let sweep = x[self.sketch.arc_offset(index)].abs();
                 sweep > 0.0
-                    && sweep < std::f64::consts::TAU
+                    && sweep < TAU
                     && [from, to, end.minus(start)]
                         .iter()
                         .all(|offset| offset.norm() * self.scale > 1e-9)
@@ -354,17 +355,17 @@ impl<'a> Graph<'a> {
             arcs: sketch
                 .arcs
                 .iter()
-                .map(|arc| {
+                .enumerate()
+                .map(|(index, arc)| {
                     let center = position(x, 2 * arc.center);
                     let from = position(x, 2 * arc.start).minus(center);
-                    let to = position(x, 2 * arc.end).minus(center);
                     SolvedArc {
                         name: arc.declaration.name.clone(),
                         start: arc.start,
                         end: arc.end,
                         center: arc.center,
                         radius: from.norm() * self.scale,
-                        sweep: arc.direction.sign() * arc.direction.angle(from, to),
+                        sweep: x[sketch.arc_offset(index)],
                         construction: arc.declaration.construction,
                         style: arc.style,
                     }
@@ -419,7 +420,7 @@ impl Relation {
 
 fn seed(graph: &Graph<'_>, attempt: usize) -> Vec<f64> {
     let sketch = graph.sketch;
-    let mut x = Vec::with_capacity(sketch.circle_offset(sketch.circles.len()));
+    let mut x = Vec::with_capacity(sketch.arc_offset(sketch.arcs.len()));
     let count = sketch.points.len().max(3) as f64;
     let rotation = (attempt / 4) as f64 * 0.49;
     let sx = if attempt & 1 == 0 { 1.0 } else { -1.0 };
@@ -454,8 +455,12 @@ fn seed(graph: &Graph<'_>, attempt: usize) -> Vec<f64> {
             }
         }
     }
+    let mut locked = vec![false; sketch.points.len()];
     for constraint in hard {
         for (point, target) in constraint.relation.point_locks() {
+            if let PointRef::Point(index) = point {
+                locked[graph.point_vertices[index]] = true;
+            }
             if let Some(offset) = point.offset(sketch) {
                 x[offset] = target.x / graph.scale;
                 x[offset + 1] = target.y / graph.scale;
@@ -464,6 +469,40 @@ fn seed(graph: &Graph<'_>, attempt: usize) -> Vec<f64> {
         for (circle, radius) in constraint.relation.radius_locks() {
             x[sketch.circle_offset(circle) + 2] = radius / graph.scale;
         }
+    }
+    let mut targets = vec![None; sketch.arcs.len()];
+    for constraint in &sketch.constraints {
+        if let Relation::Planar(Planar::Sweep(index, degrees)) = constraint.relation
+            && (!constraint.soft || (attempt > 0 && targets[index].is_none()))
+        {
+            targets[index] = Some(degrees.to_radians());
+        }
+    }
+    for (index, arc) in sketch.arcs.iter().enumerate() {
+        let center = position(&x, 2 * arc.center);
+        let from = position(&x, 2 * arc.start).minus(center);
+        let to = position(&x, 2 * arc.end).minus(center);
+        let initial = from.angle_to(to).rem_euclid(TAU);
+        let initial = if initial == 0.0 || initial == TAU {
+            std::f64::consts::FRAC_PI_2
+        } else {
+            initial
+        };
+        let clockwise = attempt & (1 << (index % 3)) != 0;
+        let sweep = targets[index].unwrap_or(if clockwise { initial - TAU } else { initial });
+        let fixed = |point: usize| locked[graph.point_vertices[point]];
+        if targets[index].is_some() && fixed(arc.center) {
+            let update = match (fixed(arc.start), fixed(arc.end)) {
+                (true, false) => Some((arc.end, center.plus(from.rotated(sweep)))),
+                (false, true) => Some((arc.start, center.plus(to.rotated(-sweep)))),
+                _ => None,
+            };
+            if let Some((point, target)) = update {
+                x[2 * point] = target.x;
+                x[2 * point + 1] = target.y;
+            }
+        }
+        x.push(sweep);
     }
     x
 }
@@ -677,12 +716,11 @@ fn contradiction(sketch: &Sketch, vertices: &[usize]) -> Option<Diagnostic> {
         };
         let a = start.minus(center).norm();
         let b = end.minus(center).norm();
-        let sweep = arc.direction.angle(start.minus(center), end.minus(center));
+        let sweep = start.minus(center).angle_to(end.minus(center));
         if a <= 1e-9
             || b <= 1e-9
             || start.minus(end).norm() <= 1e-9
-            || sweep <= 0.0
-            || sweep >= std::f64::consts::TAU
+            || sweep == 0.0
             || (a - b).abs() > 1e-8 * a.max(b).max(1.0)
         {
             return Some(diagnostic(
