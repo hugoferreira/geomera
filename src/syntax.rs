@@ -2,11 +2,13 @@
 use std::ops::Range;
 
 macro_rules! spellings {
-    ($name:ident { $($variant:ident => $text:tt),+ $(,)? }) => {
+    ($name:ident { $($variant:ident => $text:tt),+ $(,)? } $(; $catalog:ident)?) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub(super) enum $name { $($variant),+ }
 
         impl $name {
+            spellings!(@catalog [$($variant),+] $($catalog)?);
+
             pub(super) fn parse(text: &str) -> Option<Self> {
                 match text {
                     $( $text => Some(Self::$variant),)+
@@ -21,6 +23,10 @@ macro_rules! spellings {
             }
         }
     };
+    (@catalog [$($variant:ident),+] $catalog:ident) => {
+        const $catalog: &'static [Self] = &[$(Self::$variant),+];
+    };
+    (@catalog [$($variant:ident),+]) => {};
 }
 
 const RADIUS: &str = "radius";
@@ -72,7 +78,7 @@ spellings!(Keyword {
     Around => "around",
     Reversed => "reversed",
     Radius => RADIUS,
-});
+}; ALL);
 
 impl Keyword {
     fn help(self) -> (&'static str, &'static str) {
@@ -269,18 +275,17 @@ spellings!(Symbol {
     Multiply => "*",
 });
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Property {
-    Start,
-    End,
-    Center,
-    Radius,
-    Diameter,
-    Sweep,
-    Support,
-    X,
-    Y,
-}
+spellings!(Property {
+    Start => "start",
+    End => "end",
+    Center => "center",
+    Radius => RADIUS,
+    Diameter => "diameter",
+    Sweep => "sweep",
+    Support => "support",
+    X => "x",
+    Y => "y",
+}; ALL);
 
 impl Property {
     pub(super) fn circle_size(text: &str) -> Option<(&str, Self)> {
@@ -289,19 +294,7 @@ impl Property {
 
     pub(super) fn split(text: &str) -> Option<(&str, Self)> {
         let (name, property) = text.rsplit_once('.')?;
-        let property = match property {
-            "start" => Self::Start,
-            "end" => Self::End,
-            "center" => Self::Center,
-            RADIUS => Self::Radius,
-            "diameter" => Self::Diameter,
-            "sweep" => Self::Sweep,
-            "support" => Self::Support,
-            "x" => Self::X,
-            "y" => Self::Y,
-            _ => return None,
-        };
-        Some((name, property))
+        Some((name, Self::parse(property)?))
     }
 }
 
@@ -416,6 +409,16 @@ pub struct SourceKeywordHelp {
     pub bytes: Range<usize>,
     pub example: &'static str,
     pub description: &'static str,
+}
+
+/// Spellings recognized as sketch language keywords.
+pub fn source_keywords() -> impl Iterator<Item = &'static str> {
+    Keyword::ALL.iter().copied().map(Keyword::spelling)
+}
+
+/// Spellings recognized after an entity name and a dot.
+pub fn source_properties() -> impl Iterator<Item = &'static str> {
+    Property::ALL.iter().copied().map(Property::spelling)
 }
 
 /// Find keyword help using the same source roles as syntax highlighting.

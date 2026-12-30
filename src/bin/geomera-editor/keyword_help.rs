@@ -1,8 +1,10 @@
 use eframe::egui::Context;
 use egui_pop_editors::assist::{
-    AssistProvider, CompletionItem, Hover, Reply, Request, WordCompletion,
+    AssistProvider, CompletionItem, Hover, ItemKind, Reply, Request, Trigger, WordCompletion,
+    reply_here,
 };
 use egui_pop_editors::buffer::{Pos, Span, byte_at};
+use geomera::{Units, source_keywords, source_properties};
 
 pub(super) struct KeywordHelp {
     ctx: Context,
@@ -20,11 +22,23 @@ impl KeywordHelp {
 
 impl AssistProvider for KeywordHelp {
     fn name(&self) -> String {
-        "Geomera keyword help".into()
+        "Geomera source assist".into()
+    }
+
+    fn trigger_characters(&self) -> Vec<char> {
+        vec!['.']
     }
 
     fn complete(&mut self, request: &Request, reply: Reply<Vec<CompletionItem>>) {
-        self.completion.complete(request, reply);
+        if reply.is_cancelled() {
+            return;
+        }
+        let items = self.completions(request);
+        let has_items = !items.is_empty();
+        reply.deliver(items);
+        if has_items {
+            self.ctx.request_repaint();
+        }
     }
 
     fn hover(&mut self, request: &Request, reply: Reply<Option<Hover>>) {
@@ -41,6 +55,69 @@ impl AssistProvider for KeywordHelp {
             self.ctx.request_repaint();
         }
     }
+}
+
+impl KeywordHelp {
+    fn completions(&mut self, request: &Request) -> Vec<CompletionItem> {
+        if request.version != request.state.version() {
+            return Vec::new();
+        }
+        let line = request.state.lines(request.at.line, request.at.line + 1);
+        let before_cursor = &line[..byte_at(&line, request.at.col)];
+        if before_cursor.contains('#') {
+            return Vec::new();
+        }
+        let start = word_start(before_cursor);
+        let (before_word, prefix) = before_cursor.split_at(start);
+
+        if let Some(receiver) = before_word.strip_suffix('.') {
+            let name = &receiver[word_start(receiver)..];
+            if name.starts_with(|ch: char| ch.is_ascii_alphabetic() || ch == '_') {
+                return language_items(source_properties(), prefix, ItemKind::Field);
+            }
+            return Vec::new();
+        }
+
+        if prefix.is_empty() && request.trigger != Trigger::Explicit {
+            return Vec::new();
+        }
+        if before_word.trim() == "units" {
+            return language_items(
+                Units::ALL.into_iter().map(|unit| unit.to_string()),
+                prefix,
+                ItemKind::Constant,
+            );
+        }
+
+        let mut items = language_items(source_keywords(), prefix, ItemKind::Keyword);
+        let (words, reply) = reply_here(request);
+        self.completion.complete(request, reply);
+        items.extend(
+            words
+                .take()
+                .into_iter()
+                .flatten()
+                .filter(|item| !source_keywords().any(|keyword| keyword == item.label)),
+        );
+        items
+    }
+}
+
+fn word_start(text: &str) -> usize {
+    text.trim_end_matches(|ch: char| ch.is_alphanumeric() || ch == '_')
+        .len()
+}
+
+fn language_items(
+    spellings: impl IntoIterator<Item = impl AsRef<str> + Into<String>>,
+    prefix: &str,
+    kind: ItemKind,
+) -> Vec<CompletionItem> {
+    spellings
+        .into_iter()
+        .filter(|word| word.as_ref().starts_with(prefix) && word.as_ref() != prefix)
+        .map(|word| CompletionItem::new(word).kind(kind))
+        .collect()
 }
 
 fn hover_at(line: &str, at: Pos) -> Option<Hover> {
@@ -62,6 +139,70 @@ fn hover_at(line: &str, at: Pos) -> Option<Hover> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui_pop_editors::EditorState;
+
+    fn complete(source: &str, trigger: Trigger) -> Vec<CompletionItem> {
+        let (line, text) = source.lines().enumerate().last().unwrap();
+        let state = EditorState::new("completion-test", source);
+        let request = Request {
+            id: Default::default(),
+            editor: state.id(),
+            version: state.version(),
+            state,
+            at: Pos::new(line, text.chars().count()),
+            trigger,
+        };
+        let (answer, reply) = reply_here(&request);
+        KeywordHelp::new(&Context::default()).complete(&request, reply);
+        answer.take().unwrap()
+    }
+
+    #[test]
+    fn completes_keywords_absent_from_the_document() {
+        for (line, expected) in [
+            ("para", "parallel"),
+            ("prefer perp", "perpendicular"),
+            ("symmetric A B ar", "around"),
+            ("render\n        dim", "dimension"),
+            ("hatch Wall spa", "spacing"),
+        ] {
+            let items = complete(&format!("sketch demo\n    {line}"), Trigger::Typing);
+            assert!(
+                items.iter().any(|item| {
+                    item.label == expected
+                        && item.kind == ItemKind::Keyword
+                        && item.replace.is_none()
+                }),
+                "expected {expected} in {items:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn preserves_document_words_and_lists_language_keywords_only_once() {
+        let items = complete(
+            "sketch demo\n    line panel = A -- B\n    # parallel\n    pa",
+            Trigger::Typing,
+        );
+        let labels: Vec<&str> = items.iter().map(|item| item.label.as_str()).collect();
+        assert_eq!(labels, ["parallel", "panel"]);
+    }
+
+    #[test]
+    fn completes_units_and_properties_without_unrelated_words() {
+        let units = complete("sketch demo\n    units m", Trigger::Typing);
+        assert_eq!(units, [CompletionItem::new("mm").kind(ItemKind::Constant)]);
+        let fields = complete("sketch demo\n    C.", Trigger::Character('.'));
+        let labels: Vec<&str> = fields.iter().map(|item| item.label.as_str()).collect();
+        assert_eq!(labels, source_properties().collect::<Vec<_>>());
+        let fields = complete("sketch demo\n    on P C.sup", Trigger::Typing);
+        assert_eq!(
+            fields,
+            [CompletionItem::new("support").kind(ItemKind::Field)]
+        );
+        assert!(complete("sketch demo\n    H.radius = 1.", Trigger::Character('.')).is_empty());
+        assert!(complete("sketch demo\n    # παρά", Trigger::Explicit).is_empty());
+    }
 
     #[test]
     fn hover_resolves_the_editor_caret_on_either_edge_of_a_keyword() {

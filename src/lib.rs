@@ -27,7 +27,10 @@ pub use source_map::{
     ConstraintKind, ConstraintSource, DimensionSource, DimensionTarget, PointPositionSource,
     PointPositionTarget, SourceEntity, SourceMap, SourceSpan,
 };
-pub use syntax::{SourceHighlight, SourceKeywordHelp, source_highlights, source_keyword_help};
+pub use syntax::{
+    SourceHighlight, SourceKeywordHelp, source_highlights, source_keyword_help, source_keywords,
+    source_properties,
+};
 use topology::hatching::HatchAnnotation;
 pub use topology::hatching::{HatchRegion, hatch_strokes};
 
@@ -102,6 +105,9 @@ pub enum Units {
 }
 
 impl Units {
+    /// Units accepted in a sketch declaration.
+    pub const ALL: [Self; 4] = [Self::Mm, Self::Cm, Self::M, Self::In];
+
     fn spelling(self) -> &'static str {
         match self {
             Self::Mm => "mm",
@@ -112,9 +118,7 @@ impl Units {
     }
 
     fn from_source(text: &str) -> Option<Self> {
-        [Self::Mm, Self::Cm, Self::M, Self::In]
-            .into_iter()
-            .find(|unit| unit.spelling() == text)
+        Self::ALL.into_iter().find(|unit| unit.spelling() == text)
     }
 }
 

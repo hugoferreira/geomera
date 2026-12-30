@@ -94,9 +94,11 @@ solves again. On a narrow window,
 switch between **Source** and **Preview** using the workspace tabs. On a wider
 window, drag the divider to resize the panes. Use Ctrl+F, or Command+F on macOS,
 to find text in **Source**, which also supports replace, undo, and folding by
-indentation. Pause over a highlighted keyword for a short explanation and
-an example. Hover over a gutter marker or open **Diagnostics** in the status
-bar to see solver messages.
+indentation. Type a keyword prefix to see completions and press Tab to accept
+the selected item. Type a dot after an entity name for property completions.
+Pause over a highlighted keyword for a short explanation and an example.
+Hover over a gutter marker or open **Diagnostics** in the status bar to
+see solver messages.
 
 Use **Grid** in the top toolbar to show **Lines**, **Points**, or **Off**.
 **Grid opacity** starts at 50% and applies to lines and points for the current

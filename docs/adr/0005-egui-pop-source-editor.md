@@ -15,10 +15,11 @@ revisions independently of the editing widget.
 Use the standalone `egui-pop-editors` `CodeEditor` and `EditorState` in the
 desktop binary. Use a Geomera highlighter and four-space indentation. Geomera
 owns file I/O and only publishes solver diagnostics for the current source
-revision. Use the widget's assist provider for keyword hover help and word
-completion. Geomera supplies short explanations and examples from the
-same token roles as syntax highlighting. The widget owns text editing,
-selection, navigation, and undo.
+revision. The assist provider offers Geomera keywords alongside words from
+the current document. Keyword, property, and unit completions use the parser's
+spellings. Type a dot after an entity name to see property completions.
+Keyword hover uses the same token roles as syntax highlighting. The widget
+owns text editing, selection, navigation, and undo.
 [egui-pop editor documentation](https://github.com/quazardous/egui-pop/blob/main/docs/editors.md)
 
 The document and the provisional point-drag buffer share the same indentation,

@@ -28,3 +28,48 @@ pub(super) fn show(ui: &mut egui::Ui, source: &EditorState, editing: bool) -> Ed
         .assist(editing)
         .show(ui, source)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_pop_editors::{buffer::Pos, selection::Selection};
+
+    #[test]
+    fn typing_and_accepting_a_keyword_in_the_standalone_editor() {
+        let ctx = egui::Context::default();
+        let source = document(
+            "sketch test\n    point A, B, C, D\n    line AB = A -- B\n    line CD = C -- D\n    constrain\n         AB CD",
+            &ctx,
+        );
+        source.set_selection(Selection::caret(Pos::new(5, 8)));
+        source.request_focus();
+        let frame = |events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    show(ui, &source, true);
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        frame(Vec::new());
+        for ch in ["p", "a", "r", "a"] {
+            frame(vec![egui::Event::Text(ch.into())]);
+        }
+        frame(Vec::new());
+        frame(vec![egui::Event::Key {
+            key: egui::Key::Tab,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+
+        assert!(source.text().ends_with("        parallel AB CD"));
+        assert!(geomera::parse(&source.text()).is_ok());
+    }
+}
