@@ -906,7 +906,7 @@ pub enum SourceDeclarationKind {
 }
 
 impl SourceDeclarationKind {
-    fn declared_by(keyword: Keyword) -> Option<Self> {
+    pub(super) fn declared_by(keyword: Keyword) -> Option<Self> {
         use Keyword as K;
         match keyword {
             K::Point => Some(Self::Point),

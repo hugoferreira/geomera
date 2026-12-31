@@ -6,8 +6,8 @@ use std::collections::HashSet;
 pub struct DeclarationOperandSite<'a> {
     declaration: K,
     name: &'a str,
-    before: Vec<Token<'a>>,
-    after: Vec<Token<'a>>,
+    before: StatementTokens<'a>,
+    after: StatementTokens<'a>,
     prefix: &'a str,
     replace: Range<usize>,
 }
@@ -123,7 +123,7 @@ impl DeclarationOperandSite<'_> {
         if !identifier(name.text()) || (*declaration == K::Point && !before.is_empty()) {
             return None;
         }
-        let mut before = before.to_vec();
+        let mut before = SmallVec::from_slice(before);
         // Once the arc's complete center keyword is typed, the next thing
         // to complete is its operand even before the separating space.
         if *declaration == K::Arc
@@ -146,7 +146,12 @@ impl DeclarationOperandSite<'_> {
 
     /// Resolve suggestions from the sketch's declarations, even during edits.
     pub fn complete(self, source: &str, row: usize) -> Option<DeclarationCompletion> {
-        let declarations = completion_declarations(source, row)?;
+        let line = source.lines().nth(row)?;
+        let index = CompletionIndex::from_source(source);
+        self.resolve(&index.declarations(row, line)?)
+    }
+
+    pub(super) fn resolve(self, declarations: &Declarations<'_>) -> Option<DeclarationCompletion> {
         if declarations.scope != Scope::Sketch {
             return None;
         }
@@ -156,8 +161,10 @@ impl DeclarationOperandSite<'_> {
                 "point <name> = intersection(<path>, <path>)\npoint <name> = extended(<guide>, <target>)",
                 &[][..],
             ),
-            (K::Spline, [Word(K::Controls), tail @ ..]) => spline_operands(tail, &declarations),
-            _ => self.fixed_forms(&declarations),
+            (K::Spline, [Word(K::Controls), tail @ ..]) => {
+                spline_operands(tail, declarations, self.prefix)
+            }
+            _ => self.fixed_forms(declarations),
         };
         Some(DeclarationCompletion {
             replace: self.replace,
@@ -212,7 +219,7 @@ impl DeclarationOperandSite<'_> {
             }
             let options = match part {
                 Point(group) => entity_items(declarations, K::Point, Kind::Point, |name, _| {
-                    !used_points.contains(&(group, name))
+                    matches_prefix(name, self.prefix) && !used_points.contains(&(group, name))
                 }),
                 Connector => vec![
                     (S::Line.spelling().into(), Kind::Keyword),
@@ -226,7 +233,9 @@ impl DeclarationOperandSite<'_> {
                     } else {
                         Kind::Spline
                     },
-                    |name, entity| name != self.name && entity.trim_guide,
+                    |name, entity| {
+                        name != self.name && entity.trim_guide && matches_prefix(name, self.prefix)
+                    },
                 ),
                 Keyword(keyword) => keywords(&[keyword]),
             };
@@ -300,24 +309,29 @@ fn entity_items(
     let mut items: Vec<_> = declarations
         .entities
         .iter()
-        .filter(|&(&name, &entity)| entity.declaration == declaration && include(name, entity))
-        .map(|(&name, _)| (name.to_owned(), kind))
+        .filter(|(name, entity)| entity.declaration == declaration && include(name, **entity))
+        .map(|(name, _)| (name.as_ref().to_owned(), kind))
         .collect();
     items.sort_unstable();
     items
 }
 
-fn spline_operands(tail: &[Token<'_>], declarations: &Declarations<'_>) -> Suggestions {
+fn spline_operands(
+    tail: &[Token<'_>],
+    declarations: &Declarations<'_>,
+    prefix: &str,
+) -> Suggestions {
     // Walk the control list first; repeated names are legal, including a
     // repeated start point at the end of a closed spline.
     let mut controls = 0;
     let mut rest = tail;
-    let scalar =
-        |text: &str| text.parse::<f64>().is_ok() || declarations.parameters.contains(&text);
+    let scalar = |text: &str| text.parse::<f64>().is_ok() || declarations.parameters.contains(text);
     let (items, syntax, active): (_, _, &'static [usize]) = loop {
         let [control, after @ ..] = rest else {
             let items = if controls < MAX_PARAMETERS {
-                entity_items(declarations, K::Point, Kind::Point, |_, _| true)
+                entity_items(declarations, K::Point, Kind::Point, |name, _| {
+                    matches_prefix(name, prefix)
+                })
             } else {
                 Vec::new()
             };
@@ -367,7 +381,7 @@ fn spline_values(
         {
             Some(value as usize)
         }
-        Err(_) if declarations.parameters.contains(&degree) => None,
+        Err(_) if declarations.parameters.contains(degree) => None,
         _ => return (Vec::new(), SPLINE_RATIONAL, &[]),
     };
     let [Word(K::Weights), values @ ..] = remaining else {
@@ -401,11 +415,10 @@ fn spline_values(
 }
 
 fn parameter_items(declarations: &Declarations<'_>) -> Vec<(String, Kind)> {
-    let mut names = declarations.parameters.clone();
-    names.sort_unstable();
-    names
-        .into_iter()
-        .map(|name| (name.into(), Kind::Parameter))
+    declarations
+        .parameters
+        .iter()
+        .map(|name| (name.as_ref().into(), Kind::Parameter))
         .collect()
 }
 

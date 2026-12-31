@@ -5,6 +5,7 @@ use smallvec::SmallVec;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const GENERATION_LINES: usize = 256;
 const GENERATION_TEXT_BYTES: usize = 64 * 1024;
@@ -111,6 +112,7 @@ pub(super) struct SketchHighlighter {
     declarations: Vec<EntityDeclaration>,
     entity_names: EntityNames,
     first_edited: Option<usize>,
+    edit_boundary: Option<Arc<AtomicUsize>>,
 }
 
 impl Default for SketchHighlighter {
@@ -120,11 +122,17 @@ impl Default for SketchHighlighter {
             declarations: Vec::new(),
             entity_names: EntityNames::new(),
             first_edited: Some(0),
+            edit_boundary: None,
         }
     }
 }
 
 impl SketchHighlighter {
+    pub(super) fn observe_edits(mut self, earliest: Arc<AtomicUsize>) -> Self {
+        self.edit_boundary = Some(earliest);
+        self
+    }
+
     fn update_entity_names(&mut self, buffer: &Buffer) {
         let Some(first) = self.first_edited.take() else {
             return;
@@ -174,6 +182,9 @@ impl Highlighter for SketchHighlighter {
     }
 
     fn edited(&mut self, first: usize) {
+        if let Some(earliest) = &self.edit_boundary {
+            earliest.fetch_min(first, Ordering::Relaxed);
+        }
         self.first_edited = Some(
             self.first_edited
                 .map_or(first, |earlier| earlier.min(first)),

@@ -2,6 +2,7 @@ use super::{
     help::{self, Declaration},
     icons::Icon,
     keyword_completion,
+    source_editor::CompletionSession,
 };
 use eframe::egui::{self, Key, Modifiers, Rect, Ui, Vec2};
 use egui_pop_core::theme::Tokens;
@@ -14,8 +15,8 @@ use egui_pop_editors::{
     selection::Selection,
 };
 use geomera::{
-    ConstraintKind, ConstraintOperandSite, DeclarationOperandSite, OperandSuggestionKind,
-    PointCompletionContext, PointSuggestionKind,
+    CompletionQuery, ConstraintKind, OperandSuggestionKind, PointCompletionContext,
+    PointSuggestionKind, SourceCompletion,
 };
 
 const PAGE_ROWS: usize = 8;
@@ -61,7 +62,11 @@ impl From<CompletionItem> for Row {
 }
 
 impl Menu {
-    fn new(source: &EditorState, trigger: Trigger) -> Option<Self> {
+    fn new(
+        source: &EditorState,
+        session: &mut CompletionSession,
+        trigger: Trigger,
+    ) -> Option<Self> {
         let at = source.selection().head;
         if source.selection() != Selection::caret(at) {
             return None;
@@ -69,63 +74,64 @@ impl Menu {
         let version = source.version();
         let line = source.lines(at.line, at.line + 1);
         let byte = byte_at(&line, at.col);
-        let declaration = DeclarationOperandSite::at(&line, byte)
-            .and_then(|site| site.complete(&source.text(), at.line));
-        let point = (declaration.is_none() && line[..byte].contains('='))
-            .then(|| geomera::complete_point_constraint(&source.text(), at.line, byte))
-            .flatten();
-        let (items, context) = if let Some(declaration) = declaration {
-            let context = MenuContext::Declaration(declaration.syntax, declaration.active_operands);
-            (
-                operand_items(
+        let completion = CompletionQuery::at(&line, byte)
+            .and_then(|query| session.complete(source, version, at.line, query));
+        let (items, context) = match completion {
+            Some(SourceCompletion::Declaration(declaration)) => {
+                let context =
+                    MenuContext::Declaration(declaration.syntax, declaration.active_operands);
+                (
+                    operand_items(
+                        &line,
+                        at.line,
+                        byte,
+                        declaration.replace,
+                        declaration.items,
+                        true,
+                    ),
+                    Some(context),
+                )
+            }
+            Some(SourceCompletion::Point(point)) => {
+                let items = point_items(
                     &line,
                     at.line,
                     byte,
-                    declaration.replace,
-                    declaration.items,
-                    true,
-                ),
-                Some(context),
-            )
-        } else if let Some(point) = point {
-            let items = point_items(
-                &line,
-                at.line,
-                byte,
-                point.replace,
-                point.context,
-                point.items,
-            );
-            (
-                items.into_iter().map(Row::from).collect(),
-                Some(MenuContext::Point(point.context)),
-            )
-        } else if let Some(operand) = ConstraintOperandSite::at(&line, byte)
-            .and_then(|site| site.complete(&source.text(), at.line))
-        {
-            let context = MenuContext::Operand(operand.constraint);
-            (
-                operand_items(&line, at.line, byte, operand.replace, operand.items, false),
-                Some(context),
-            )
-        } else {
-            if matches!(trigger, Trigger::Character('=' | '(' | ',' | ' ' | '-')) {
-                return None;
+                    point.replace,
+                    point.context,
+                    point.items,
+                );
+                (
+                    items.into_iter().map(Row::from).collect(),
+                    Some(MenuContext::Point(point.context)),
+                )
             }
-            (
-                keyword_completion::completions(&Request {
-                    id: Default::default(),
-                    editor: source.id(),
-                    version,
-                    state: source.clone(),
-                    at,
-                    trigger,
-                })
-                .into_iter()
-                .map(Row::from)
-                .collect(),
-                None,
-            )
+            Some(SourceCompletion::Constraint(operand)) => {
+                let context = MenuContext::Operand(operand.constraint);
+                (
+                    operand_items(&line, at.line, byte, operand.replace, operand.items, false),
+                    Some(context),
+                )
+            }
+            None => {
+                if matches!(trigger, Trigger::Character('=' | '(' | ',' | ' ' | '-')) {
+                    return None;
+                }
+                (
+                    keyword_completion::completions(&Request {
+                        id: Default::default(),
+                        editor: source.id(),
+                        version,
+                        state: source.clone(),
+                        at,
+                        trigger,
+                    })
+                    .into_iter()
+                    .map(Row::from)
+                    .collect(),
+                    None,
+                )
+            }
         };
         (!items.is_empty()).then_some(Self {
             at,
@@ -149,6 +155,7 @@ impl Menu {
 pub(super) fn show(
     ui: &mut Ui,
     source: &EditorState,
+    session: &mut CompletionSession,
     editing: bool,
     draw_editor: impl FnOnce(&mut Ui) -> egui_pop_editors::EditorOutput,
 ) -> egui_pop_editors::EditorOutput {
@@ -235,7 +242,7 @@ pub(super) fn show(
                 .iter()
                 .any(|signal| matches!(signal, Signal::Changed { .. })))
     {
-        menu = Menu::new(source, trigger);
+        menu = Menu::new(source, session, trigger);
     }
     let caret = ctx.output(|output| output.ime.map(|ime| ime.cursor_rect));
     if menu.as_ref().is_some_and(|menu| !menu.matches(source)) {
@@ -264,7 +271,7 @@ pub(super) fn show(
     if let Some((signal, follow)) = accepted {
         output.signals.push(signal);
         if follow {
-            menu = Menu::new(source, Trigger::Character('('));
+            menu = Menu::new(source, session, Trigger::Character('('));
         }
         ctx.request_repaint();
     }
@@ -672,17 +679,18 @@ mod tests {
         ] {
             let ctx = egui::Context::default();
             let row = format!("    {prefix}");
-            let (source, _hover) = crate::source_editor::document(&format!("{SOURCE}{row}"));
+            let (source, _hover, mut completion) =
+                crate::source_editor::document(&format!("{SOURCE}{row}"));
             source.set_selection(Selection::caret(Pos::new(3, row.len())));
             source.request_focus();
-            let frame = |events| {
+            let mut frame = |events| {
                 let mut output = ctx.run_ui(
                     egui::RawInput {
                         events,
                         ..Default::default()
                     },
                     |ui| {
-                        crate::source_editor::show(ui, &source, true);
+                        crate::source_editor::show(ui, &source, &mut completion, true);
                     },
                 );
                 output.textures_delta.clear();
@@ -737,17 +745,18 @@ mod tests {
         ] {
             let ctx = egui::Context::default();
             let row = format!("        {prefix}");
-            let (source, _hover) = crate::source_editor::document(&format!("{SOURCE}{row}"));
+            let (source, _hover, mut completion) =
+                crate::source_editor::document(&format!("{SOURCE}{row}"));
             source.set_selection(Selection::caret(Pos::new(5, row.len())));
             source.request_focus();
-            let frame = |events| {
+            let mut frame = |events| {
                 let mut output = ctx.run_ui(
                     egui::RawInput {
                         events,
                         ..Default::default()
                     },
                     |ui| {
-                        crate::source_editor::show(ui, &source, true);
+                        crate::source_editor::show(ui, &source, &mut completion, true);
                     },
                 );
                 output.textures_delta.clear();
@@ -778,11 +787,11 @@ mod tests {
         ctx.set_theme(egui::Theme::Dark);
         egui_pop_core::theme::install(&ctx, &egui_pop_core::theme::ThemeSpec::new("one-dark-pro"));
         let text = "sketch demo\n    point A, C, O\n    arc Cap = A -- C around O\n    circle H\n    constrain\n        H.center ";
-        let (source, _hover) = crate::source_editor::document(text);
+        let (source, _hover, mut completion) = crate::source_editor::document(text);
         source.set_selection(Selection::caret(Pos::new(5, 17)));
         source.request_focus();
         let time = std::cell::Cell::new(0.0);
-        let frame = |events| {
+        let mut frame = |events| {
             time.set(time.get() + 0.2);
             let mut output = ctx.run_ui(
                 egui::RawInput {
@@ -795,13 +804,14 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    crate::source_editor::show(ui, &source, true);
+                    crate::source_editor::show(ui, &source, &mut completion, true);
                 },
             );
             output.textures_delta.clear();
             output.shapes
         };
-        let key = |key| {
+        let key = |frame: &mut dyn FnMut(Vec<egui::Event>) -> Vec<egui::epaint::ClippedShape>,
+                   key| {
             frame(vec![egui::Event::Key {
                 key,
                 physical_key: None,
@@ -823,7 +833,7 @@ mod tests {
                 && (rect.rect.height() - ROW_HEIGHT).abs() < 0.1
         )));
 
-        key(Key::Tab);
+        key(&mut frame, Key::Tab);
         assert!(source.text().ends_with("H.center = midpoint("));
         let shapes = frame(vec![]);
         assert!(painted(&shapes, "Cap"));
@@ -832,13 +842,13 @@ mod tests {
             "midpoint(<point-ref>, <point-ref>)\nmidpoint(<arc>)"
         ));
 
-        key(Key::Tab);
+        key(&mut frame, Key::Tab);
         assert!(source.text().ends_with("H.center = midpoint(A, "));
         let shapes = frame(vec![]);
         assert!(!painted(&shapes, "Cap"));
         assert!(painted(&shapes, "midpoint(<point-ref>, <point-ref>)"));
-        key(Key::ArrowDown);
-        key(Key::Tab);
+        key(&mut frame, Key::ArrowDown);
+        key(&mut frame, Key::Tab);
         assert!(source.text().ends_with("H.center = midpoint(A, C)"));
         assert!(geomera::parse(&source.text()).is_ok());
     }
@@ -847,10 +857,11 @@ mod tests {
     fn clicking_the_right_side_of_a_visible_unit_suggestion_edits_the_source() {
         let ctx = egui::Context::default();
         egui_pop_core::theme::install(&ctx, &egui_pop_core::theme::ThemeSpec::new("one-dark-pro"));
-        let (source, _hover) = crate::source_editor::document("sketch test\n    units ");
+        let (source, _hover, mut completion) =
+            crate::source_editor::document("sketch test\n    units ");
         source.set_selection(Selection::caret(Pos::new(1, 10)));
         source.request_focus();
-        let frame = |events| {
+        let mut frame = |events| {
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     events,
@@ -861,7 +872,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    crate::source_editor::show(ui, &source, true);
+                    crate::source_editor::show(ui, &source, &mut completion, true);
                 },
             );
             output.textures_delta.clear();
@@ -1014,3 +1025,6 @@ mod tests {
         assert_eq!(menu.rect.top(), lower_caret.bottom() + CARET_GAP);
     }
 }
+
+#[cfg(test)]
+mod profile;

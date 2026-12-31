@@ -52,6 +52,7 @@ struct ReleasedDrag {
 struct Editor {
     source: EditorState,
     source_hover: help::SourceHover,
+    completion: source_editor::CompletionSession,
     path: Option<PathBuf>,
     disk_source: String,
     file_error: Option<String>,
@@ -88,12 +89,13 @@ impl Editor {
     fn new(source: String, path: Option<PathBuf>, ctx: &egui::Context) -> Self {
         ctx.set_theme(egui::Theme::Dark);
         theme::install(ctx, &editor_theme());
-        let (editor, source_hover) = source_editor::document(&source);
+        let (editor, source_hover, completion) = source_editor::document(&source);
         Self {
             saved_revision: editor.version(),
             disk_source: source,
             source: editor,
             source_hover,
+            completion,
             path,
             file_error: None,
             preview: None,
@@ -549,7 +551,7 @@ impl Editor {
             .drag
             .as_ref()
             .map_or(&self.source, |drag| &drag.edit.draft);
-        let output = source_editor::show(ui, source, self.drag.is_none());
+        let output = source_editor::show(ui, source, &mut self.completion, self.drag.is_none());
         if self.drag.is_none() {
             // Source help also applies to parsed constraints in an inconsistent sketch.
             let map = self

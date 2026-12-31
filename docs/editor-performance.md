@@ -50,6 +50,44 @@ Instruments' CPU Counters template captured identical fixed-work runs of
 both highlighters. The table reports wall time from the separate timing
 probe. It excludes layout, GPU rendering, and background solving.
 
+### Grammar-aware completion
+
+The completion index belongs to the library's source analysis. It tracks
+declarations, named parameters, and indentation scopes in unfinished source.
+Completion uses those facts and the operand rules to find legal spellings.
+The geometry solver checks whether a completed sketch's constraints have a
+solution. The editor supplies the earliest edited row and adapts the library's
+results to the dropdown.
+
+A CPU sample of the original release build spent about two-thirds of the
+benchmark thread's samples in declaration scans, including tokenization and
+rebuilding the name table. It also showed formatting of candidates that the
+prefix would reject.
+The indexed build reuses the rows before an edit and any unchanged rows whose
+incoming scope still matches. It rebuilds the declaration lookup when the
+indexed declarations change and checks prefixes before formatting properties.
+
+These are medians of five runs on ARM64 macOS, with 800 editor completion
+requests per run. The mixed sketch has 216 lines. The 1,109-line stress sketch
+deliberately exceeds the solver's declaration limits to exercise large
+unfinished documents. The probe covers declaration operands, tangency,
+point references, midpoint arguments, and rigid members. Typing timings
+include editing a midpoint argument, and declaration-edit timings include
+renaming an early point. The result counts matched in every workload.
+The timings exclude rendering and background solving.
+
+| Workload | Before | Indexed |
+| --- | ---: | ---: |
+| Mixed, unchanged | 26.31 ms | 3.03 ms |
+| Mixed, typing | 33.42 ms | 6.43 ms |
+| Mixed, declaration edit | 30.19 ms | 10.97 ms |
+| Stress, unchanged | 219.06 ms | 18.83 ms |
+| Stress, typing | 248.35 ms | 20.83 ms |
+| Stress, declaration edit | 221.97 ms | 66.62 ms |
+
+Run the timing probe with
+`cargo test --locked --release --features editor --bin geomera-editor completion_workloads -- --ignored --nocapture`.
+
 ## Metadata edits
 
 In an ARM64 macOS release build, a library probe alternated the original

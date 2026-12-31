@@ -47,7 +47,7 @@ pub(super) fn resolve(
     declarations: &Declarations<'_>,
 ) -> Option<(Kind, Slot)> {
     let args = site.arguments.as_slice();
-    let entities = &declarations.entities;
+    let entities = declarations.entities;
     let point = |token: &Token<'_>| is_point_reference(entities, token.text());
     let declared = |token: &Token<'_>| entities.get(token.text()).map(|entity| entity.declaration);
     let line = |token: &Token<'_>| declared(token) == Some(K::Line);
@@ -330,7 +330,7 @@ fn assignment(
     args: &[Token<'_>],
     declarations: &Declarations<'_>,
 ) -> Option<(Kind, Slot)> {
-    let entities = &declarations.entities;
+    let entities = declarations.entities;
     if declarations.scope == Scope::Sketch {
         return None;
     }
@@ -454,7 +454,7 @@ fn measure_target(
 }
 
 fn valid_measure(op: K, args: &[Token<'_>], declarations: &Declarations<'_>) -> bool {
-    let entities = &declarations.entities;
+    let entities = declarations.entities;
     let point = |token: &Token<'_>| is_point_reference(entities, token.text());
     let direction = |token: &Token<'_>| direction(entities, token.text());
     match (op, args) {
@@ -479,7 +479,7 @@ fn measure_operands(
     following: &[Token<'_>],
     declarations: &Declarations<'_>,
 ) -> Slot {
-    let entities = &declarations.entities;
+    let entities = declarations.entities;
     let point = |token: &Token<'_>| is_point_reference(entities, token.text());
     let direction_only = matches!(
         following,
@@ -514,7 +514,7 @@ fn measure_operands(
     }
 }
 
-fn direction(entities: &HashMap<&str, DeclarationKind>, name: &str) -> bool {
+fn direction(entities: &EntityNames, name: &str) -> bool {
     matches!(name, "X" | "Y")
         || entities
             .get(name)
@@ -544,15 +544,15 @@ fn symmetric_paths(a: &Token<'_>, b: &Token<'_>, declarations: &Declarations<'_>
 
 fn symmetric_pair(a: &Token<'_>, b: &Token<'_>, declarations: &Declarations<'_>) -> bool {
     symmetric_paths(a, b, declarations)
-        || (is_point_reference(&declarations.entities, a.text())
-            && is_point_reference(&declarations.entities, b.text()))
+        || (is_point_reference(declarations.entities, a.text())
+            && is_point_reference(declarations.entities, b.text()))
 }
 
 fn base_name(name: &str) -> &str {
     Property::split(name).map_or(name, |(name, _)| name)
 }
 
-fn path_kind(entities: &HashMap<&str, DeclarationKind>, name: &str) -> Option<K> {
+fn path_kind(entities: &EntityNames, name: &str) -> Option<K> {
     if let Some((base, Property::Support)) = Property::split(name) {
         let kind = entities.get(base)?.declaration;
         return (!matches!(kind, K::Point | K::Circle)).then_some(kind);
@@ -564,7 +564,7 @@ fn path_kind(entities: &HashMap<&str, DeclarationKind>, name: &str) -> Option<K>
     (kind != K::Point).then_some(kind)
 }
 
-fn path(entities: &HashMap<&str, DeclarationKind>, name: &str) -> Option<ContactPath> {
+fn path(entities: &EntityNames, name: &str) -> Option<ContactPath> {
     contact_path(path_kind(entities, name)?)
 }
 
@@ -586,7 +586,7 @@ fn contact(
     declarations: &Declarations<'_>,
 ) -> Slot {
     let (args, rhs) = split_target(args);
-    let entities = &declarations.entities;
+    let entities = declarations.entities;
     let (legacy, args) = match args {
         [Word(K::Supporting), rest @ ..] if path(entities, K::Supporting.spelling()).is_none() => {
             (true, rest)

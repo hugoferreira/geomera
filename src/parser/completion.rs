@@ -1,10 +1,16 @@
 use super::contact_syntax::{ContactForm, ContactPath};
 use super::*;
 use crate::syntax::Property;
+use std::borrow::Cow;
 use std::ops::Range;
 
 mod declarations;
 mod forms;
+mod index;
+
+pub use index::CompletionIndex;
+use index::{Declarations, EntityNames};
+use smallvec::SmallVec;
 
 pub use declarations::{DeclarationCompletion, DeclarationOperandSite};
 
@@ -60,8 +66,8 @@ pub enum OperandSuggestionKind {
 /// The position of a partially typed operand in a constraint statement.
 pub struct ConstraintOperandSite<'a> {
     operation: Operation<'a>,
-    arguments: Vec<Token<'a>>,
-    following: Vec<Token<'a>>,
+    arguments: StatementTokens<'a>,
+    following: StatementTokens<'a>,
     prefix: &'a str,
     replace: Range<usize>,
     soft: bool,
@@ -124,11 +130,51 @@ enum Scope {
     Rigid,
 }
 
-struct Declarations<'a> {
-    entities: HashMap<&'a str, DeclarationKind>,
-    parameters: Vec<&'a str>,
-    grid: bool,
-    scope: Scope,
+/// A grammar completion result independent of any editor widget.
+pub enum SourceCompletion {
+    Declaration(DeclarationCompletion),
+    Point(PointCompletion),
+    Constraint(ConstraintOperandCompletion),
+}
+
+/// The possible grammar positions on the cursor's line. Build this before
+/// updating a source index so ordinary keyword completion needs no index work.
+pub struct CompletionQuery<'a> {
+    line: &'a str,
+    declaration: Option<DeclarationOperandSite<'a>>,
+    point: Option<PointCompletionSite<'a>>,
+    constraint: Option<ConstraintOperandSite<'a>>,
+}
+
+impl<'a> CompletionQuery<'a> {
+    pub fn at(line: &'a str, byte: usize) -> Option<Self> {
+        let declaration = DeclarationOperandSite::at(line, byte);
+        let point = PointCompletionSite::at(line, byte);
+        let constraint = ConstraintOperandSite::at(line, byte);
+        (declaration.is_some() || point.is_some() || constraint.is_some()).then_some(Self {
+            line,
+            declaration,
+            point,
+            constraint,
+        })
+    }
+
+    /// Resolve the query against the current source revision.
+    pub fn complete(self, index: &CompletionIndex, row: usize) -> Option<SourceCompletion> {
+        let declarations = index.declarations(row, self.line)?;
+        if let Some(completion) = self
+            .declaration
+            .and_then(|site| site.resolve(&declarations))
+        {
+            return Some(SourceCompletion::Declaration(completion));
+        }
+        if let Some(completion) = self.point.and_then(|site| site.resolve(&declarations)) {
+            return Some(SourceCompletion::Point(completion));
+        }
+        self.constraint
+            .and_then(|site| site.resolve(&declarations))
+            .map(SourceCompletion::Constraint)
+    }
 }
 
 impl ConstraintOperandSite<'_> {
@@ -155,7 +201,7 @@ impl ConstraintOperandSite<'_> {
         let following = statement_tokens(line[replace.end..].split('#').next().unwrap_or_default());
         Some(ConstraintOperandSite {
             operation,
-            arguments: arguments.to_vec(),
+            arguments: SmallVec::from_slice(arguments),
             following,
             prefix: &line[replace.start..byte],
             replace,
@@ -165,15 +211,20 @@ impl ConstraintOperandSite<'_> {
 
     /// Resolve suggestions using declarations in an unfinished sketch.
     pub fn complete(self, source: &str, row: usize) -> Option<ConstraintOperandCompletion> {
+        let line = source.lines().nth(row)?;
+        let index = CompletionIndex::from_source(source);
+        self.resolve(&index.declarations(row, line)?)
+    }
+
+    fn resolve(self, declarations: &Declarations<'_>) -> Option<ConstraintOperandCompletion> {
         use OperandSlot as Slot;
         use OperandSuggestionKind as Kind;
-        let declarations = completion_declarations(source, row)?;
-        let entities = &declarations.entities;
-        let (constraint, slot) = forms::resolve(&self, &declarations)?;
+        let entities = declarations.entities;
+        let (constraint, slot) = forms::resolve(&self, declarations)?;
         let mut items = Vec::new();
-        let mut push = |name: String, kind| {
+        let mut push = |name: Cow<'_, str>, kind| {
             if matches_prefix(&name, self.prefix) && !forms::excluded(&self, &name) {
-                items.push((name, kind));
+                items.push((name.into_owned(), kind));
             }
         };
         if matches!(
@@ -185,22 +236,21 @@ impl ConstraintOperandSite<'_> {
                 | Slot::ExtendedTarget
                 | Slot::RigidMembers
         ) {
-            for (&name, &entity) in entities {
+            for (name, &entity) in entities {
+                let name = name.as_ref();
                 if entity.declaration == K::Point {
                     push(name.into(), Kind::Point);
                 }
                 for &property in entity.point_properties() {
-                    push(
-                        format!("{name}.{}", property.spelling()),
-                        Kind::PointProperty,
-                    );
+                    if let Some(qualified) = qualified_match(name, property, self.prefix) {
+                        push(qualified.into(), Kind::PointProperty);
+                    }
                 }
                 if matches!(slot, Slot::RigidMembers) && entity.declaration == K::Circle {
                     for property in [Property::Radius, Property::Diameter] {
-                        push(
-                            format!("{name}.{}", property.spelling()),
-                            Kind::PointProperty,
-                        );
+                        if let Some(qualified) = qualified_match(name, property, self.prefix) {
+                            push(qualified.into(), Kind::PointProperty);
+                        }
                     }
                 }
             }
@@ -208,7 +258,8 @@ impl ConstraintOperandSite<'_> {
                 push(K::Origin.spelling().into(), Kind::Origin);
             }
         }
-        for (&name, &entity) in entities {
+        for (name, &entity) in entities {
+            let name = name.as_ref();
             let kind = match entity.declaration {
                 K::Line => Kind::Line,
                 K::Circle => Kind::Circle,
@@ -222,18 +273,16 @@ impl ConstraintOperandSite<'_> {
             if slot.accepts_path(entity.declaration, false) {
                 push(name.into(), kind);
             }
-            if slot.accepts_path(entity.declaration, true) {
-                push(
-                    format!("{name}.{}", Property::Support.spelling()),
-                    Kind::Support,
-                );
+            if slot.accepts_path(entity.declaration, true)
+                && let Some(qualified) = qualified_match(name, Property::Support, self.prefix)
+            {
+                push(qualified.into(), Kind::Support);
             }
             if matches!(slot, Slot::MeasureTarget { angles: false }) {
-                for property in entity.size_properties() {
-                    push(
-                        format!("{name}.{}", property.spelling()),
-                        Kind::PointProperty,
-                    );
+                for &property in entity.size_properties() {
+                    if let Some(qualified) = qualified_match(name, property, self.prefix) {
+                        push(qualified.into(), Kind::PointProperty);
+                    }
                 }
             }
         }
@@ -254,7 +303,7 @@ impl ConstraintOperandSite<'_> {
         }
         if matches!(slot, Slot::Parameters | Slot::MeasureTarget { .. }) {
             for parameter in declarations.parameters {
-                push(parameter.into(), Kind::Parameter);
+                push(parameter.as_ref().into(), Kind::Parameter);
             }
         }
         if let Slot::FixedPose(kind) = slot {
@@ -287,7 +336,9 @@ fn operand_range(line: &str, byte: usize) -> Option<Range<usize>> {
     Some(start..end)
 }
 
-fn statement_tokens(line: &str) -> Vec<Token<'_>> {
+type StatementTokens<'a> = SmallVec<[Token<'a>; 12]>;
+
+fn statement_tokens(line: &str) -> StatementTokens<'_> {
     syntax::tokens(line).map(|(token, _)| token).collect()
 }
 
@@ -304,85 +355,139 @@ fn matches_prefix(name: &str, prefix: &str) -> bool {
         .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
 }
 
+fn qualified_match(name: &str, property: Property, prefix: &str) -> Option<String> {
+    let property = property.spelling();
+    let matches = if prefix.len() <= name.len() {
+        matches_prefix(name, prefix)
+    } else {
+        prefix
+            .split_at_checked(name.len())
+            .is_some_and(|(owner, suffix)| {
+                name.eq_ignore_ascii_case(owner)
+                    && suffix
+                        .strip_prefix('.')
+                        .is_some_and(|suffix| matches_prefix(property, suffix))
+            })
+    };
+    matches.then(|| format!("{name}.{property}"))
+}
+
 /// Complete the right side of a point constraint in an unfinished sketch.
 /// `row` is zero-based and `byte` is a byte offset within that line.
 pub fn complete_point_constraint(source: &str, row: usize, byte: usize) -> Option<PointCompletion> {
     let line = source.lines().nth(row)?;
-    let replace = operand_range(line, byte)?;
-    let (start, end) = (replace.start, replace.end);
-    let prefix = &line[start..byte];
-    let tokens = statement_tokens(&line[..start]);
-    let tokens = constraint_body(&tokens);
-    let [target, Punct(S::Equal), rhs @ ..] = tokens else {
-        return None;
-    };
-    let (context, first) = match (rhs, midpoint_call(rhs)) {
-        ([], _) => (PointCompletionContext::Placement, None),
-        (_, Some([])) => (
-            PointCompletionContext::MidpointFirst {
-                allows_arc: !line[end..].trim_start().starts_with(','),
-            },
-            None,
-        ),
-        (_, Some([point, Punct(S::Comma)])) => {
-            (PointCompletionContext::MidpointSecond, Some(point.text()))
-        }
-        _ => return None,
-    };
-    let declarations = completion_declarations(source, row)?;
-    if declarations.scope != Scope::Constraint {
-        return None;
-    }
-    let entities = declarations.entities;
-    let target = target.text();
-    if !is_point_reference(&entities, target) {
-        return None;
-    }
-    let mut items = Vec::new();
-    let mut push = |text: String, kind| {
-        if text != target && matches_prefix(&text, prefix) {
-            items.push((text, kind));
-        }
-    };
-    use PointSuggestionKind as Kind;
-    if first.is_none_or(|point| is_point_reference(&entities, point)) {
-        if context == PointCompletionContext::Placement {
-            push(K::Midpoint.spelling().into(), Kind::Midpoint);
-        }
-        for (&name, &entity) in &entities {
-            if entity.declaration == K::Point {
-                push(name.into(), Kind::Point);
-            }
-            for &property in entity.point_properties() {
-                push(format!("{name}.{}", property.spelling()), Kind::Property);
-            }
-            if context == (PointCompletionContext::MidpointFirst { allows_arc: true })
-                && entity.declaration == K::Arc
-            {
-                push(name.into(), Kind::Arc);
-            }
-            if context == PointCompletionContext::Placement
-                && matches!(entity.declaration, K::Ellipse | K::Hyperbola)
-            {
-                for property in [Property::Focus1, Property::Focus2] {
-                    push(format!("{name}.{}", property.spelling()), Kind::Property);
-                }
-            }
-        }
-        push(K::Origin.spelling().into(), Kind::Origin);
-        if context == PointCompletionContext::Placement && prefix.is_empty() {
-            push("(x, y)".into(), Kind::Coordinates);
-        }
-    }
-    items.sort_unstable_by(|(a, a_kind), (b, b_kind)| a_kind.cmp(b_kind).then_with(|| a.cmp(b)));
-    Some(PointCompletion {
-        context,
-        replace,
-        items,
-    })
+    let site = PointCompletionSite::at(line, byte)?;
+    let index = CompletionIndex::from_source(source);
+    site.resolve(&index.declarations(row, line)?)
 }
 
-#[derive(Clone, Copy)]
+struct PointCompletionSite<'a> {
+    context: PointCompletionContext,
+    replace: Range<usize>,
+    prefix: &'a str,
+    target: &'a str,
+    first: Option<&'a str>,
+}
+
+impl<'a> PointCompletionSite<'a> {
+    fn at(line: &'a str, byte: usize) -> Option<Self> {
+        let replace = operand_range(line, byte)?;
+        let (start, end) = (replace.start, replace.end);
+        let prefix = &line[start..byte];
+        let tokens = statement_tokens(&line[..start]);
+        let tokens = constraint_body(&tokens);
+        let [target, Punct(S::Equal), rhs @ ..] = tokens else {
+            return None;
+        };
+        let (context, first) = match (rhs, midpoint_call(rhs)) {
+            ([], _) => (PointCompletionContext::Placement, None),
+            (_, Some([])) => (
+                PointCompletionContext::MidpointFirst {
+                    allows_arc: !line[end..].trim_start().starts_with(','),
+                },
+                None,
+            ),
+            (_, Some([point, Punct(S::Comma)])) => {
+                (PointCompletionContext::MidpointSecond, Some(point.text()))
+            }
+            _ => return None,
+        };
+        Some(Self {
+            context,
+            replace,
+            prefix,
+            target: target.text(),
+            first,
+        })
+    }
+
+    fn resolve(self, declarations: &Declarations<'_>) -> Option<PointCompletion> {
+        let Self {
+            context,
+            replace,
+            prefix,
+            target,
+            first,
+        } = self;
+        if declarations.scope != Scope::Constraint {
+            return None;
+        }
+        let entities = declarations.entities;
+        if !is_point_reference(entities, target) {
+            return None;
+        }
+        let mut items = Vec::new();
+        let mut push = |text: Cow<'_, str>, kind| {
+            if text != target && matches_prefix(&text, prefix) {
+                items.push((text.into_owned(), kind));
+            }
+        };
+        use PointSuggestionKind as Kind;
+        if first.is_none_or(|point| is_point_reference(entities, point)) {
+            if context == PointCompletionContext::Placement {
+                push(K::Midpoint.spelling().into(), Kind::Midpoint);
+            }
+            for (name, &entity) in entities {
+                let name = name.as_ref();
+                if entity.declaration == K::Point {
+                    push(name.into(), Kind::Point);
+                }
+                for &property in entity.point_properties() {
+                    if let Some(qualified) = qualified_match(name, property, prefix) {
+                        push(qualified.into(), Kind::Property);
+                    }
+                }
+                if context == (PointCompletionContext::MidpointFirst { allows_arc: true })
+                    && entity.declaration == K::Arc
+                {
+                    push(name.into(), Kind::Arc);
+                }
+                if context == PointCompletionContext::Placement
+                    && matches!(entity.declaration, K::Ellipse | K::Hyperbola)
+                {
+                    for property in [Property::Focus1, Property::Focus2] {
+                        if let Some(qualified) = qualified_match(name, property, prefix) {
+                            push(qualified.into(), Kind::Property);
+                        }
+                    }
+                }
+            }
+            push(K::Origin.spelling().into(), Kind::Origin);
+            if context == PointCompletionContext::Placement && prefix.is_empty() {
+                push("(x, y)".into(), Kind::Coordinates);
+            }
+        }
+        items
+            .sort_unstable_by(|(a, a_kind), (b, b_kind)| a_kind.cmp(b_kind).then_with(|| a.cmp(b)));
+        Some(PointCompletion {
+            context,
+            replace,
+            items,
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct DeclarationKind {
     declaration: K,
     ellipse_trim: bool,
@@ -416,7 +521,7 @@ impl DeclarationKind {
     }
 }
 
-fn is_point_reference(entities: &HashMap<&str, DeclarationKind>, text: &str) -> bool {
+fn is_point_reference(entities: &EntityNames, text: &str) -> bool {
     if let Some((name, property)) = Property::split(text) {
         return entities
             .get(name)
@@ -426,107 +531,6 @@ fn is_point_reference(entities: &HashMap<&str, DeclarationKind>, text: &str) -> 
         || entities
             .get(text)
             .is_some_and(|entity| entity.declaration == K::Point)
-}
-
-fn completion_declarations(source: &str, row: usize) -> Option<Declarations<'_>> {
-    let mut lines = source.lines().enumerate().filter_map(|(index, raw)| {
-        let code = raw.split('#').next().unwrap_or_default();
-        let content = code.trim_start_matches(' ');
-        let indent = code.len() - content.len();
-        (index == row || !content.trim_end().is_empty()).then_some((
-            index,
-            indent,
-            content.trim_end(),
-        ))
-    });
-    let (_, 0, header) = lines.next()? else {
-        return None;
-    };
-    if !matches!(syntax::tokens(header).next(), Some((Word(K::Sketch), _))) {
-        return None;
-    }
-    let mut lines = lines.peekable();
-    let body_indent = lines.peek()?.1;
-    let mut in_constraints = false;
-    let mut constraint_indent = None;
-    let mut rigid = false;
-    let mut member_indent = None;
-    let mut entities = HashMap::new();
-    let mut parameters = Vec::new();
-    let mut grid = false;
-    let mut scope = None;
-    for (index, indent, line) in lines {
-        if indent > body_indent {
-            if in_constraints {
-                let base = *constraint_indent.get_or_insert(indent);
-                if indent == base {
-                    if index == row {
-                        scope = Some(Scope::Constraint);
-                    }
-                    rigid = matches!(constraint_body(&statement_tokens(line)), [Word(K::Rigid)]);
-                    member_indent = None;
-                } else if indent > base
-                    && rigid
-                    && indent == *member_indent.get_or_insert(indent)
-                    && index == row
-                {
-                    scope = Some(Scope::Rigid);
-                }
-            }
-            continue;
-        }
-        in_constraints = indent == body_indent && line == K::Constrain.spelling();
-        constraint_indent = None;
-        rigid = false;
-        if indent != body_indent {
-            continue;
-        }
-        if index == row {
-            scope = Some(Scope::Sketch);
-        }
-        let mut tokens = syntax::tokens(line).map(|(token, _)| token);
-        let head = match tokens.next() {
-            Some(Word(K::Construction)) => tokens.next(),
-            head => head,
-        };
-        let Some(Word(declaration)) = head else {
-            continue;
-        };
-        match declaration {
-            K::Grid => grid = true,
-            K::Param => {
-                if let Some(name) = tokens
-                    .next()
-                    .map(Token::text)
-                    .filter(|name| identifier(name))
-                {
-                    parameters.push(name);
-                }
-            }
-            _ => {
-                let first = tokens.nth(2);
-                let second = tokens.next();
-                let kind = DeclarationKind {
-                    declaration,
-                    ellipse_trim: declaration == K::Ellipse && second == Some(Word(K::From)),
-                    trim_guide: matches!(
-                        (declaration, first, second),
-                        (K::Ellipse, Some(_), Some(Word(K::Axes)))
-                            | (K::Spline, Some(Word(K::Controls)), _)
-                    ),
-                };
-                for (name, _) in source_entity_names(line).filter(|(name, _)| identifier(name)) {
-                    entities.entry(name).or_insert(kind);
-                }
-            }
-        }
-    }
-    Some(Declarations {
-        entities,
-        parameters,
-        grid,
-        scope: scope?,
-    })
 }
 
 #[cfg(test)]
