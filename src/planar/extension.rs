@@ -254,7 +254,7 @@ impl Evaluation<'_> {
                 let target = self.arc(index);
                 arc.round_hit(target.center, target.radius(), Some(target))
             }
-            ExtensionTarget::Path(_) => unreachable!("extension targets are bounded curves"),
+            ExtensionTarget::Path(_) => unreachable!("extension targets are bounded paths"),
         }
     }
 
@@ -287,7 +287,7 @@ impl Evaluation<'_> {
                     .find(|hit| arc.outside(hit.minus(arc.center)) <= HIT_TOLERANCE)
                     .ok_or(HitFailure::Missing)
             }
-            ExtensionTarget::Path(_) => unreachable!("extension targets are bounded curves"),
+            ExtensionTarget::Path(_) => unreachable!("extension targets are bounded paths"),
         }
     }
 

@@ -27,7 +27,7 @@ cargo run --locked --features editor --bin geomera-editor -- examples/slotted-fl
 ```
 
 Drag control point **B** in the rational quarter circle to reshape the spline.
-The hatch strokes follow the curve as you drag.
+Hatching follows the profile boundary as you drag.
 [Spline source](examples/rational-quarter-circle.geom) ·
 [Editor screenshot](docs/editor-spline-preview.png)
 

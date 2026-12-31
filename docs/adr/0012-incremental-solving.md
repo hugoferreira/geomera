@@ -119,7 +119,7 @@ diagnostic line numbers and branch selection against the current sketch.
 
 Analyze topology independently of solver connectivity. Compare the assembled
 branch with its retained geometry. Reuse profiles when boundary identities,
-canonical endpoints, curve geometry, and diagnostic names agree. An isolated
+canonical endpoints, path geometry, and diagnostic names agree. An isolated
 point or construction entity can move without changing those inputs. Reuse
 hatch resolution when the hatch rows also agree. Resolve edited hatch rows
 against the retained profiles.

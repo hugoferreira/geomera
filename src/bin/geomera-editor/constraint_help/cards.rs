@@ -25,8 +25,8 @@ pub(super) fn get(kind: Kind) -> Card {
             "M = midpoint(A, B)",
         ),
         Kind::Incidence => (
-            "Place a point on a bounded curve or sketch axis. Use .support to extend a bounded curve, or at to select a spline parameter.",
-            "on <point-ref> <curve[.support] | X | Y>\non <point-ref> supporting <curve>\non <point-ref> <spline[.support]> at <parameter>\n[construction] point <name> = intersection(<locus>, <locus>)\n<point-ref> = <ellipse-or-hyperbola>.(focus1 | focus2)",
+            "Place a point on a bounded path or sketch axis. Use .support to extend a bounded path, or at to select a spline parameter.",
+            "on <point-ref> <path[.support] | X | Y>\non <point-ref> supporting <path>\non <point-ref> <spline[.support]> at <parameter>\n[construction] point <name> = intersection(<locus>, <locus>)\n<point-ref> = <ellipse-or-hyperbola>.(focus1 | focus2)",
             "on P AB",
         ),
         Kind::Along => (
@@ -45,8 +45,8 @@ pub(super) fn get(kind: Kind) -> Card {
             "continue CD AB",
         ),
         Kind::Extended => (
-            "Place a new point on a line or arc's continuation, at a named point or the first forward hit on a bounded curve.",
-            "[construction] point <name> = extended(<line | arc>, <point | bounded-curve>)",
+            "Place a new point on a line or arc's continuation, at a named point or the first forward hit on a bounded path.",
+            "[construction] point <name> = extended(<line | arc>, <point | bounded-path>)",
             "point Hit = extended(AB, CD)",
         ),
         Kind::Horizontal => (
@@ -105,8 +105,8 @@ pub(super) fn get(kind: Kind) -> Card {
             "H.diameter = 4",
         ),
         Kind::Angle => (
-            "Set or bound a directed turn. Positive angles turn clockwise. One direction is measured from positive X. At a contact, use each curve's tangent.",
-            "angle [<from>] <to> = <angle> | angle [<from>] <to>\nangle <curve> <curve> at <point-ref> = <angle> | angle [<from>] <to>\nangle [<from>] <to> <bound> <angle>\nangle <curve> <curve> at <point-ref> <bound> <angle>\n<bound> = >= | <=",
+            "Set or bound a directed turn. Positive angles turn clockwise. One direction is measured from positive X. At a contact, use each path's tangent.",
+            "angle [<from>] <to> = <angle> | angle [<from>] <to>\nangle <path> <path> at <point-ref> = <angle> | angle [<from>] <to>\nangle [<from>] <to> <bound> <angle>\nangle <path> <path> at <point-ref> <bound> <angle>\n<bound> = >= | <=",
             "angle AB = 30",
         ),
         Kind::Sweep => (
@@ -125,8 +125,8 @@ pub(super) fn get(kind: Kind) -> Card {
             "gap AB H = 1",
         ),
         Kind::Tangent => (
-            "Make two curves touch with a common tangent. A line and round curve can appear in either order. Use .support to extend a bounded operand. With a conic or spline, name the contact point.",
-            "tangent <line[.support]> <round> [left | right] [at <point-ref>]\ntangent <round> <round> (external | internal) [at <point-ref>]\ntangent <conic-or-spline> <curve> at <point-ref>",
+            "Make two paths touch with a common tangent. A line and round curve can appear in either order. Use .support to extend a bounded operand. With a conic or spline, name the contact point.",
+            "tangent <line[.support]> <round> [left | right] [at <point-ref>]\ntangent <round> <round> (external | internal) [at <point-ref>]\ntangent <conic-or-spline> <path> at <point-ref>",
             "tangent AB H",
         ),
         Kind::Continuity => (

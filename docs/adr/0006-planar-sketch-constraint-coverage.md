@@ -98,7 +98,7 @@ constraint ranks feasible configurations.
 | Distance and projection | A construction segment can express a nonzero point-to-point distance. Add direct point-to-point and point-to-origin measures, signed perpendicular point-to-line distance, and signed projection of the displacement between two points onto a named direction. |
 | Equal length and dimension relationships | Add equal lengths, length ratios, and length differences between lines. Add equality of two perpendicular point-to-line distances and equality of a line length with a perpendicular distance. |
 | Angle and orientation | Add a line bearing from the sketch X axis, a prescribed angle between lines, equality of two angles, and same or opposite directed headings. Represent orientation and supplementary-angle choice explicitly. Parallelism and perpendicularity already apply to line directions. |
-| Intersection and contact angle | Add an angle, including perpendicularity, at a common point. A line-line angle describes direction alone today. Curve variants require incidence and tangents at the specified point. |
+| Intersection and contact angle | Add an angle, including perpendicularity, at a common point. A line-line angle describes direction alone today. Contact angles require incidence and tangents at the specified point. |
 | Radius and equal radii | A fixed circle radius can be expressed with twice that value as the diameter. Add radius syntax and equality of radii or diameters between circles. Share the same size measure with circular arcs when those exist. |
 | Concentricity | Two circles can already share a named center. Add direct center-to-center coincidence and extend it to circular arcs when those exist. |
 | Tangency | Add a line tangent to a circle and internal or external tangency between circles. Define optional contact-point incidence and whether the contact must lie on the finite line segment. |
@@ -202,7 +202,7 @@ External geometry may later provide operands to the same relations.
 
 A small typed vocabulary can represent several editor commands without
 adding a unique solver relation for each one. Coincidence must carry enough
-information for profile connectivity, and curve contact must include the
+information for profile connectivity, and contact between paths must include the
 chosen parameter range and branch. Prefer a reusable typed measurement where
 its semantics match. Keep explicit relation types where a formula alone
 would lose contact, connectivity, or branch information.

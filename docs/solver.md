@@ -63,17 +63,17 @@ appear as separate solution branches.
 ## Topology
 
 The library uses shared endpoint identities and explicit hard coincidence to
-find closed chains of lines and circular arcs. Distinct entities retain their source identities.
+find closed chains of paths. Distinct entities retain their source identities.
 Coincident endpoint classes use the earliest declared point as the boundary
 vertex. Two endpoints that merely solve to the same coordinates remain distinct.
 A component with open ends or branches can still be drawn, with a diagnostic
-and no boundary from that component. Circles are closed boundaries. Touching or
-intersecting boundaries, self-intersecting chains, and zero-area loops produce
-diagnostics.
+and no boundary from that component. Closed paths can form boundaries on their
+own. Touching or intersecting boundaries, self-intersecting chains, and zero-area
+loops produce diagnostics.
 
 Nesting alternates between profile and hole. A boundary inside a hole starts
-a new profile. Construction lines, circles, and arcs are excluded from topology even
-when visible. Profiles express connectivity and containment for downstream CAD
+a new profile. Construction paths are excluded from topology even when visible.
+Profiles express connectivity and containment for downstream CAD
 consumers. SVG and DXF draw the individual entities and dimension labels.
 
 

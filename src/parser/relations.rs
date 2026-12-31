@@ -46,7 +46,7 @@ impl OperandReader<'_> {
             .iter()
             .any(|name| matches!(Property::split(name), Some((_, Property::Support))))
         {
-            return Err(self.error("'extended' takes a declared line or arc guide and a point or bounded curve; remove '.support'"));
+            return Err(self.error("'extended' takes a declared line or arc guide and a point or bounded path; remove '.support'"));
         }
         let (guide, end) = match self.entities.get(guide).copied() {
             Some(Entity::Line(index)) => {

@@ -156,7 +156,7 @@ impl OperandReader<'_> {
         tokens: &[Token<'_>],
     ) -> Result<HatchAnnotation, Diagnostic> {
         let [selector, settings @ ..] = tokens else {
-            return Err(self.error("expected a curve on the outer boundary after 'hatch'"));
+            return Err(self.error("expected a path on the outer boundary after 'hatch'"));
         };
         let name = selector.text();
         let boundary = self.boundary_selector(name).ok_or_else(|| {

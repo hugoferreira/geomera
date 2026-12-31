@@ -1,5 +1,5 @@
 //! Section hatching derived from closed profile boundaries.
-use super::{Curve, Round, ends};
+use super::{BoundaryPath, Round, ends};
 use crate::{Boundary, Diagnostic, Geometry, PathEdge, Position, Units, diagnostic};
 use serde::Serialize;
 use std::f64::consts::FRAC_PI_2;
@@ -102,7 +102,7 @@ fn resolve(
                     .flat_map(|profile| &profile.holes)
                     .any(|hole| row.boundary.belongs_to(hole));
                 let message = if hole {
-                    "hatch selector is on a hole; select a curve on the outer boundary"
+                    "hatch selector is on a hole; select a path on the outer boundary"
                 } else {
                     "hatch selector is not on a closed material profile"
                 };
@@ -173,7 +173,7 @@ pub fn hatch_strokes(geometry: &Geometry, minimum_spacing: f64) -> Vec<[Position
 }
 
 struct Pattern<'a> {
-    curves: Vec<Curve<'a>>,
+    paths: Vec<BoundaryPath<'a>>,
     rotation: f64,
     spacing: f64,
     min_y: f64,
@@ -184,21 +184,21 @@ impl<'a> Pattern<'a> {
     fn new(geometry: &'a Geometry, region: HatchRegion) -> Self {
         let rotation = region.angle.to_radians();
         let profile = &geometry.profiles[region.profile];
-        let mut curves = boundary_curves(geometry, &profile.boundary, rotation);
-        let (min_y, max_y) = curves
+        let mut paths = boundary_paths(geometry, &profile.boundary, rotation);
+        let (min_y, max_y) = paths
             .iter()
             .flat_map(y_extents)
             .fold((f64::INFINITY, f64::NEG_INFINITY), |(min, max), y| {
                 (min.min(y), max.max(y))
             });
-        curves.extend(
+        paths.extend(
             profile
                 .holes
                 .iter()
-                .flat_map(|hole| boundary_curves(geometry, hole, rotation)),
+                .flat_map(|hole| boundary_paths(geometry, hole, rotation)),
         );
         Self {
-            curves,
+            paths,
             rotation,
             spacing: region.spacing,
             min_y,
@@ -224,18 +224,18 @@ impl<'a> Pattern<'a> {
             crossings.clear();
             along_boundary.clear();
             let y = (row as f64 + 0.5) * self.spacing;
-            for curve in &self.curves {
-                match curve {
-                    Curve::Segment(a, b) => {
+            for path in &self.paths {
+                match path {
+                    BoundaryPath::Segment(a, b) => {
                         if (a.y > y) != (b.y > y) {
                             crossings.push(a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y));
                         } else if a.y == y && b.y == y {
                             along_boundary.push([a.x.min(b.x), a.x.max(b.x)]);
                         }
                     }
-                    Curve::Round(round) => crossings.extend(round.crossings(y)),
-                    Curve::Parametric(curve) => crossings.extend(curve.crossings(y)),
-                    Curve::Spline(curve) => {
+                    BoundaryPath::Round(round) => crossings.extend(round.crossings(y)),
+                    BoundaryPath::Parametric(curve) => crossings.extend(curve.crossings(y)),
+                    BoundaryPath::Spline(curve) => {
                         crossings.extend(curve.spline.crossings(y));
                         along_boundary.extend(curve.spline.boundary_intervals(y));
                     }
@@ -263,11 +263,11 @@ impl<'a> Pattern<'a> {
     }
 }
 
-fn boundary_curves<'a>(
+fn boundary_paths<'a>(
     geometry: &'a Geometry,
     boundary: &Boundary,
     rotation: f64,
-) -> Vec<Curve<'a>> {
+) -> Vec<BoundaryPath<'a>> {
     let point = |index: usize| {
         let vertex = geometry.profile_vertex(index);
         geometry.points[vertex].position.rotated(rotation)
@@ -276,11 +276,11 @@ fn boundary_curves<'a>(
         Boundary::Lines { points, .. } => points
             .iter()
             .zip(points.iter().cycle().skip(1))
-            .map(|(&a, &b)| Curve::Segment(point(a), point(b)))
+            .map(|(&a, &b)| BoundaryPath::Segment(point(a), point(b)))
             .collect(),
         Boundary::Circle { circle } => {
             let circle = &geometry.circles[*circle];
-            vec![Curve::Round(Round::circle(
+            vec![BoundaryPath::Round(Round::circle(
                 circle.center.rotated(rotation),
                 circle.radius,
             ))]
@@ -299,9 +299,9 @@ fn boundary_curves<'a>(
                 PathEdge::Line { reversed, .. } => {
                     let [a, b] = ends(geometry, edge).map(point);
                     if reversed {
-                        Curve::Segment(b, a)
+                        BoundaryPath::Segment(b, a)
                     } else {
-                        Curve::Segment(a, b)
+                        BoundaryPath::Segment(a, b)
                     }
                 }
                 PathEdge::Arc { arc, reversed } => {
@@ -310,7 +310,7 @@ fn boundary_curves<'a>(
                     round.start += rotation;
                     round.center = round.center.rotated(rotation);
                     round.endpoints = if reversed { [b, a] } else { [a, b] };
-                    Curve::Round(round)
+                    BoundaryPath::Round(round)
                 }
                 PathEdge::Curve { .. } => rotate_parametric(geometry, edge, rotation),
             })
@@ -318,20 +318,24 @@ fn boundary_curves<'a>(
     }
 }
 
-fn rotate_parametric<'a>(geometry: &'a Geometry, edge: &PathEdge, rotation: f64) -> Curve<'a> {
-    match super::path_curve(geometry, edge) {
-        Curve::Parametric(curve) => Curve::Parametric(curve.rotated(rotation)),
-        Curve::Spline(curve) => Curve::Spline(curve.rotated(rotation)),
+fn rotate_parametric<'a>(
+    geometry: &'a Geometry,
+    edge: &PathEdge,
+    rotation: f64,
+) -> BoundaryPath<'a> {
+    match super::boundary_path(geometry, edge) {
+        BoundaryPath::Parametric(curve) => BoundaryPath::Parametric(curve.rotated(rotation)),
+        BoundaryPath::Spline(curve) => BoundaryPath::Spline(curve.rotated(rotation)),
         _ => unreachable!("parametric path edge"),
     }
 }
 
-fn y_extents(curve: &Curve<'_>) -> [f64; 4] {
-    match curve {
-        Curve::Segment(a, b) => [a.y, b.y, a.y, b.y],
-        Curve::Parametric(curve) => curve.y_extents(),
-        Curve::Spline(curve) => curve.spline.y_extents(),
-        Curve::Round(round) => {
+fn y_extents(path: &BoundaryPath<'_>) -> [f64; 4] {
+    match path {
+        BoundaryPath::Segment(a, b) => [a.y, b.y, a.y, b.y],
+        BoundaryPath::Parametric(curve) => curve.y_extents(),
+        BoundaryPath::Spline(curve) => curve.spline.y_extents(),
+        BoundaryPath::Round(round) => {
             let at = |angle| {
                 let travel = crate::arc_geometry::angle_travel(round.start, round.sweep, angle);
                 if travel <= round.sweep.abs() {

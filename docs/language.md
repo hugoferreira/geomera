@@ -87,6 +87,9 @@ statements. Keep solver and rendering details out of the sketch.
 
 ## Entities
 
+A sketch entity is a point or a path. Paths include lines, circles, arcs,
+conics, and splines. See the [vocabulary](vocabulary.md) for these terms.
+
 | Declaration | Meaning |
 | --- | --- |
 | `point A, B` | Declare two points with initially unknown coordinates. |
@@ -221,9 +224,9 @@ a trim endpoint, use the derivative from inside the retained interval.
 
 ### Placement and connectivity
 
-A point reference is a point name, `origin`, a line or bounded curve's `.start` or
-`.end`, or a circle or arc's `.center`. Arc point references and line
-endpoint references resolve to their declared points. The built-in `origin`
+A point reference is a point name, `origin`, a path's `.start` or `.end` where
+it has named endpoints, or a circle or arc's `.center`. Arc point references
+and line endpoint references resolve to their declared points. The built-in `origin`
 always denotes `(0, 0)`.
 
 | Entry | Effect |
@@ -260,7 +263,7 @@ A named point target must lie on that continuation. For a bounded segment,
 arc, or circle target, use the first isolated hit in the guide's direction.
 Hits at target endpoints and grazing contacts count. Skip a hit at the guide
 end. An overlap gives an error because it contains a span of hits. Use bare
-curve names for bounded targets. The nearest hit is computed for each solved
+path names for bounded targets. The nearest hit is computed for each solved
 guide and target configuration.
 [Extend to a point](../examples/extend-to-point.geom) ·
 [Extend to a path](../examples/extend-to-path.geom)
@@ -273,10 +276,10 @@ the center.
 [Extend an arc to a point](../examples/extend-arc-to-point.geom) ·
 [Extend an arc to a path](../examples/extend-arc-to-path.geom)
 
-Use `along KeptLine LineGuide` or `along KeptArc ArcGuide` to keep a curve
+Use `along KeptLine LineGuide` or `along KeptArc ArcGuide` to keep a path
 on a contiguous portion of a bounded guide of the same kind. The start and
 end must lie on the guide in its direction of travel. The guide's endpoints
-are included, so the kept curve can also span the entire guide.
+are included, so the kept path can also span the entire guide.
 
 Arcs related by `along` share a center and radius. An arc with an omitted center takes
 the center from its single guide. Guide declarations and their constraints
@@ -409,9 +412,9 @@ reference boundary = perimeter Base
 Reference values are included in the solve report and CAD sketch JSON,
 even when dimensions are hidden. Lengths use sketch units, areas use
 square sketch units, and angles use clockwise degrees. For profile
-measurements, name a curve on the outer boundary. Area subtracts holes,
+measurements, name a path on the outer boundary. Area subtracts holes,
 and perimeter includes their boundaries. The value is unavailable when
-that curve belongs to no closed material profile in the selected solution.
+that path belongs to no closed material profile in the selected solution.
 
 Use `dimension span below` in the render block to draw the reference span
 in parentheses. Named references never edit a driving target. Measurements
@@ -597,9 +600,9 @@ notation without generating a section view.
 
 ### Section hatching
 
-Use a `hatch` row under `render` to mark a material profile. Name any
-line, arc, or circle on its outer boundary. Hatching follows that
-boundary and leaves enclosed holes clear. Select a nested island
+Use a `hatch` row under `render` to mark a material profile. Name a path on
+its outer boundary. Hatching follows that boundary and leaves enclosed
+holes clear. Select a nested island
 separately if it also represents material.
 
 ```geomera
@@ -615,5 +618,5 @@ order. Hatching follows the selected solution branch and adds no solver
 constraints. The [section hatching example](../examples/section-hatching.geom)
 shows a profile with a recess, a bore, and an unhatched nested island.
 
-See [topology](solver.md#topology) for how connected curves and nested
+See [topology](solver.md#topology) for how connected paths and nested
 boundaries become profiles.

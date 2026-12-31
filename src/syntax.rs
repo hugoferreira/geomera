@@ -242,7 +242,7 @@ impl Keyword {
             ),
             Self::Hatch => (
                 "hatch Wall",
-                "Fill the selected closed profile with strokes, leaving holes clear. Name a curve on its outer boundary.",
+                "Fill the selected closed profile with strokes, leaving holes clear. Name a path on its outer boundary.",
             ),
             Self::Spacing => (
                 "hatch Wall spacing 2",
@@ -250,7 +250,7 @@ impl Keyword {
             ),
             Self::On => (
                 "on P AB",
-                "Place a point on a curve or axis. In a render setting, on enables the option.",
+                "Place a point on a path or axis. In a render setting, on enables the option.",
             ),
             Self::Off => ("dimensions off", "Hide the selected rendering option."),
             Self::Disabled => (
@@ -310,7 +310,7 @@ impl Keyword {
             ),
             Self::Tangent => (
                 "tangent AB H",
-                "Require curves to touch with a common tangent.",
+                "Require paths to touch with a common tangent.",
             ),
             Self::Collinear => (
                 "collinear A B C",
@@ -330,7 +330,7 @@ impl Keyword {
             ),
             Self::Extended => (
                 "point Hit = extended(Guide, Boundary)",
-                "Follow a line or arc past its end to a point or the nearest forward hit on a bounded curve.",
+                "Follow a line or arc past its end to a point or the nearest forward hit on a bounded path.",
             ),
             Self::Continue => (
                 "continue Tail Guide",
@@ -630,7 +630,7 @@ pub enum SourceHighlight {
     Keyword(Range<usize>),
     XAxis(Range<usize>),
     YAxis(Range<usize>),
-    /// A declaration name or a reference to a declared non-point entity.
+    /// A declaration name or a reference to a declared path.
     Declaration(Range<usize>),
     Point(Range<usize>),
     Number(Range<usize>),
@@ -778,9 +778,9 @@ pub fn source_point_names(line: &str) -> impl Iterator<Item = &str> {
     declared_entity_names(line, Some(SourceEntityKind::Point)).map(|(name, _)| name)
 }
 
-/// Non-point entity names declared on a source line.
-pub fn source_curve_names(line: &str) -> impl Iterator<Item = &str> {
-    declared_entity_names(line, Some(SourceEntityKind::Curve)).map(|(name, _)| name)
+/// Path names declared on a source line.
+pub fn source_path_names(line: &str) -> impl Iterator<Item = &str> {
+    declared_entity_names(line, Some(SourceEntityKind::Path)).map(|(name, _)| name)
 }
 
 /// The entity roles distinguished by source highlighting.
@@ -788,7 +788,7 @@ pub fn source_curve_names(line: &str) -> impl Iterator<Item = &str> {
 pub enum SourceEntityKind {
     Point,
     /// A line, circle, arc, conic, or spline.
-    Curve,
+    Path,
 }
 
 impl SourceEntityKind {
@@ -797,7 +797,7 @@ impl SourceEntityKind {
         match keyword {
             K::Point => Some(Self::Point),
             K::Line | K::Circle | K::Arc | K::Ellipse | K::Parabola | K::Hyperbola | K::Spline => {
-                Some(Self::Curve)
+                Some(Self::Path)
             }
             _ => None,
         }
@@ -806,7 +806,7 @@ impl SourceEntityKind {
     fn highlight(self, bytes: Range<usize>) -> SourceHighlight {
         match self {
             Self::Point => SourceHighlight::Point(bytes),
-            Self::Curve => SourceHighlight::Declaration(bytes),
+            Self::Path => SourceHighlight::Declaration(bytes),
         }
     }
 }
@@ -865,13 +865,13 @@ pub fn source_highlights_with_points<'a>(
 pub fn source_highlights_with_entities<'a>(
     line: &'a str,
     is_point: impl Fn(&str) -> bool + 'a,
-    is_curve: impl Fn(&str) -> bool + 'a,
+    is_path: impl Fn(&str) -> bool + 'a,
 ) -> impl Iterator<Item = SourceHighlight> + 'a {
     source_highlights_with_entity_kinds(line, move |name| {
         if is_point(name) {
             Some(SourceEntityKind::Point)
         } else {
-            is_curve(name).then_some(SourceEntityKind::Curve)
+            is_path(name).then_some(SourceEntityKind::Path)
         }
     })
 }
@@ -903,7 +903,7 @@ pub fn source_highlights_with_entity_kinds<'a>(
         declares_points && !derived_point || declaration == Some(Token::Word(K::Circle));
     let declares_one = matches!(declaration, Some(Token::Word(keyword)) if
         matches!(keyword, K::Sketch | K::Param | K::Reference)
-            || SourceEntityKind::declared_by(keyword) == Some(SourceEntityKind::Curve));
+            || SourceEntityKind::declared_by(keyword) == Some(SourceEntityKind::Path));
     parts
         .into_iter()
         .zip(spans)
@@ -1397,6 +1397,24 @@ mod tests {
                 |span| matches!(span, SourceHighlight::Number(bytes) if &line[bytes.start..bytes.end] == "2.5")
             )
         );
+    }
+
+    #[test]
+    fn path_names_cover_straight_and_curved_declarations() {
+        for (source, name) in [
+            ("line Edge = A -- B", "Edge"),
+            ("construction circle Hole", "Hole"),
+            ("arc Round = A -- B around O", "Round"),
+            ("ellipse Rim = O axes A B", "Rim"),
+            ("spline Blend = controls A, B, C, D", "Blend"),
+        ] {
+            assert_eq!(source_path_names(source).collect::<Vec<_>>(), [name]);
+            assert_eq!(
+                source_entity_names(source).collect::<Vec<_>>(),
+                [(name, SourceEntityKind::Path)]
+            );
+        }
+        assert!(source_path_names("point A").next().is_none());
     }
 
     #[test]
