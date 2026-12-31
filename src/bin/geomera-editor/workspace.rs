@@ -60,7 +60,11 @@ impl Editor {
             .show(ui, |ui| self.document_bar(ui, &tokens, preview_visible));
 
         egui::Panel::bottom("workspace-status")
-            .frame(bar_frame(&tokens))
+            .frame(
+                Frame::new()
+                    .fill(tokens.surface.sunken)
+                    .inner_margin(Margin::symmetric(18, 2)),
+            )
             .show(ui, |ui| self.workspace_status(ui, &tokens));
         if self.workspace.diagnostics_open
             && (self.diagnostic_count() > 0 || self.free_motion().is_some())
@@ -705,6 +709,25 @@ mod tests {
         assert!(output.shapes.iter().any(|shape| matches!(
             &shape.shape,
             egui::Shape::Rect(fill) if fill.rect == preview.rect && fill.fill == source.fill
+        )));
+        let footer = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect)
+                    if rect.rect.x_range() == toolbar.x_range() && rect.rect.bottom() == 620.0 =>
+                {
+                    Some(rect)
+                }
+                _ => None,
+            })
+            .expect("status bar background");
+        assert_eq!(footer.fill, source.fill);
+        assert_eq!(footer.rect.height(), 28.0);
+        assert!(output.shapes.iter().any(|shape| matches!(
+            &shape.shape,
+            egui::Shape::Text(label) if label.galley.text() == "Solving…"
+                && label.pos.x == footer.rect.left() + 18.0
         )));
         let [source_pane, _] = [(source, preview), (preview, source)].map(|(pane, neighbor)| {
             output
