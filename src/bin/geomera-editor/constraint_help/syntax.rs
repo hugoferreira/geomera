@@ -5,16 +5,16 @@ use eframe::egui::{
 use egui_pop_editors::tokens::EditorTokens;
 use geomera::SourceEntityKind;
 
-pub(super) fn layout(
+pub(super) fn append(
+    job: &mut LayoutJob,
     source: &str,
     style: &Style,
     colors: &EditorTokens,
     text_color: Color32,
-) -> LayoutJob {
+) {
     let font_id = TextStyle::Monospace.resolve(style);
     let format = |color| TextFormat::simple(font_id.clone(), color);
     let plain = format(text_color);
-    let mut job = LayoutJob::default();
 
     for (row, line) in source.split('\n').enumerate() {
         if row > 0 {
@@ -32,7 +32,6 @@ pub(super) fn layout(
         }
         job.append(&line[start..], 0.0, plain.clone());
     }
-    job
 }
 
 fn mask_placeholders(line: &str) -> String {
@@ -61,7 +60,8 @@ mod tests {
         let ctx = eframe::egui::Context::default();
         let colors = EditorTokens::of(&ctx);
         let source = "length <segment or arc> <= 8";
-        let job = layout(source, &Style::default(), &colors, Color32::WHITE);
+        let mut job = LayoutJob::default();
+        append(&mut job, source, &Style::default(), &colors, Color32::WHITE);
         assert_eq!(job.text, source);
         for (part, kind) in [
             ("length", Kind::Keyword),
@@ -87,7 +87,9 @@ mod tests {
         for &kind in geomera::ConstraintKind::ALL {
             let card = super::super::cards::get(kind);
             for text in [card.syntax, card.example] {
-                assert_eq!(layout(text, &style, &colors, Color32::WHITE).text, text);
+                let mut job = LayoutJob::default();
+                append(&mut job, text, &style, &colors, Color32::WHITE);
+                assert_eq!(job.text, text);
             }
         }
     }

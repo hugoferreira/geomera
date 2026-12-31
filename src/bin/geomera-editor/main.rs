@@ -856,10 +856,18 @@ mod tests {
     }
 
     #[rstest::rstest]
-    #[case("    constrain", &["Start a block of relationships"])]
-    #[case("        horizontal AB", &["Horizontal", "horizontal <segment>",
+    #[case("    constrain", "constrain", &["Start a block of relationships"])]
+    #[case("    line AB = A -- B", "line", &["Declare a finite segment between two named points."])]
+    #[case("        horizontal AB", "horizontal", &["Horizontal", "horizontal <segment>",
         "horizontal <point-ref> <point-ref>", "Before", "After"])]
-    fn resting_over_source_shows_the_expected_help(#[case] row: &str, #[case] expected: &[&str]) {
+    #[case("        H.center = midpoint(A, C)", "center", &["Use the center of a circle, arc, ellipse, or hyperbola as a point.", "H.center = A"])]
+    #[case("        H.center = midpoint(A, C)", "midpoint", &["Midpoint", "Before", "After"])]
+    #[case("        H.diameter = 10", "diameter", &["Diameter", "Before", "After"])]
+    fn resting_over_source_shows_the_expected_help(
+        #[case] row: &str,
+        #[case] token: &str,
+        #[case] expected: &[&str],
+    ) {
         let ctx = egui::Context::default();
         let mut editor = Editor::new(geomera::BRACKET.into(), None, &ctx);
         let (sketch, map) = geomera::parse_with_source_map(geomera::BRACKET).unwrap();
@@ -894,7 +902,7 @@ mod tests {
                 if text.galley.text() != row {
                     return None;
                 }
-                let cursor = egui::text::CCursor::new(row.len() - row.trim_start().len() + 3);
+                let cursor = egui::text::CCursor::new(row.find(token).unwrap() + 3);
                 Some(text.pos + text.galley.pos_from_cursor(cursor).center().to_vec2())
             })
             .expect("source row is painted");

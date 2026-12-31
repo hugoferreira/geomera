@@ -389,8 +389,7 @@ mod tests {
         for expected in [
             "Fixed geometry",
             "Hard constraint",
-            "Example",
-            "A = origin",
+            "Example  A = origin",
             "Before",
             "After",
         ] {

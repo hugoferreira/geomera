@@ -3,7 +3,10 @@ mod sketch;
 mod syntax;
 
 use crate::icons::Icon;
-use eframe::egui::{self, Context, Frame, RichText, Sense, Stroke, Ui, Vec2};
+use eframe::egui::{
+    self, Context, Frame, RichText, Sense, Stroke, TextStyle, Ui, Vec2,
+    text::{LayoutJob, TextFormat},
+};
 use egui_pop_core::theme::Tokens;
 use egui_pop_editors::tokens::EditorTokens;
 use geomera::ConstraintSource;
@@ -23,17 +26,6 @@ struct Card {
 pub(super) fn show(ui: &mut Ui, tokens: &Tokens, source: &ConstraintSource) {
     let card = cards::get(source.kind);
     let editor_colors = EditorTokens::of(ui.ctx());
-    let code = |ui: &mut Ui, text| {
-        ui.add(
-            egui::Label::new(syntax::layout(
-                text,
-                ui.style(),
-                &editor_colors,
-                tokens.text.default,
-            ))
-            .wrap(),
-        );
-    };
     ui.set_width(width(ui.ctx()));
     ui.spacing_mut().item_spacing.y = 7.0;
 
@@ -64,12 +56,34 @@ pub(super) fn show(ui: &mut Ui, tokens: &Tokens, source: &ConstraintSource) {
     ui.add(egui::Label::new(card.description).wrap());
     inset(tokens).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        code(ui, card.syntax);
+        let mut syntax = LayoutJob::default();
+        syntax::append(
+            &mut syntax,
+            card.syntax,
+            ui.style(),
+            &editor_colors,
+            tokens.text.default,
+        );
+        ui.add(egui::Label::new(syntax).wrap());
     });
-    ui.horizontal_wrapped(|ui| {
-        ui.strong("Example");
-        code(ui, card.example);
-    });
+    let mut example = LayoutJob::default();
+    example.append(
+        if card.example.contains('\n') {
+            "Example\n"
+        } else {
+            "Example  "
+        },
+        0.0,
+        TextFormat::simple(TextStyle::Body.resolve(ui.style()), tokens.text.strong),
+    );
+    syntax::append(
+        &mut example,
+        card.example,
+        ui.style(),
+        &editor_colors,
+        tokens.text.default,
+    );
+    ui.add(egui::Label::new(example).wrap());
     sketch::show(ui, tokens, source.kind);
 }
 

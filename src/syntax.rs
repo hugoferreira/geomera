@@ -704,8 +704,8 @@ pub fn source_keyword_help(line: &str, byte: usize) -> Option<SourceKeywordHelp>
         }
         let (example, description) = match property {
             Property::Center => (
-                "H.center = midpoint(A, B)",
-                "Use the center of a circle or arc as a point.",
+                "H.center = A",
+                "Use the center of a circle, arc, ellipse, or hyperbola as a point.",
             ),
             Property::Radius => ("H.radius = 5", "Measure or set the radius in sketch units."),
             Property::Diameter => (

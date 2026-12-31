@@ -4,7 +4,10 @@ use egui_pop_editors::assist::{
     AssistProvider, CompletionItem, Hover, ItemKind, Reply, Request, Trigger,
 };
 use egui_pop_editors::buffer::{Pos, Span, byte_at};
-use geomera::{ConstraintSource, GridShape, SourceMap, Units, source_keywords, source_properties};
+use geomera::{
+    ConstraintKind, ConstraintSource, GridShape, SourceMap, Units, source_keywords,
+    source_properties,
+};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -84,13 +87,17 @@ pub(super) fn show_constraint_hover(
         let mut plain = None;
         if source.version() == request.version && pointer.is_some() {
             let (line, constraint) = lookup(request.at);
-            if constraint.is_some() {
+            plain = hover_at(&line, request.at);
+            if constraint.is_some_and(|constraint| {
+                !plain
+                    .as_ref()
+                    .is_some_and(|help| operand_property_help(&line, help, constraint.kind))
+            }) {
                 anchor = Some(ConstraintHover {
                     at: request.at,
                     version: request.version,
                 });
-            } else {
-                plain = hover_at(&line, request.at);
+                plain = None;
             }
         }
         ctx.data_mut(|data| data.insert_temp(anchor_id, anchor));
@@ -131,6 +138,29 @@ pub(super) fn show_constraint_hover(
         .width(super::constraint_help::width(ctx))
         .show(|ui| super::constraint_help::show(ui, &Tokens::of(ctx), constraint));
     }
+}
+
+fn operand_property_help(line: &str, help: &Hover, kind: ConstraintKind) -> bool {
+    let Some(span) = help.span else { return false };
+    let start = byte_at(line, span.start.col);
+    let end = byte_at(line, span.end.col);
+    if !line[..start].ends_with('.') {
+        return false;
+    }
+    // Keep the constraint card on properties that the row directly drives.
+    // Other properties, such as H.center in a midpoint row, name an operand.
+    let drives_constraint = line[end..].trim_start().starts_with(['=', '<', '>'])
+        && matches!(
+            (kind, &line[start..end]),
+            (ConstraintKind::Coordinate, "x" | "y")
+                | (
+                    ConstraintKind::Radius,
+                    "radius" | "major" | "minor" | "focal" | "transverse" | "conjugate"
+                )
+                | (ConstraintKind::Diameter, "diameter")
+                | (ConstraintKind::Sweep, "sweep")
+        );
+    !drives_constraint
 }
 
 fn constraint_at<'a>(map: &'a SourceMap, line: &str, at: Pos) -> Option<&'a ConstraintSource> {
