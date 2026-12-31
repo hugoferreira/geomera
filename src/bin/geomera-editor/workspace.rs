@@ -555,7 +555,12 @@ fn bar_frame(tokens: &Tokens) -> Frame {
 }
 
 fn pane_frame(tokens: &Tokens, pane: Pane, split: bool) -> Frame {
-    let mut margin = Margin::symmetric(6, 5);
+    let mut margin = Margin {
+        left: 6,
+        right: 6,
+        top: 0,
+        bottom: 5,
+    };
     if split {
         match pane {
             Pane::Source => margin.right = SPLIT_INSET,
@@ -686,7 +691,7 @@ mod tests {
         assert_eq!(source.corner_radius, preview.corner_radius);
         assert_eq!(source.rect.left() - toolbar.left(), 6.0);
         assert_eq!(toolbar.right() - preview.rect.right(), 6.0);
-        assert_eq!(source.rect.top() - toolbar.bottom(), 5.0);
+        assert_eq!(source.rect.top(), toolbar.bottom());
         assert!(frames.next().is_none());
         assert!(!output.shapes.iter().any(|shape| matches!(
             &shape.shape,
@@ -701,14 +706,25 @@ mod tests {
             &shape.shape,
             egui::Shape::Rect(fill) if fill.rect == preview.rect && fill.fill == source.fill
         )));
-        for (pane, neighbor) in [(source, preview), (preview, source)] {
-            assert!(output.shapes.iter().any(|shape| matches!(
-                &shape.shape,
-                egui::Shape::Rect(fill) if fill.fill == tokens.surface.panel
-                    && fill.rect.contains_rect(pane.rect.expand(2.0))
-                    && !fill.rect.intersects(neighbor.rect)
-            )));
-        }
+        let [source_pane, _] = [(source, preview), (preview, source)].map(|(pane, neighbor)| {
+            output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(fill)
+                        if fill.fill == tokens.surface.panel
+                            && fill
+                                .rect
+                                .contains_rect(pane.rect.expand2(egui::vec2(2.0, 0.0)))
+                            && fill.rect.bottom() > pane.rect.bottom()
+                            && !fill.rect.intersects(neighbor.rect) =>
+                    {
+                        Some(fill.rect)
+                    }
+                    _ => None,
+                })
+                .expect("outer pane fill")
+        });
 
         let grip_x = source.rect.right() + 3.0;
         let grip_dots: Vec<_> = output
@@ -719,7 +735,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        let center_y = source.rect.center().y;
+        let center_y = source_pane.center().y;
         assert_eq!(grip_dots, [center_y - 4.0, center_y, center_y + 4.0]);
         assert!(!output.shapes.iter().any(|shape| matches!(
             &shape.shape,
