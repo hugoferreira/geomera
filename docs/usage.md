@@ -1,5 +1,14 @@
 # Using Geomera
 
+## Install Geomera
+
+On Apple silicon, download the ZIP from the [latest GitHub release](https://github.com/hugoferreira/geomera/releases/latest).
+Extract it and open **Geomera.app** to try the built-in bracket. The same
+folder contains the `geomera` CLI and an **Examples** directory. From that
+folder, run `./geomera solve Examples/bracket.geom` to inspect a sketch, or
+`./geomera mcp` to start the stdio server.
+
+For a source build, install Rust 1.95 or later and check out the repository.
 Run the commands from the directory containing `Cargo.toml`. Use
 `cargo build --locked --bin geomera` to get a CLI binary in `target/debug`.
 For help with the binary, run `geomera --help`, `geomera solve --help`, or
@@ -97,6 +106,8 @@ JSON. An omitted `style` field uses the default stroke.
 
 ## Desktop editor
 
+To run from source, use one of these commands.
+
 ```sh
 cargo run --locked --features editor --bin geomera-editor
 cargo run --locked --features editor --bin geomera-editor -- examples/bracket.geom
@@ -106,6 +117,19 @@ The first command opens the built-in bracket. The second opens a local sketch
 file and enables **Save** when the source changes. Use Ctrl+S, or Command+S
 on macOS, to save from either pane. If a file changed on disk, the editor keeps
 the source in memory and shows the conflict in **Diagnostics**.
+
+### macOS menus
+
+Use **File → Open** (Command+O) to load a sketch, **File → New Sketch**
+(Command+N) to start another, or **File → Save As** (Shift+Command+S) to
+save a separate copy. If the current sketch has unsaved changes, the editor
+asks whether to save before replacing it or closing the window.
+Use Command+1 for **Show Source**, Command+2 for **Show Preview**, and
+Command+0 for **Fit Sketch to View**. **View → Toggle Diagnostics** opens
+or closes the diagnostics panel. **Geomera → About Geomera** shows the
+version and opens the bundled license.
+
+### Write and inspect sketch source
 
 Editing the source updates the preview in the background. While a solve is
 pending, or while the source has no solution, the canvas keeps the last
@@ -137,11 +161,16 @@ or `at` where they apply. Other forms include `gap`, `along`, `continue`,
 geometry, rigid groups, and derived points. Value positions offer named
 parameters where the grammar accepts them.
 Type a dot after an entity name for property completions. Hover over a
-keyword or property for an example. Open **Diagnostics** in the status
+declaration keyword, constraint, property, `origin`, or a sketch axis for
+contextual help. The illustrations show which geometry is involved. Point
+and path references use their declaration colors, and `.x` and `.y` match
+the corresponding sketch axis colors. Open **Diagnostics** in the status
 bar for explanations and links to affected source lines. Click the
 degrees-of-freedom count to see which points, circle sizes or centers,
 and arc sweeps can still vary near the current solution. Some movements
 are linked.
+
+### Work on the canvas
 
 Use **Grid** in the top toolbar to show **Lines**, **Points**, or **Off**.
 **Grid opacity** starts at 50% and applies to lines and points for the current
@@ -178,6 +207,9 @@ coordinate so the sketch keeps its existing hard constraints. A unique
 numeric target such as `A = (5, 10)` can still be edited by dragging its point.
 Escape cancels the drag, and one undo reverses a completed drag.
 The view stays in place after release. Use **Fit sketch to view** to recenter.
+When the preview already has a solve for the final drag position, the editor
+keeps that drawing as it commits the edit. If the solve is still pending,
+the target marker remains visible until the result arrives.
 If several statements set the same coordinate, right-click the point to
 inspect them.
 
@@ -251,3 +283,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+For a source editor, build a `CompletionIndex` from sketch source and use
+`replace_suffix` from the earliest edited line before querying completions.
+Pass the index and the zero-based row to `CompletionQuery::complete`.
+The index works with unfinished source. Use
+`source_highlights_with_entity_kinds` for typed declarations and references,
+and `SourceHighlight::bytes()` to retrieve each line-relative byte range.
+See the [Rust upgrade notes](releases/v0.2.0.md#rust-library-and-automation).

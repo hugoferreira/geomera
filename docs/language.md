@@ -26,13 +26,14 @@ with `#` are ignored.
 
 Names are case sensitive and start with an ASCII letter or underscore.
 Subsequent characters can also include digits. Entities and named parameters share
-one namespace. `X` and `Y` are reserved names for the horizontal and vertical
-sketch axes. `origin` is reserved in the sketch body. Other keywords can be
-names. References can point forward within the sketch.
+one namespace. The horizontal and vertical sketch axes, `X` and `Y`, are
+reserved in that namespace and as sketch names. `origin` is reserved in
+the sketch body. Other keywords can be names. References can point forward
+within the sketch.
 
-In existing sketches, replace built-in axis references `x_axis` and `y_axis`
-with `X` and `Y`. Coordinate properties still use lowercase, as in `P.x` and
-`P.y`.
+When upgrading from 0.1, replace built-in axis references `x_axis` and
+`y_axis` with `X` and `Y`. Coordinate properties still use lowercase, as
+in `P.x` and `P.y`. See the [migration examples](releases/v0.2.0.md#upgrading-sketches-from-01).
 
 `units mm`, `units cm`, `units m`, and `units in` set the document's
 coordinate and dimension units. The default is `mm`. Bare numbers use decimal or

@@ -4,7 +4,8 @@
 and tangencies. Geomera solves the geometry and turns it into a dimensioned 2D
 drawing you can put in a document, generate from a script, or give an agent to edit.
 
-[Download for macOS (Apple silicon)](https://github.com/hugoferreira/geomera/releases/latest)
+[Download for macOS (Apple silicon)](https://github.com/hugoferreira/geomera/releases/latest) ·
+[What's new in 0.2](docs/releases/v0.2.0.md)
 
 ## Edit a sketch on the canvas
 
@@ -12,6 +13,10 @@ In the WYSIWYG editor, drag a point to reshape the slotted flange or click a
 driving dimension to change its value. The drawing and sketch source stay in
 sync, and fast incremental solving updates the preview as you work.
 [Editor benchmarks](docs/editor-performance.md)
+
+While editing source, press Ctrl+Space for suggestions that match the current
+operand. Hover over a declaration keyword, constraint, or property to see
+an example. [Desktop editor guide](docs/usage.md#desktop-editor)
 
 ![Dragging a point on a slotted flange updates its curved outline, hatching, dimensions, and sketch source](docs/slotted-flange-drag.gif)
 
