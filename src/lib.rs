@@ -34,7 +34,9 @@ pub use export::{
 };
 pub use grid::{Grid, GridShape, GridSite};
 pub use parser::{parse, parse_with_source_map};
-pub use presentation::{isolated_point_mask, view_bounds, visible_isolated_point};
+pub use presentation::{
+    isolated_point_mask, point_marker_mask, view_bounds, visible_isolated_point,
+};
 pub use references::{ReferenceMeasurement, ReferenceUnit};
 pub use solver::{PreviewSolver, solve};
 pub use source_map::{

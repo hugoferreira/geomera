@@ -1073,31 +1073,10 @@ fn point_candidates(
     transform: &Transform,
     pointer: Pos2,
 ) -> Vec<SourceEntity> {
-    let mut visible_points = geomera::isolated_point_mask(geometry);
-    for line in &geometry.lines {
-        if !line.construction {
-            visible_points[line.start] = true;
-            visible_points[line.end] = true;
-        }
-    }
-    for arc in &geometry.arcs {
-        if !arc.construction {
-            visible_points[arc.start] = true;
-            visible_points[arc.end] = true;
-        }
-    }
-    for curve in &geometry.curves {
-        if !curve.construction
-            && let Some([start, end]) = curve.endpoints
-        {
-            visible_points[start] = true;
-            visible_points[end] = true;
-        }
-    }
     let nearby: Vec<_> = geometry
         .points
         .iter()
-        .zip(visible_points)
+        .zip(geomera::point_marker_mask(geometry))
         .enumerate()
         .filter(|(_, (_, visible))| *visible)
         .map(|(index, (point, _))| (index, transform.to_screen(point.position)))
