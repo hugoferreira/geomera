@@ -60,6 +60,7 @@ impl Editor {
             .show(ui, |ui| self.document_bar(ui, &tokens, preview_visible));
 
         egui::Panel::bottom("workspace-status")
+            .show_separator_line(false)
             .frame(
                 Frame::new()
                     .fill(tokens.surface.sunken)
@@ -700,7 +701,8 @@ mod tests {
         assert!(!output.shapes.iter().any(|shape| matches!(
             &shape.shape,
             egui::Shape::LineSegment { points: [start, end], .. }
-                if start.y == end.y && end.y <= source.rect.top()
+                if start.y == end.y
+                    && (end.y <= source.rect.top() || start.y >= source.rect.bottom())
                     && start.x <= source.rect.left() && end.x >= preview.rect.right()
         )));
 
