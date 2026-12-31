@@ -561,12 +561,7 @@ fn pane_frame(tokens: &Tokens, pane: Pane, split: bool) -> Frame {
             Pane::Preview => margin.left = SPLIT_INSET,
         }
     }
-    Frame::new()
-        .fill(match pane {
-            Pane::Source => tokens.surface.panel,
-            Pane::Preview => tokens.surface.canvas,
-        })
-        .inner_margin(margin)
+    Frame::new().fill(tokens.surface.panel).inner_margin(margin)
 }
 
 #[cfg(test)]
@@ -688,6 +683,21 @@ mod tests {
         assert_eq!(source.rect.y_range(), preview.rect.y_range());
         assert_eq!(source.corner_radius, preview.corner_radius);
         assert!(frames.next().is_none());
+
+        let tokens = Tokens::of(&ctx);
+        assert_eq!(source.fill, tokens.surface.sunken);
+        assert!(output.shapes.iter().any(|shape| matches!(
+            &shape.shape,
+            egui::Shape::Rect(fill) if fill.rect == preview.rect && fill.fill == source.fill
+        )));
+        for (pane, neighbor) in [(source, preview), (preview, source)] {
+            assert!(output.shapes.iter().any(|shape| matches!(
+                &shape.shape,
+                egui::Shape::Rect(fill) if fill.fill == tokens.surface.panel
+                    && fill.rect.contains_rect(pane.rect.expand(2.0))
+                    && !fill.rect.intersects(neighbor.rect)
+            )));
+        }
 
         let grip_x = source.rect.right() + 3.0;
         let grip_dots: Vec<_> = output

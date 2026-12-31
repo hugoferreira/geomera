@@ -53,7 +53,10 @@ struct Editor {
 }
 
 fn editor_theme() -> ThemeSpec {
-    ThemeSpec::new("one-dark-pro").override_token("syntax.constant", "{gold.11}".into())
+    ThemeSpec::new("one-dark-pro")
+        .override_token("syntax.constant", "{gold.11}".into())
+        .override_token("editor-frame.rest.fill", "{surface.sunken}".into())
+        .override_token("editor.gutter", "{surface.sunken}".into())
 }
 
 impl Editor {
