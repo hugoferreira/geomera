@@ -17,8 +17,7 @@ from scratch. [Benchmark details](docs/editor-performance.md#independent-circle-
 
 The slotted flange drag is shown at recorded speed.
 [Canvas close-up](docs/slotted-flange-drag-detail.gif) ·
-[Flange screenshot](docs/editor-preview.png) ·
-[Hatched spline screenshot](docs/editor-spline-preview.png)
+[Flange screenshot](docs/editor-preview.png)
 
 [Slotted flange source](examples/slotted-flange.geom) ·
 [Sketch gallery](examples/README.md) ·
@@ -57,6 +56,15 @@ sketch source.
 - Export [DXF or CAD sketch JSON](docs/usage.md#export-a-sketch).
 - Connect the [stdio MCP server](docs/usage.md#mcp-server) or
   [embed the Rust library](docs/usage.md#rust-library).
+
+### Drag a spline control point
+
+Drag control point **B** to reshape the rational quarter circle. The curve
+and the ends of the hatch strokes follow the drag in the zoomed-in, 60 fps GIF.
+[Spline source](examples/rational-quarter-circle.geom) ·
+[Editor screenshot](docs/editor-spline-preview.png)
+
+![Zoomed-in Geomera canvas showing the rational spline and its hatching update as control point B moves](docs/hatched-spline-drag.gif)
 
 ## Reference
 
