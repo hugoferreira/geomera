@@ -1,36 +1,49 @@
 # Geomera
 
-Geomera turns compact, text-defined constraints into 2D geometry. Use it to put
-dimensioned sketches in technical documents, generate drawings from scripts, or
-give an agent a sketch it can inspect and edit. The Rust library solves the same
-source for the CLI, MCP server, and egui editor.
+**Mermaid for geometry.** Describe a 2D sketch in plain text and Geomera
+solves its geometry from constraints such as lengths, angles, and tangencies.
+Embed dimensioned sketches in technical documents, generate drawings from
+scripts, or give an agent sketch source it can inspect and edit.
+
+![Geomera editor showing sketch source beside a dimensioned, hatched flange with circular holes and a rounded slot](docs/editor-preview.png)
+
+[Slotted flange source](examples/slotted-flange.geom) ·
+[Sketch gallery](examples/README.md) ·
+[Language reference](docs/language.md)
 
 ## Render a sketch
 
-With Rust 1.95 or later, run these commands from this directory.
+With Rust 1.95 or later, run this command from the repository root.
 
 ```sh
-cargo run --locked -- solve examples/bracket.geom
 cargo run --locked -- export examples/bracket.geom --format svg > bracket.svg
 ```
 
 Open `bracket.svg` to see an 80 × 40 mm rectangle with a centered Ø10 mm hole.
-The [bracket source](examples/bracket.geom) anchors one point at the origin
-and describes the rest through constraints. Browse the
-[sketch gallery](examples/README.md) for arcs, hatching, dimension placement,
-and alternate solution branches.
+Four constraints in the [bracket source](examples/bracket.geom) set the
+width, height, hole center, and diameter.
+
+```text
+length AB = 80
+length BC = 40
+H.center = midpoint(A, C)
+H.diameter = 10
+```
+
+Change a dimension in the source and rerun the export to see the updated
+drawing. Run `cargo run --locked -- solve examples/bracket.geom` to inspect
+the solved sketch.
 
 ## Edit and integrate
+
+The CLI, MCP server, and egui editor share a Rust library and accept the same
+sketch source.
 
 - Start the [egui editor](docs/usage.md#desktop-editor) with
   `cargo run --locked --features editor --bin geomera-editor`.
 - Export [DXF or CAD sketch JSON](docs/usage.md#export-a-sketch).
 - Connect the [stdio MCP server](docs/usage.md#mcp-server) or
   [embed the Rust library](docs/usage.md#rust-library).
-
-![Geomera editor showing highlighted sketch source beside a hatched flange with circular holes, a rounded slot, dimensions, and constraint markers](docs/editor-preview.png)
-
-Open the [slotted flange](examples/slotted-flange.geom) in the editor to explore the drawing shown above.
 
 ## Reference
 
