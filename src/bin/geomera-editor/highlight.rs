@@ -209,7 +209,9 @@ pub(super) fn source_runs<'a>(
             SourceHighlight::XAxis(bytes) => (bytes, X_AXIS_KIND),
             SourceHighlight::YAxis(bytes) => (bytes, Y_AXIS_KIND),
             SourceHighlight::Comment(bytes) => (bytes, Kind::Comment),
-            SourceHighlight::Declaration(bytes) => (bytes, Kind::Type),
+            SourceHighlight::Declaration(bytes) | SourceHighlight::Path(bytes) => {
+                (bytes, Kind::Type)
+            }
             SourceHighlight::Point(bytes) => (bytes, Kind::Constant),
             SourceHighlight::Number(bytes) => (bytes, Kind::Number),
             SourceHighlight::Property(bytes) => {

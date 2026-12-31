@@ -630,8 +630,10 @@ pub enum SourceHighlight {
     Keyword(Range<usize>),
     XAxis(Range<usize>),
     YAxis(Range<usize>),
-    /// A declaration name or a reference to a declared path.
+    /// A path, parameter, reference, or sketch name at its declaration.
     Declaration(Range<usize>),
+    /// A use of a declared path name, including the name before a property suffix.
+    Path(Range<usize>),
     Point(Range<usize>),
     Number(Range<usize>),
     Property(Range<usize>),
@@ -803,10 +805,10 @@ impl SourceEntityKind {
         }
     }
 
-    fn highlight(self, bytes: Range<usize>) -> SourceHighlight {
+    fn reference_highlight(self, bytes: Range<usize>) -> SourceHighlight {
         match self {
             Self::Point => SourceHighlight::Point(bytes),
-            Self::Path => SourceHighlight::Declaration(bytes),
+            Self::Path => SourceHighlight::Path(bytes),
         }
     }
 }
@@ -945,10 +947,10 @@ pub fn source_highlights_with_entity_kinds<'a>(
                 } else {
                     entity_kind(name)
                 };
-                receiver = kind.map(|kind| kind.highlight(bytes.start..name_end));
+                receiver = kind.map(|kind| kind.reference_highlight(bytes.start..name_end));
                 Some(SourceHighlight::Property(name_end + 1..bytes.end))
             } else {
-                entity_kind(spelling).map(|kind| kind.highlight(bytes))
+                entity_kind(spelling).map(|kind| kind.reference_highlight(bytes))
             };
             receiver.into_iter().chain(highlight)
         })
@@ -1415,6 +1417,26 @@ mod tests {
             );
         }
         assert!(source_path_names("point A").next().is_none());
+    }
+
+    #[test]
+    fn highlights_path_references_separately_from_declarations() {
+        use SourceHighlight::{Declaration, Keyword, Operator, Path, Property};
+
+        let entity_kind = |name: &str| (name == "H").then_some(SourceEntityKind::Path);
+        for (line, expected) in [
+            ("circle H", vec![Keyword(0..6), Declaration(7..8)]),
+            ("on P H", vec![Keyword(0..2), Path(5..6)]),
+            (
+                "H.center = A",
+                vec![Path(0..1), Property(2..8), Operator(9..10)],
+            ),
+        ] {
+            assert_eq!(
+                source_highlights_with_entity_kinds(line, entity_kind).collect::<Vec<_>>(),
+                expected,
+            );
+        }
     }
 
     #[test]
