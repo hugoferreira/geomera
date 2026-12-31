@@ -4,13 +4,21 @@ use objc2_app_kit::{
     NSAlert, NSAlertSecondButtonReturn, NSApplication, NSAutoresizingMaskOptions, NSFont, NSImage,
     NSScrollView, NSTextView,
 };
-use objc2_foundation::{NSData, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSBundle, NSData, NSPoint, NSRect, NSSize, NSString};
 
 const ICON: &[u8] = include_bytes!("../../../../assets/geomera.png");
 const LICENSE: &str = include_str!("../../../../LICENSE");
 
 pub(super) fn install_app_icon(app: &NSApplication) {
+    if NSBundle::mainBundle()
+        .objectForInfoDictionaryKey(&NSString::from_str("CFBundleIconFile"))
+        .is_some()
+    {
+        return;
+    }
     if let Some(icon) = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(ICON)) {
+        // Keep the full bitmap representation while bounding AppKit's backing cache.
+        icon.setSize(NSSize::new(256.0, 256.0));
         // SAFETY: The PNG was decoded as an NSImage and AppKit retains it.
         unsafe { app.setApplicationIconImage(Some(&icon)) };
     }

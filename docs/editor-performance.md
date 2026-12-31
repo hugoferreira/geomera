@@ -278,6 +278,44 @@ Both displayed 0.0% CPU. Pending solves now wake the UI on completion or failure
 without a repeating status animation. Native memory samples varied between runs,
 so they did not establish an overall footprint reduction.
 
+### Editor memory and redraws
+
+Release probes on an Apple M1 Pro opened the five-panel fixture in a
+1,180 × 740 point window at 2× scale, exercised completion, and then
+left the source pane focused. In one matched 12-second interval per
+build, neither editor submitted a frame or accumulated CPU time at
+`ps` precision. These are native process measurements and can vary
+with memory pressure and compositor activity.
+
+| Settled measurement | Before | After |
+| --- | ---: | ---: |
+| Resident memory at end of interval | 124.0 MiB | 96.1 MiB |
+| Physical footprint | 82 MiB | 69 MiB |
+| Peak physical footprint | 97 MiB | 88 MiB |
+| Core Graphics image backing | 8,208 KiB | 2,064 KiB |
+
+The bundled editor uses its multi-resolution macOS app icon.
+The standalone editor retains the full bitmap for its fallback icon
+and gives it a 256-point logical size. eframe skips its default icon
+setup. The completion index derives each line's incoming state from
+the preceding line and keeps 104 bytes of metadata per indexed line,
+down from 160 on ARM64, excluding text and declaration allocations.
+Opening another document releases the previous completion index.
+The workspace counts diagnostics once per redraw without building a
+temporary collection.
+
+The five-panel keystroke rerun retained 86 baseline and 82 updated
+samples after filtering for valid dropdown frames and the requested
+solver state. The grammar query and item construction took 0.013 ms
+at the median with a solve running in both builds. Event-to-presentation
+medians were 41.2 and 41.7 ms when idle, and 46.8 and 56.4 ms with a
+solve running. In the alternating short batches alone, the busy
+medians were 62.9 and 59.4 ms. Presentation and input delivery varied
+between batches, and these runs do not establish stable native tail
+latency. A separate two-drawable trial had the same settled footprint
+as the original configuration and slower completion tails in that
+run. The editor retains its original buffering.
+
 ## Coupled conic and spline edits
 
 A release-mode probe on ARM64 macOS alternated edits to a sketch with 22 hard

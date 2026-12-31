@@ -379,6 +379,7 @@ impl Editor {
         // Load on the existing buffer so revisions stay distinct from any
         // results the preview worker has queued for the previous sketch.
         self.source.load(&text);
+        self.completion.reset_document();
         self.saved_revision = self.source.version();
         self.disk_source = text;
         self.path = path;

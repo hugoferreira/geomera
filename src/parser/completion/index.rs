@@ -43,7 +43,6 @@ struct ConstraintBlock {
 
 struct IndexedLine {
     text: Box<str>,
-    incoming: State,
     outgoing: State,
     symbols: Symbols,
 }
@@ -72,16 +71,20 @@ impl CompletionIndex {
             "completion update starts past the indexed lines"
         );
         let mut incoming = self.incoming(first);
+        let mut previous_incoming = incoming;
         let mut changed_symbols = false;
         let mut end = first;
         for text in lines {
-            if let Some(current) = self.lines.get(end)
-                && current.incoming == incoming
-                && current.text.as_ref() == text
-            {
-                incoming = current.outgoing;
-                end += 1;
-                continue;
+            let current = self.lines.get_mut(end);
+            if let Some(current) = current.as_deref() {
+                let same_incoming = previous_incoming == incoming;
+                // Preserve the previous revision's state before replacing this row.
+                previous_incoming = current.outgoing;
+                if same_incoming && current.text.as_ref() == text {
+                    incoming = current.outgoing;
+                    end += 1;
+                    continue;
+                }
             }
             let (outgoing, scope) = incoming.read(text, false);
             let symbols = if scope == Some(Scope::Sketch) {
@@ -91,11 +94,10 @@ impl CompletionIndex {
             };
             let next = IndexedLine {
                 text: text.into(),
-                incoming,
                 outgoing,
                 symbols,
             };
-            if let Some(current) = self.lines.get_mut(end) {
+            if let Some(current) = current {
                 changed_symbols |= current.symbols != next.symbols;
                 *current = next;
             } else {
@@ -295,11 +297,11 @@ mod tests {
             ),
             (
                 3,
-                "sketch demo\n    point A, C, O\n    arc Cap = A -- B around O\n    constrain\n        O = midpoint(A, ",
+                "sketch demo\n    point A, C, O\n    arc Cap = A -- B around O\n    constrain\n        horizontal AB\n        O = midpoint(A, ",
             ),
             (
                 3,
-                "sketch demo\n    point A, C, O\n    arc Cap = A -- B around O\n    render\n        O = midpoint(A, ",
+                "sketch demo\n    point A, C, O\n    arc Cap = A -- B around O\n    render\n        horizontal AB\n        O = midpoint(A, ",
             ),
             (0, "sketch demo\n    line Edge = A -- \n    point A, C"),
         ] {

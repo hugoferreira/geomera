@@ -69,6 +69,7 @@ impl Editor {
             .frame(toolbar_frame)
             .show(ui, |ui| self.document_bar(ui, &tokens, preview_visible));
 
+        let diagnostics = self.diagnostic_count();
         egui::Panel::bottom("workspace-status")
             .show_separator_line(false)
             .frame(
@@ -76,10 +77,8 @@ impl Editor {
                     .fill(tokens.surface.canvas)
                     .inner_margin(Margin::symmetric(18, 2)),
             )
-            .show(ui, |ui| self.workspace_status(ui, &tokens));
-        if self.workspace.diagnostics_open
-            && (self.diagnostic_count() > 0 || self.free_motion().is_some())
-        {
+            .show(ui, |ui| self.workspace_status(ui, &tokens, diagnostics));
+        if self.workspace.diagnostics_open && (diagnostics > 0 || self.free_motion().is_some()) {
             egui::Panel::bottom("diagnostics")
                 .frame(bar_frame(&tokens))
                 .show(ui, |ui| self.diagnostics_panel(ui, &tokens));
@@ -338,18 +337,20 @@ impl Editor {
     }
 
     fn diagnostic_count(&self) -> usize {
-        usize::from(self.file_error.is_some()) + self.preview_diagnostics().len()
+        usize::from(self.file_error.is_some()) + self.preview_diagnostics().count()
     }
 
-    fn preview_diagnostics(&self) -> Vec<&Diagnostic> {
-        match self.status_preview() {
-            Some((Ok((report, _)), branch)) => report
-                .diagnostics_for_branch(branch)
-                .filter(|item| !matches!(item.code, "underdetermined" | "branch_selection"))
-                .collect(),
-            Some((Err(problem), _)) => vec![problem],
-            None => Vec::new(),
-        }
+    fn preview_diagnostics(&self) -> impl Iterator<Item = &Diagnostic> {
+        let (report, problem) = match self.status_preview() {
+            Some((Ok((report, _)), branch)) => (Some((report, branch)), None),
+            Some((Err(problem), _)) => (None, Some(problem)),
+            None => (None, None),
+        };
+        report
+            .into_iter()
+            .flat_map(|(report, branch)| report.diagnostics_for_branch(branch))
+            .filter(|item| !matches!(item.code, "underdetermined" | "branch_selection"))
+            .chain(problem)
     }
 
     fn preview_pending(&self) -> bool {
@@ -368,12 +369,11 @@ impl Editor {
         (*revision == self.source.version()).then_some((preview, self.branch))
     }
 
-    fn workspace_status(&mut self, ui: &mut Ui, tokens: &Tokens) {
+    fn workspace_status(&mut self, ui: &mut Ui, tokens: &Tokens, diagnostics: usize) {
         ui.horizontal(|ui| {
             ui.set_min_height(24.0);
             ui.spacing_mut().item_spacing.x = 12.0;
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let diagnostics = self.diagnostic_count();
                 if diagnostics > 0 {
                     let label = format!("Diagnostics ({diagnostics})");
                     if ui
@@ -619,7 +619,7 @@ mod tests {
                 message: "Earlier draft failed to parse".into(),
             })),
         );
-        assert_eq!(editor.preview_diagnostics().len(), 1);
+        assert_eq!(editor.preview_diagnostics().count(), 1);
 
         editor.drag_point(
             &ctx,
@@ -636,7 +636,7 @@ mod tests {
         let drawing = Arc::new(geomera::solve(&draft).geometry.unwrap());
         editor.accept_output(request, PreviewOutput::Drawing(drawing));
         assert!(!editor.preview_pending());
-        assert!(editor.preview_diagnostics().is_empty());
+        assert!(editor.preview_diagnostics().next().is_none());
         assert!(editor.status_preview().is_none());
     }
 
@@ -647,7 +647,7 @@ mod tests {
         let mut delay = Duration::ZERO;
         for _ in 0..5 {
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-                editor.workspace_status(ui, &Tokens::of(&ctx));
+                editor.workspace_status(ui, &Tokens::of(&ctx), editor.diagnostic_count());
             });
             output.textures_delta.clear();
             delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;

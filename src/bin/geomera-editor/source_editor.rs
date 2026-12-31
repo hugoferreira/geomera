@@ -16,6 +16,12 @@ pub(super) struct CompletionSession {
 }
 
 impl CompletionSession {
+    #[cfg(target_os = "macos")]
+    pub(super) fn reset_document(&mut self) {
+        self.index = CompletionIndex::default();
+        self.earliest_edit.store(0, Ordering::Relaxed);
+    }
+
     pub(super) fn complete(
         &mut self,
         source: &EditorState,

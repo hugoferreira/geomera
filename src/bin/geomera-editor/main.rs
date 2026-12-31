@@ -745,6 +745,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_min_inner_size([540.0, 390.0]);
     #[cfg(target_os = "macos")]
     let viewport = viewport
+        // Use the bundle icon or the fallback installed by the native menu.
+        .with_icon(egui::IconData::default())
         .with_fullsize_content_view(true)
         .with_title_shown(false)
         .with_titlebar_shown(false);
