@@ -272,3 +272,29 @@ fn explicit_knots_can_start_with_signed_literals() {
     assert!(report.status.is_feasible(), "{report:?}");
     near(report.geometry.unwrap().points[2].position.x, 2.0);
 }
+
+#[test]
+fn explicit_endpoint_parameters_do_not_hide_an_ambiguous_trim() {
+    let source = "sketch crossing_trim
+    point A, B, C, D, P, Q
+    construction spline Guide = controls A, B, C, D degree 1 weights 1, 1, 1, 1 knots 0, 0, 0.25, 0.75, 1, 1
+    spline Rim = Guide from P to Q
+    constrain
+        A = (-1, -1)
+        B = (1, 1)
+        C = (-1, 1)
+        D = (1, -1)
+        on P Guide at 0.125
+        on Q Guide at 0.5
+        P = origin
+        Q = (0, 1)";
+    let report = solve(&parse(source).unwrap());
+    assert!(!report.status.is_feasible());
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .any(|item| item.code == "ambiguous_trim"),
+        "{report:?}"
+    );
+}

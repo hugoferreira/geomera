@@ -414,3 +414,22 @@ and exclude display scanout and sketch startup.
 
 One move in the updated trace still dispatched to the worker and took
 3.59 seconds to present.
+
+## Cold solve with trimmed splines and grid constraints
+
+A fresh release CLI process solved the
+[mixed five-panel fixture](../tests/fixtures/drag/trimmed_grid_retry.geom)
+and wrote its JSON report. The baseline at `214878f` had a median of
+**2,539.9 ms** across seven runs on ARM64 macOS. An instrumented run
+spent 2,182 ms in the continuous relaxation and 368 ms trying grid
+assignments. A CPU sample concentrated in spline root isolation and
+its allocations.
+
+When both trim endpoints have hard constraints at explicit parameters
+on the guide, the refinement can omit the duplicate trim-incidence
+rows. It still checks the complete constraint graph, including trim
+ambiguity, and uses that graph for rank and diagnostics. The median
+fell to **258.2 ms**. The result retained five profiles and five hatch
+regions, identical diagnostics, and the exact sites `(0, 2)` and
+`(1, 2)`. The largest difference in the reported geometry was
+1.3 × 10⁻¹² sketch units.

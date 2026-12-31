@@ -172,6 +172,27 @@ impl<'a> Graph<'a> {
         }
     }
 
+    fn without_implied_trim_rows(&self) -> Option<Self> {
+        let implied = |edge: &Edge<'_>| {
+            matches!(
+                edge.constraint.relation,
+                Relation::Planar(Planar::IntrinsicCurve(index))
+                    if planar::curves::trim_has_explicit_endpoints(self.sketch, index)
+            )
+        };
+        self.edges.iter().any(implied).then(|| Self {
+            edges: self
+                .edges
+                .iter()
+                .filter(|edge| !implied(edge))
+                .cloned()
+                .collect(),
+            sketch: self.sketch,
+            point_vertices: self.point_vertices,
+            scale: self.scale,
+        })
+    }
+
     fn normalization_scale(sketch: &Sketch, vertices: &[usize]) -> f64 {
         let mut dimensions: Vec<_> = sketch
             .active_constraints()
@@ -1471,6 +1492,8 @@ fn solve_continuous(
         });
     }
     let graph = Graph::new(sketch, &vertices);
+    let reduced = graph.without_implied_trim_rows();
+    let refinement = reduced.as_ref().unwrap_or(&graph);
     let has_preferences = sketch
         .active_constraints()
         .any(|constraint| constraint.soft);
@@ -1505,23 +1528,30 @@ fn solve_continuous(
                 initial[offset + 1] = target.y / graph.scale;
             }
         }
-        let x = if hint.is_some() && violates_fixed_edge(&graph, &fixed_edges, &initial) {
+        let mut retry = None;
+        let mut x = if hint.is_some() && violates_fixed_edge(&graph, &fixed_edges, &initial) {
             initial
         } else {
-            workspace.refine_candidate(&graph, initial, has_preferences, cancelled)?
+            retry = reduced.as_ref().map(|_| initial.clone());
+            workspace.refine_candidate(refinement, initial, has_preferences, cancelled)?
         };
-        let metrics = graph.metrics(&x, 0.0);
-        let Metrics {
-            hard_max: residual,
-            soft_cost: cost,
-            ..
-        } = metrics;
-        if residual > FEASIBILITY || !graph.valid_geometry(&x) {
-            if candidates.is_empty() && (best_trial.1.is_empty() || residual < best_trial.0) {
-                best_trial = (residual, x);
+        let mut metrics = graph.metrics(&x, 0.0);
+        let mut feasible = metrics.hard_max <= FEASIBILITY && graph.valid_geometry(&x);
+        if !feasible && let Some(initial) = retry {
+            // Keep the ordinary search available when removing a duplicate
+            // residual changes convergence. Validation always uses all rows.
+            x = workspace.refine_candidate(&graph, initial, has_preferences, cancelled)?;
+            metrics = graph.metrics(&x, 0.0);
+            feasible = metrics.hard_max <= FEASIBILITY && graph.valid_geometry(&x);
+        }
+        if !feasible {
+            if candidates.is_empty() && (best_trial.1.is_empty() || metrics.hard_max < best_trial.0)
+            {
+                best_trial = (metrics.hard_max, x);
             }
             continue;
         }
+        let cost = metrics.soft_cost;
         let underdetermined =
             attempt + 1 < attempts && !has_preferences && rank(&graph, &x, None, false).0 < x.len();
         if candidates

@@ -247,6 +247,23 @@ pub(crate) fn seed_trims(sketch: &Sketch, x: &mut Vec<f64>, attempt: usize) {
     x.extend(sweeps);
 }
 
+/// Both trim endpoints already have hard incidence at authored parameters.
+pub(crate) fn trim_has_explicit_endpoints(sketch: &Sketch, index: usize) -> bool {
+    let CurveDefinition::SplineTrim { guide, start, end } = sketch.curves[index].definition else {
+        return false;
+    };
+    [start, end].iter().all(|&endpoint| {
+        sketch.active_constraints().any(|row| {
+            !row.soft
+                && matches!(
+                    row.relation,
+                    Relation::Planar(Planar::SplineAt(PointRef::Point(point), curve, _, _))
+                        if point == endpoint && curve == guide
+                )
+        })
+    })
+}
+
 /// Substitute explicit incidence on a fully known spline before refining.
 pub(crate) fn seed_spline_points(
     sketch: &Sketch,
