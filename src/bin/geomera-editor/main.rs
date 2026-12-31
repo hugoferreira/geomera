@@ -57,6 +57,8 @@ fn editor_theme() -> ThemeSpec {
         .override_token("syntax.constant", "{gold.11}".into())
         .override_token("editor-frame.rest.fill", "{surface.sunken}".into())
         .override_token("editor.gutter", "{surface.sunken}".into())
+        .override_token("editor.line-number", "{gray.8}".into())
+        .override_token("editor.line-number-active", "{gray.9}".into())
 }
 
 impl Editor {
