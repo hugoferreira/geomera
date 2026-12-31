@@ -63,7 +63,7 @@ impl Editor {
             .show_separator_line(false)
             .frame(
                 Frame::new()
-                    .fill(tokens.surface.sunken)
+                    .fill(tokens.surface.panel)
                     .inner_margin(Margin::symmetric(18, 2)),
             )
             .show(ui, |ui| self.workspace_status(ui, &tokens));
@@ -724,7 +724,7 @@ mod tests {
                 _ => None,
             })
             .expect("status bar background");
-        assert_eq!(footer.fill, source.fill);
+        assert_eq!(footer.fill, tokens.surface.panel);
         assert_eq!(footer.rect.height(), 28.0);
         assert!(output.shapes.iter().any(|shape| matches!(
             &shape.shape,
