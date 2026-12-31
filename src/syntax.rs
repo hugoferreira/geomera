@@ -856,6 +856,7 @@ pub fn source_highlights_with_entities<'a>(
     );
     let operation = parts.get(head).copied();
     let assignment = matches!(parts.get(head + 1), Some(Token::Punct(Symbol::Equal)));
+    let declares_sketch = !assignment && operation == Some(Token::Word(K::Sketch));
     let declares_points = !assignment && operation == Some(Token::Word(K::Point));
     let derived_point =
         declares_points && parts.get(head + 2) == Some(&Token::Punct(Symbol::Equal));
@@ -876,6 +877,8 @@ pub fn source_highlights_with_entities<'a>(
                 Some(SourceHighlight::XAxis(bytes))
             } else if token == Token::Word(K::YAxis) {
                 Some(SourceHighlight::YAxis(bytes))
+            } else if token == Token::Word(K::Origin) && !(declares_sketch && index == head + 1) {
+                Some(SourceHighlight::Point(bytes))
             } else if keywords.contains(&index) {
                 Some(SourceHighlight::Keyword(bytes))
             } else if declares_points
@@ -895,9 +898,12 @@ pub fn source_highlights_with_entities<'a>(
             ) && spelling.parse::<f64>().is_ok_and(f64::is_finite)
             {
                 Some(SourceHighlight::Number(bytes))
-            } else if let Some((name, _)) = Property::split(spelling) {
+            } else if let Some((name, property)) = Property::split(spelling) {
                 let name_bytes = bytes.start..bytes.start + name.len();
-                if is_point(name) {
+                if is_point(name)
+                    || (matches!(property, Property::X | Property::Y)
+                        && name == K::Origin.spelling())
+                {
                     receiver = Some(SourceHighlight::Point(name_bytes));
                 } else if is_curve(name) {
                     receiver = Some(SourceHighlight::Declaration(name_bytes));
@@ -1303,7 +1309,38 @@ mod tests {
             source_highlights("    distance = origin").collect::<Vec<_>>(),
             [
                 SourceHighlight::Operator(13..14),
-                SourceHighlight::Keyword(15..21)
+                SourceHighlight::Point(15..21)
+            ]
+        );
+        assert_eq!(
+            source_keyword_help("    distance = origin", 15)
+                .unwrap()
+                .example,
+            "A = origin"
+        );
+    }
+
+    #[test]
+    fn highlights_the_origin_as_a_point_reference() {
+        for source in [
+            "distance P origin = 2",
+            "sketch = origin",
+            "origin.x = 0",
+            "origin.y = 0",
+        ] {
+            let points: Vec<_> = source_highlights(source)
+                .filter_map(|span| match span {
+                    SourceHighlight::Point(bytes) => Some(&source[bytes]),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(points, ["origin"]);
+        }
+        assert_eq!(
+            source_highlights("sketch origin").collect::<Vec<_>>(),
+            [
+                SourceHighlight::Keyword(0..6),
+                SourceHighlight::Declaration(7..13)
             ]
         );
     }
