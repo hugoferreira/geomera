@@ -128,15 +128,15 @@ fn preview_refreshes_axis_edits_and_keeps_ellipse_identity() {
 #[test]
 fn a_large_independent_dimension_does_not_allow_swapped_semiaxes() {
     let source = "sketch scale
-    point O, A, B, X, Y
+    point O, A, B, L, R
     ellipse Bore = O axes A B
-    construction line Long = X -- Y
+    construction line Long = L -- R
     constrain
         O = origin
         A = (0.001, 0)
         B = (0, 0.5)
-        X = origin
-        Y = (1000000000, 0)
+        L = origin
+        R = (1000000000, 0)
         length Long = 1000000000";
     assert!(!solve(&parse(source).unwrap()).status.is_feasible());
 }
@@ -156,16 +156,16 @@ fn incompatible_signed_trim_sweeps_are_inconsistent() {
 #[test]
 fn incidence_uses_actual_axes_when_the_sketch_scale_is_large() {
     let source = "sketch size
-    point O, A, B, P, X, Y
+    point O, A, B, P, L, R
     ellipse Bore = O axes A B
-    construction line Long = X -- Y
+    construction line Long = L -- R
     constrain
         O = origin
         A = (0.0000002, 0)
         B = (0, 0.0000001)
         P = (0.000001, 0)
-        X = origin
-        Y = (1000000000, 0)
+        L = origin
+        R = (1000000000, 0)
         length Long = 1000000000
         on P Bore";
     let report = solve(&parse(source).unwrap());

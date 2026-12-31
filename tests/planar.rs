@@ -50,7 +50,7 @@ fn line_along_enforces_bounded_order_and_incidence(
 #[rstest]
 #[case("along Part Guide.support", "requires bounded lines or arcs")]
 #[case("along Part Part", "two distinct entities")]
-#[case("along Part x_axis", "declared line or arc named 'x_axis'")]
+#[case("along Part X", "declared line or arc named 'X'")]
 #[case("along Part Cap", "requires two lines or two arcs")]
 #[case("prefer along Part Guide", "'along' is a hard constraint")]
 fn invalid_line_guides_are_diagnosed_at_the_constraint(
@@ -150,7 +150,7 @@ fn intersection_uses_each_operands_own_bounds(
 
 #[test]
 fn intersection_is_contextual_and_accepts_axes() {
-    let report = solve_body("sketch axes\n    point intersection = intersection(x_axis,y_axis)");
+    let report = solve_body("sketch axes\n    point intersection = intersection(X,Y)");
     assert_eq!(report.status, SolveStatus::Solved);
     let point = &report.geometry.unwrap().points[0];
     assert_eq!(point.name, "intersection");
@@ -195,7 +195,7 @@ fn supports_bounded_incidence_and_same_coordinate_constraints() {
         A=origin
         B=(4,0)
         C.x=2
-        distance A C along y_axis=3
+        distance A C along Y=3
         H.center=midpoint(AB.start, AB.end)
         H.diameter=4
         J.center=H.center
@@ -228,14 +228,14 @@ fn composes_midpoint_collinearity_and_reflection() {
     constrain
         A=(1,2)
         B=(4,3)
-        symmetric AB CD about x_axis reversed
+        symmetric AB CD about X reversed
         M=midpoint(CD.start,CD.end)
         symmetric A Q around M
         H.center=M
         H.diameter=4
         on P H
         collinear H.center P Q
-        prefer distance M P along x_axis=2
+        prefer distance M P along X=2
 ";
     let report = solve_body(sketch);
     assert!(report.status.is_feasible(), "{:?}", report.diagnostics);
@@ -298,8 +298,8 @@ fn signed_distances_and_length_relationships_share_measurements() {
         horizontal EF
         length CD=2 * length AB
         length EF=length CD - 3
-        distance C D along x_axis = 8
-        distance E F along x_axis = 5
+        distance C D along X = 8
+        distance E F along X = 5
         distance P AB=-3
         distance A P along AB=2
         distance Q CD=distance P AB
@@ -359,7 +359,7 @@ fn bearings_are_directed_and_circle_dimensions_can_be_shared() {
     constrain
         A=origin
         B=(0,2)
-        angle AC=angle x_axis AB
+        angle AC=angle X AB
         length AC=3
 ",
     );
@@ -684,8 +684,8 @@ fn rigid_groups_validate_members_and_report_their_source_lines() {
 #[case("length Rail <= 20", true)]
 #[case("length Rail <= 8", false)]
 #[case("length Rail <= length Rail", true)]
-#[case("distance A B along x_axis >= 10", true)]
-#[case("distance A B along x_axis <= -10", false)]
+#[case("distance A B along X >= 10", true)]
+#[case("distance A B along X <= -10", false)]
 #[case("Hole.radius <= 2", true)]
 #[case("Hole.radius >= 3", false)]
 #[case("gap Rail Hole left >= 3", true)]

@@ -61,7 +61,7 @@ annotations in either mode. The following entries apply to the rounded slot.
 ```
 
 Reuse typed measurement operands from constraints. For example,
-`dimension distance A B along x_axis above` requests a projected span.
+`dimension distance A B along X above` requests a projected span.
 A bare measurement uses automatic placement. `above` and `below` use
 positive and negative Y in the drawing. `right` and `left` use positive
 and negative X. These qualifiers select a side and let layout choose the
@@ -113,8 +113,8 @@ presentation forms over typed measurement references.
 | Included groove angle | Choose the rays that bound the physical opening, including extensions of separated flanks. Place the arc on the chosen interior side and retain the existing signed direction semantics for ordinary angle rows. |
 | Axial chain and overall dimensions | Allow shared baselines and explicit offsets for chained spans and place overall spans on their own lanes. Keep the ordering and alignment stable in fixed-scale exports. |
 
-Use `dimension diameter Lower Upper along y_axis right 8` for a section
-diameter. Omit `along y_axis` to measure the aligned span. The diameter
+Use `dimension diameter Lower Upper along Y right 8` for a section
+diameter. Omit `along Y` to measure the aligned span. The diameter
 label uses the magnitude of the measured or driving value. The graphics
 keep the directed span and its first-point projection datum. A unique
 matching distance constraint keeps its source target and edit link.

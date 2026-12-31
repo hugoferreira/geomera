@@ -12,7 +12,7 @@ sketch drag_coupled_lines
         perpendicular Base Rise
         parallel Base Top
         parallel Side Rise
-        distance A D along y_axis >= 1
+        distance A D along Y >= 1
         length Side >= 1
     render
         hatch Base angle 35 spacing 0.2

@@ -1581,7 +1581,7 @@ mod tests {
         Edge = (0, 0) -- (60, 0)
         C = (20, 0)
     render
-        dimension distance A C along x_axis below 10
+        dimension distance A C along X below 10
         dimension length Edge below 10
 ";
         let geometry = solve(&parse(source).unwrap()).geometry.unwrap();
@@ -1602,7 +1602,7 @@ mod tests {
         E = (45.625, -4)
     render
         dimension length Edge below 10
-        dimension distance D E along y_axis right
+        dimension distance D E along Y right
 ";
         let geometry = solve(&parse(source).unwrap()).geometry.unwrap();
         let layout = layout_dimensions(&geometry, 3.5, None, |label| estimated_label(label, 3.5));
@@ -1839,7 +1839,7 @@ mod tests {
         dimension angle left
         dimension angle right
         dimension angle Back
-        dimension angle x_axis y_axis
+        dimension angle X Y
     point O, R, D, B
     line right = O -- R
     line left = O -- D

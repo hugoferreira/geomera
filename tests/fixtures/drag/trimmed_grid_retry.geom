@@ -64,7 +64,7 @@ sketch trimmed_grid_panels
         Gate.x = 0
         Mate.x = 1
         horizontal Tie
-        distance M0 Gate along y_axis >= 0.01
+        distance M0 Gate along Y >= 0.01
         prefer Gate.y = 0
         snap Gate, Mate
     render

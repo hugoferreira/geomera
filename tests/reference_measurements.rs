@@ -37,7 +37,7 @@ fn named_measurements_are_read_only_and_branch_local() {
     let branched = solve(
         &parse(
             "sketch signed_span
-    reference signed = distance A B along x_axis
+    reference signed = distance A B along X
     point A, B
     line Rail = A -- B
     constrain

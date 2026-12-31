@@ -7,7 +7,7 @@ const COUPLED: &str = "sketch coupled_curves
     point O, A, B
     point S, U, V, W, P, Q, R
     point M, F, J, K
-    point H, X, Y, G, I
+    point H, HX, HY, G, I
     construction ellipse Guide = O axes A B
     ellipse Rim = Guide from A to B
     line Base = O -- A
@@ -18,14 +18,14 @@ const COUPLED: &str = "sketch coupled_curves
     line Flank = W -- S
     parabola Mirror = M focus F from J to K
     line Chord = K -- J
-    hyperbola Section = H axes X Y from G to I
+    hyperbola Section = H axes HX HY from G to I
     line Cap = I -- G
     reference nose_area = area Nose
     constrain
         O = (-8, 0)
         B = (-8, 2)
         horizontal Base
-        distance O A along x_axis >= 1
+        distance O A along X >= 1
         Guide.major = 4
         Rim.sweep = -90
         S = origin
@@ -40,8 +40,8 @@ const COUPLED: &str = "sketch coupled_curves
         J.x = 6
         K.x = 10
         H = (16, 0)
-        X = (19, 0)
-        Y = (16, 2)
+        HX = (19, 0)
+        HY = (16, 2)
         G.y = -2
         I.y = 2
     render
@@ -105,7 +105,7 @@ fn compare(scoped: &SolveReport, fresh: &SolveReport) {
 #[rstest]
 #[case("Guide.major = 4", "Guide.major = 4.5", 0..3)]
 #[case("F = (8, 1)", "F = (8, 1.3)", 10..14)]
-#[case("X = (19, 0)", "X = (19.4, 0)", 14..19)]
+#[case("HX = (19, 0)", "HX = (19.4, 0)", 14..19)]
 #[case("0.7071067811865476", "0.8", 3..10)]
 #[case("0, 0, 0, 1, 1, 1", "0, 0, 0, 2, 2, 2", 3..10)]
 #[case("Part = Nose from P to Q", "Part = Nose from Q to P", 3..10)]

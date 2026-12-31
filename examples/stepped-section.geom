@@ -32,6 +32,6 @@ sketch stepped_section
     render
         hatch Base angle 45 spacing 2.4
         centerline AxisStart AxisEnd
-        dimension diameter A H along y_axis left 12
+        dimension diameter A H along Y left 12
         dimension diameter D E right 11
-        dimension distance A D along x_axis below 16
+        dimension distance A D along X below 16

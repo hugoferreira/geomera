@@ -29,7 +29,7 @@ across revisions when they can be matched unambiguously. Use resolved references
 for matching and rebuild any mapping whose identity is uncertain. An entity
 rename can reuse coordinates when the declaration and every reference resolve
 to the same geometry. An edit that changes a reference, such as switching
-`on C x_axis` to `on C Guide`, follows the changed relation.
+`on C X` to `on C Guide`, follows the changed relation.
 
 The first milestone compares resolved operands in their current solver order
 and checks that retained names keep their declaration slots. It refreshes

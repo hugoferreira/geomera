@@ -26,9 +26,13 @@ with `#` are ignored.
 
 Names are case sensitive and start with an ASCII letter or underscore.
 Subsequent characters can also include digits. Entities and named parameters share
-one namespace. The built-in references `origin`, `x_axis`, and `y_axis` are
-reserved in that namespace. Other keywords can be names. References can point
-forward within the sketch.
+one namespace. `X` and `Y` are reserved names for the horizontal and vertical
+sketch axes. `origin` is reserved in the sketch body. Other keywords can be
+names. References can point forward within the sketch.
+
+In existing sketches, replace built-in axis references `x_axis` and `y_axis`
+with `X` and `Y`. Coordinate properties still use lowercase, as in `P.x` and
+`P.y`.
 
 `units mm`, `units cm`, `units m`, and `units in` set the document's
 coordinate and dimension units. The default is `mm`. Bare numbers use decimal or
@@ -232,14 +236,14 @@ always denotes `(0, 0)`.
 | `on P AB` | Place `P` between the endpoints of `AB`, including the endpoints. |
 | `on P H` | Place `P` on the circumference. |
 | `on P Cap` or `on P Cap.support` | Place `P` on the bounded arc or anywhere on its supporting circle. Arc endpoints belong to the bounded arc. |
-| `on P x_axis` or `on P y_axis` | Place `P` on a sketch axis. Two `on` constraints can locate an intersection. |
+| `on P X` or `on P Y` | Place `P` on a sketch axis. Two `on` constraints can locate an intersection. |
 | `horizontal A B` or `vertical A B` | Give two point references equal Y or X coordinates. |
 | `P.x = 5` or `P.y = -3` | Fix one coordinate relative to the origin. |
 | `collinear AB CD` or `collinear A B C` | Put the two segments or the three points on one supporting line. |
-| `symmetric A B about AB` | Reflect `A` across the supporting line of `AB` to get `B`. The mirror can also be `x_axis` or `y_axis`. |
+| `symmetric A B about AB` | Reflect `A` across the supporting line of `AB` to get `B`. The mirror can also be `X` or `Y`. |
 | `symmetric A B around M` | Place `M` halfway between `A` and `B` with central symmetry. |
-| `symmetric AB CD about x_axis reversed` | Mirror one segment onto the other. The default matches start to start and end to end. `reversed` exchanges the second segment's endpoints. Segment symmetry also accepts `around M`. |
-| `symmetric Cap Other about x_axis` | Mirror two arcs, including their centers. A mirror flips their directions. Central symmetry with `around M` preserves their directions. Adding `reversed` exchanges the second arc's endpoints and flips the required direction. |
+| `symmetric AB CD about X reversed` | Mirror one segment onto the other. The default matches start to start and end to end. `reversed` exchanges the second segment's endpoints. Segment symmetry also accepts `around M`. |
+| `symmetric Cap Other about X` | Mirror two arcs, including their centers. A mirror flips their directions. Central symmetry with `around M` preserves their directions. Adding `reversed` exchanges the second arc's endpoints and flips the required direction. |
 
 Declare `point P = intersection(Edge, Cap)` to place a new point on both
 operands. This adds the same hard constraints as `on P Edge` and `on P Cap`.
@@ -284,7 +288,7 @@ An explicit center must coincide with the guide's center.
 ### Dimensions and angles
 
 Lengths and distances use sketch units. Projection follows the named line
-from start to end, or the positive direction of `x_axis` or `y_axis`.
+from start to end, or the positive direction of `X` or `Y`.
 Angles are in degrees, clockwise when positive and counterclockwise when negative.
 They run from the first direction to the second.
 With one direction, the first direction is the sketch's positive X axis.
@@ -298,7 +302,7 @@ signed perpendicular offset, with the left side of `Edge` positive.
 | --- | --- |
 | `distance A B = 10` or `distance A = 10` | Set a point-to-point or point-to-origin distance. A zero target matches both coordinates. Use point equality to join topology. |
 | `distance P AB = -5` | Set signed perpendicular distance from the supporting line of `AB` to `P`. The left side of the directed line is positive. |
-| `distance A B along x_axis = -5` | Set the signed projection of `B - A`. Use `y_axis` or a named line for other directions. |
+| `distance A B along X = -5` | Set the signed projection of `B - A`. Use `Y` or a named line for other directions. |
 | `length AB = length CD` | Set two lengths equal. The same comparison works for distances, radii, and diameters. |
 | `length AB = 2*length CD+5` | Compare one measurement with a scaled or offset measurement. Spaces around `*`, `+`, and `-` are optional. The multiplier has no units. |
 | `H.radius = 5` or `H.radius = Cap.radius` | Set a radius or relate circle and arc radii. The `.diameter` property uses the same comparison form. |
@@ -538,8 +542,8 @@ that set automatically. Use `dimensions off` to hide the set temporarily.
 
 These rows apply to the [rounded slot](../examples/rounded-slot.geom).
 Linear annotations accept a line length, the distance between two point
-references, or a projected distance such as `dimension distance A B along
-x_axis above`. A bare row uses automatic placement. Use `above`, `below`,
+references, or a projected distance such as
+`dimension distance A B along X above`. A bare row uses automatic placement. Use `above`, `below`,
 `left`, or `right` to choose the side of the span in drawing coordinates.
 With only a side, placement is automatic when that side is parallel to the
 span. Add a positive number after the side to fix the perpendicular offset
@@ -550,7 +554,7 @@ selects one of its normals. A zero projected span can still use its named
 direction. See [fixed dimensions](../examples/fixed-dimensions.geom).
 Properties such as `dimension Hole.diameter` use automatic leaders. To
 show a diameter across a section, use `dimension diameter Lower Upper`
-or add `along y_axis` to project the span. These rows use linear dimension
+or add `along Y` to project the span. These rows use linear dimension
 lines and display an unsigned `Ø` value. A projected row keeps the same
 first-point placement datum as a projected distance. Use opposite points
 of the section feature as the operands.

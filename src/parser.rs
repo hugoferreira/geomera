@@ -98,6 +98,12 @@ fn parse_sketch(
     if !identifier(name) {
         return Err(syntax(line, "invalid sketch name"));
     }
+    if K::parse(name).is_some_and(K::is_axis) {
+        return Err(syntax(
+            line,
+            format!("'{name}' is a built-in sketch reference. Choose another sketch name."),
+        ));
+    }
 
     let mut sketch = Sketch {
         name: (*name).into(),

@@ -172,6 +172,14 @@ fn highlight_line(line: &str, entities: &HashMap<Arc<str>, Kind>) -> Runs {
             bytes,
             kind: Kind::Keyword,
         },
+        geomera::SourceHighlight::XAxis(bytes) => Run {
+            bytes,
+            kind: Kind::Tag,
+        },
+        geomera::SourceHighlight::YAxis(bytes) => Run {
+            bytes,
+            kind: Kind::Macro,
+        },
         geomera::SourceHighlight::Comment(bytes) => Run {
             bytes,
             kind: Kind::Comment,
@@ -209,6 +217,25 @@ mod tests {
     use egui_pop_editors::buffer::{Change, Pos};
     use egui_pop_editors::tokens::EditorTokens;
     use std::sync::Arc;
+
+    #[test]
+    fn axis_keywords_use_the_preview_label_colours() {
+        let line = "point joint = intersection(X, Y) # X Y";
+        let runs = highlight_line(line, &HashMap::new());
+        let axes: Vec<_> = runs
+            .iter()
+            .filter(|run| matches!(run.kind, Kind::Tag | Kind::Macro))
+            .map(|run| (&line[run.bytes.clone()], run.kind))
+            .collect();
+        assert_eq!(axes, [("X", Kind::Tag), ("Y", Kind::Macro)]);
+
+        let ctx = Context::default();
+        theme::install(&ctx, &crate::editor_theme());
+        let colors = EditorTokens::of(&ctx);
+        let tokens = theme::Tokens::of(&ctx);
+        assert_eq!(colors.kind(Kind::Tag), tokens.status.danger);
+        assert_eq!(colors.kind(Kind::Macro), tokens.status.success);
+    }
 
     #[test]
     fn point_declarations_and_references_use_one_dark_yellow() {

@@ -728,7 +728,7 @@ mod tests {
     arc Cap = C -- D around O
     constrain
         AB = (0, 0) -- (2, 0)
-        symmetric AB CD about y_axis
+        symmetric AB CD about Y
         Cap = (-2, 0) -- (0, -2) around (0, 0)";
         let (_, map) = parse_with_source_map(source).unwrap();
         let constraints = map.constraints();

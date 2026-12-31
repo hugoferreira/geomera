@@ -34,6 +34,7 @@
 | Hatching | A pattern of thin strokes clipped to a selected profile to identify cut material. | [ADR 0011](adr/0011-section-hatching.md) |
 | CAD sketch JSON | Geomera's versioned export of the typed IR and selected solved geometry. | [Export formats](usage.md#export-a-sketch) |
 | Point reference | An operand that identifies a point, line endpoint, arc endpoint or center, circle center, or the sketch origin. | [Sketch language](language.md#placement-and-connectivity) |
+| Sketch axis | One of the two built-in axes through the origin, `X` for horizontal and `Y` for vertical. | [Sketch language](language.md#sketch-structure) |
 | Coincidence | A constraint that requires two point references to have the same position. Hard coincidence joins endpoint identities in profile detection. | [Sketch language](language.md#placement-and-connectivity) |
 | Incidence | A constraint that requires a point reference to lie on a specified axis, line, segment, circle, or arc. | [Sketch language](language.md#placement-and-connectivity) |
 | Supporting line | The infinite line through a segment's endpoints. | [Sketch language](language.md#placement-and-connectivity) |

@@ -37,7 +37,7 @@ fn cli_projects_success_and_failure_at_the_process_boundary() {
 
     let failure = run(
         &["solve", "-", "--json"],
-        "sketch broken\n    line X = P -- Q",
+        "sketch broken\n    line Edge = P -- Q",
     );
     assert_eq!(failure.status.code(), Some(3));
     assert!(failure.stderr.is_empty());
@@ -222,7 +222,7 @@ fn selective_dimension_rows_export_typed_metadata_and_replace_bulk_labels() {
 fn angular_rows_export_typed_measurements() {
     let source = include_str!("../examples/rounded-slot.geom").replace(
         "dimensions on",
-        "dimension angle Top\n        dimension Right.sweep",
+        "dimension angle X Top\n        dimension Right.sweep",
     );
     let output = run(&["export", "-", "--format", "cad-json"], &source);
     assert!(output.status.success());

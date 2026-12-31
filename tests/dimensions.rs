@@ -69,7 +69,7 @@ fn explicit_dimensions_resolve_forward_and_keyword_named_operands() {
     let source = "sketch placements
     render
         dimension length above above
-        dimension distance left B along x_axis below
+        dimension distance left B along X below
         dimension H.radius
     point A, B, left
     line above = B -- A
@@ -210,8 +210,8 @@ fn only_line_support_extends_a_contact_beyond_the_segment() {
         Edge = (0, 2) -- (1, 1)
         P = (2, 0)
     render
-        dimension angle Edge x_axis at P
-        dimension angle Edge.support x_axis at P
+        dimension angle Edge X at P
+        dimension angle Edge.support X at P
 ";
     let geometry = geometry(source);
     let drawings = dimension_drawings(&geometry, 0.25, |_| (1.2, 0.25));
@@ -229,8 +229,8 @@ fn contact_tolerance_scales_with_small_geometry() {
         Tiny = (0, 0) -- (0.00000002, 0)
         P = (0, 0.00000002)
     render
-        dimension angle Tiny y_axis at P
-        dimension angle Tiny y_axis at A
+        dimension angle Tiny Y at P
+        dimension angle Tiny Y at A
 ";
     let geometry = geometry(source);
     let drawings = dimension_drawings(&geometry, 1e-9, |_| (5e-9, 1e-9));
@@ -296,9 +296,9 @@ fn solver_noise_on_zero_projection_does_not_create_a_second_value() {
     constrain
         A = origin
         length Edge = 12
-        distance A B along x_axis = 0
+        distance A B along X = 0
     render
-        dimension distance A B along x_axis
+        dimension distance A B along X
 ";
     let geometry = geometry(source);
     let drawing = &dimension_drawings(&geometry, 0.4, |_| (2.0, 0.4))[0];
@@ -319,8 +319,8 @@ fn fixed_dimensions_keep_shared_and_separate_baselines_across_zoom() {
         C = (42, 8)
     render
         dimension length Top above 12
-        dimension distance B C along x_axis above 12
-        dimension distance C B along y_axis right 20
+        dimension distance B C along X above 12
+        dimension distance C B along Y right 20
 ";
     let geometry = geometry(source);
     let bounds = Bounds {
@@ -356,7 +356,7 @@ fn fixed_zero_projection_uses_its_axis_and_parallel_side_is_diagnosed() {
     constrain
         Edge = (2, 0) -- (2, 8)
     render
-        dimension distance A B along x_axis above 12
+        dimension distance A B along X above 12
         dimension length Edge above 12
 ";
     let geometry = geometry(source);
@@ -394,10 +394,10 @@ fn section_diameters_keep_projected_placement_and_show_unsigned_values() {
     constrain
         A = (2, 12)
         B = (6, 0)
-        prefer distance A B along y_axis = -14
+        prefer distance A B along Y = -14
     render
-        dimension diameter A B along y_axis right 6
-        dimension diameter B A along y_axis right 6
+        dimension diameter A B along Y right 6
+        dimension diameter B A along Y right 6
 ";
     let (sketch, map) = parse_with_source_map(source).unwrap();
     let solved = solve(&sketch);

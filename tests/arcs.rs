@@ -80,14 +80,14 @@ fn along_can_infer_centers_through_a_chain_and_use_guide_endpoints() {
 fn along_honors_an_explicit_center(#[case] center_x: i32, #[case] expected: bool) {
     let source = format!(
         "sketch center
-    point A, B, C, O, X
-    arc Part = A -- B around X
+    point A, B, C, O, Center
+    arc Part = A -- B around Center
     construction arc Guide = A -- C around O
     constrain
         A = (10, 0)
         B = (0, 10)
         O = origin
-        X = ({center_x}, 0)
+        Center = ({center_x}, 0)
         Guide.sweep = -180
         along Part Guide"
     );
@@ -328,7 +328,7 @@ fn arc_symmetry_concentricity_and_clearance_use_selected_branches() {
     Baseline = (-6, 6) -- (6, 6)
     Inner.radius = 2
     Inner.center = Lower.center
-    symmetric Upper Lower about x_axis
+    symmetric Upper Lower about X
     gap Baseline Upper right = 2
 ";
     let geometry = feasible(setup);

@@ -12,12 +12,12 @@ sketch projected_dimensions
         vertical Right
         horizontal Top
         vertical Left
-        distance A B along x_axis = 42
-        distance B C along y_axis = 14
-        distance A E along y_axis = 26
-        distance D C along x_axis = 12
+        distance A B along X = 42
+        distance B C along Y = 14
+        distance A E along Y = 26
+        distance D C along X = 12
     render
-        dimension distance A B along x_axis below
-        dimension distance A E along y_axis left
-        dimension distance B C along y_axis right
+        dimension distance A B along X below
+        dimension distance A E along Y left
+        dimension distance B C along Y right
         dimension length Bevel above

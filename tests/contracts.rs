@@ -4,8 +4,8 @@ use rstest::rstest;
 
 #[rstest]
 #[case("point A, origin", "origin")]
-#[case("construction circle x_axis", "x_axis")]
-#[case("line y_axis = A -- B", "y_axis")]
+#[case("construction circle X", "X")]
+#[case("line Y = A -- B", "Y")]
 #[case("arc origin = A -- B around C", "origin")]
 fn entities_cannot_shadow_builtin_references(#[case] declaration: &str, #[case] name: &str) {
     let error = parse(&format!("sketch origin\n    {declaration}")).unwrap_err();
@@ -16,10 +16,28 @@ fn entities_cannot_shadow_builtin_references(#[case] declaration: &str, #[case] 
     );
 }
 
+#[rstest]
+#[case("sketch X", 1, "sketch")]
+#[case("sketch axes\n    param X = 10", 2, "parameter")]
+#[case("sketch axes\n    reference Y = length Edge", 2, "reference")]
+fn axis_words_are_reserved_as_names(#[case] source: &str, #[case] line: usize, #[case] kind: &str) {
+    let error = parse(source).unwrap_err();
+    assert_eq!(error.line, Some(line));
+    assert!(error.message.contains("built-in sketch reference"));
+    assert!(error.message.ends_with(&format!("another {kind} name.")));
+}
+
+#[test]
+fn legacy_axis_spellings_are_ordinary_names() {
+    let source = "sketch axes\n    point x_axis, y_axis\n    constrain\n        on x_axis X\n        on y_axis Y";
+    assert!(parse(source).is_ok());
+    assert!(parse(&source.replace("on x_axis X", "on x_axis x_axis")).is_err());
+}
+
 #[test]
 fn builtin_references_work_with_contextual_and_mixed_case_names() {
     let sketch = parse(
-        "sketch origin\n    point Origin, parallel\n    constrain\n        Origin = origin\n        on parallel y_axis\n        distance parallel origin = 10\n",
+        "sketch origin\n    point Origin, parallel\n    constrain\n        Origin = origin\n        on parallel Y\n        distance parallel origin = 10\n",
     )
     .unwrap();
     let report = solve(&sketch);

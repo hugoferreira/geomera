@@ -81,8 +81,8 @@ spellings!(Keyword {
     Disabled => "disabled",
     Rigid => "rigid",
     Origin => "origin",
-    XAxis => "x_axis",
-    YAxis => "y_axis",
+    XAxis => "X",
+    YAxis => "Y",
     Horizontal => "horizontal",
     Vertical => "vertical",
     Parallel => "parallel",
@@ -120,6 +120,10 @@ spellings!(Keyword {
 }; ALL);
 
 impl Keyword {
+    pub(super) fn is_axis(self) -> bool {
+        matches!(self, Self::XAxis | Self::YAxis)
+    }
+
     fn help(self) -> (&'static str, &'static str) {
         match self {
             Self::Sketch => ("sketch bracket", "Start a sketch and give it a name."),
@@ -262,8 +266,8 @@ impl Keyword {
                 "Preserve a group's shape and handedness while letting it move and rotate.",
             ),
             Self::Origin => ("A = origin", "Use the point at (0, 0)."),
-            Self::XAxis => ("on P x_axis", "Use the built-in horizontal axis."),
-            Self::YAxis => ("on P y_axis", "Use the built-in vertical axis."),
+            Self::XAxis => ("on P X", "Use the built-in horizontal axis."),
+            Self::YAxis => ("on P Y", "Use the built-in vertical axis."),
             Self::Horizontal => (
                 "horizontal AB",
                 "Give the endpoints of a segment, or two named points, the same Y coordinate.",
@@ -285,11 +289,11 @@ impl Keyword {
                 "Measure the length along a segment or circular arc.",
             ),
             Self::Distance => (
-                "distance A B = 10\ndistance A B along x_axis = 8",
+                "distance A B = 10\ndistance A B along X = 8",
                 "Measure a distance between points, a signed offset from a line, or a projection along a direction.",
             ),
             Self::Diameter => (
-                "dimension diameter Lower Upper along y_axis right",
+                "dimension diameter Lower Upper along Y right",
                 "Draw an unsigned diameter across a section between two opposite points.",
             ),
             Self::Angle => (
@@ -313,7 +317,7 @@ impl Keyword {
                 "Place three points or two segments on one supporting line.",
             ),
             Self::Symmetric => (
-                "symmetric A B about x_axis",
+                "symmetric A B about X",
                 "Relate geometry by reflection about a line or by central symmetry around a point.",
             ),
             Self::Midpoint => (
@@ -377,7 +381,7 @@ impl Keyword {
                 "Use the whole supporting line or circle. The .support suffix makes the intended operand explicit.",
             ),
             Self::About => (
-                "symmetric A B about x_axis",
+                "symmetric A B about X",
                 "Choose the line or axis used as the mirror.",
             ),
             Self::Around => (
@@ -385,7 +389,7 @@ impl Keyword {
                 "Name an arc's center or the center of a central symmetry relation.",
             ),
             Self::Reversed => (
-                "symmetric AB CD about x_axis reversed",
+                "symmetric AB CD about X reversed",
                 "Exchange the second operand's endpoint correspondence in a symmetry relation.",
             ),
             Self::Radius => (
@@ -600,8 +604,8 @@ pub(super) fn tokens(mut text: &str) -> impl Iterator<Item = (Token<'_>, Range<u
         let len = word_len(text);
         let (spelling, rest) = text.split_at(len);
         text = rest;
-        let token = spelling.as_bytes()[0]
-            .is_ascii_lowercase()
+        // The single-letter sketch axes are uppercase.
+        let token = (spelling.len() == 1 || spelling.as_bytes()[0].is_ascii_lowercase())
             .then(|| Keyword::parse(spelling))
             .flatten()
             .map(Token::Word)
@@ -624,6 +628,8 @@ fn line_tokens(line: &str) -> (LineTokens<'_>, TokenSpans) {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SourceHighlight {
     Keyword(Range<usize>),
+    XAxis(Range<usize>),
+    YAxis(Range<usize>),
     /// A declaration name or a reference to a declared non-point entity.
     Declaration(Range<usize>),
     Point(Range<usize>),
@@ -655,13 +661,10 @@ pub fn source_properties() -> impl Iterator<Item = &'static str> {
 pub fn source_keyword_help(line: &str, byte: usize) -> Option<SourceKeywordHelp> {
     let code = line.split('#').next().unwrap_or_default();
     let (parts, spans) = line_tokens(code);
-    if let Some(index) = keyword_indices(&parts)
-        .into_iter()
-        .find(|&index| spans[index].contains(&byte))
+    if let Some(index) = spans.iter().position(|span| span.contains(&byte))
+        && let Token::Word(keyword) = parts[index]
+        && (keyword.is_axis() || keyword_indices(&parts).contains(&index))
     {
-        let Token::Word(keyword) = parts[index] else {
-            unreachable!("keyword indices only contain word tokens");
-        };
         let bytes = spans[index].clone();
         let (example, description) = match (parts.first(), keyword) {
             (Some(Token::Word(Keyword::Hatch)), Keyword::Angle) => (
@@ -672,7 +675,7 @@ pub fn source_keyword_help(line: &str, byte: usize) -> Option<SourceKeywordHelp>
                 Some(Token::Word(Keyword::Dimension)),
                 Keyword::Length | Keyword::Distance | Keyword::Angle,
             ) => (
-                "dimension length Edge above\ndimension distance A B along x_axis\ndimension angle Edge Cap at P",
+                "dimension length Edge above\ndimension distance A B along X\ndimension angle Edge Cap at P",
                 "Choose a solved measurement to annotate in the drawing.",
             ),
             (Some(Token::Word(Keyword::Cutline)), Keyword::Left | Keyword::Right) => (
@@ -680,7 +683,7 @@ pub fn source_keyword_help(line: &str, byte: usize) -> Option<SourceKeywordHelp>
                 "Point both arrows to this side as you travel from the first point to the second.",
             ),
             (Some(Token::Word(Keyword::Distance | Keyword::Dimension)), Keyword::Along) => (
-                "distance A B along x_axis = 10",
+                "distance A B along X = 10",
                 "Project the displacement onto the named direction.",
             ),
             _ => keyword.help(),
@@ -869,7 +872,11 @@ pub fn source_highlights_with_entities<'a>(
         .flat_map(move |(index, (token, bytes))| {
             let spelling = token.text();
             let mut receiver = None;
-            let highlight = if keywords.contains(&index) {
+            let highlight = if token == Token::Word(K::XAxis) {
+                Some(SourceHighlight::XAxis(bytes))
+            } else if token == Token::Word(K::YAxis) {
+                Some(SourceHighlight::YAxis(bytes))
+            } else if keywords.contains(&index) {
                 Some(SourceHighlight::Keyword(bytes))
             } else if declares_points
                 && (index == head + 1 || declares_many && index > head)
@@ -1335,7 +1342,7 @@ mod tests {
 
     #[test]
     fn section_diameter_help_distinguishes_the_modifier_from_point_names() {
-        let line = "    dimension diameter diameter B along y_axis right 6";
+        let line = "    dimension diameter diameter B along Y right 6";
         let keywords: Vec<_> = source_highlights(line)
             .filter_map(|span| match span {
                 SourceHighlight::Keyword(bytes) => Some(&line[bytes]),
@@ -1352,6 +1359,8 @@ mod tests {
                 .contains("diameter")
         );
         assert!(source_keyword_help(line, second).is_none());
+        let axis = line.find('Y').unwrap();
+        assert_eq!(source_keyword_help(line, axis).unwrap().example, "on P Y");
     }
 
     #[test]
