@@ -4,6 +4,8 @@
 and tangencies. Geomera solves the geometry and turns it into a dimensioned 2D
 drawing you can put in a document, generate from a script, or give an agent to edit.
 
+[Download for macOS (Apple silicon)](https://github.com/hugoferreira/geomera/releases/latest)
+
 ## Edit a sketch on the canvas
 
 In the WYSIWYG editor, drag a point to reshape the slotted flange or click a
@@ -60,7 +62,8 @@ resize the hole. You can also copy SVG or DXF directly from the editor.
 [Sketch language](docs/language.md) ·
 [Solver and topology](docs/solver.md) ·
 [Architecture decisions](docs/adr/README.md) ·
-[Roadmap](docs/roadmap.md)
+[Roadmap](docs/roadmap.md) ·
+[Apache-2.0 license](LICENSE)
 
 Run the full test suite with `cargo nextest run --locked --all-features` and
 documentation tests with `cargo test --locked --doc`.
