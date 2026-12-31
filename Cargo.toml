@@ -11,7 +11,7 @@ default-run = "geomera"
 [features]
 default = ["cli"]
 cli = ["dep:clap", "dep:serde_json"]
-editor = ["dep:eframe", "dep:egui-pop-core", "dep:egui-pop-editors"]
+editor = ["dep:eframe", "dep:egui-pop-core", "dep:egui-pop-editors", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation"]
 
 [dependencies]
 smallvec = "1.16"
@@ -21,6 +21,11 @@ clap = { version = "4.6", default-features = false, features = ["std", "derive",
 eframe = { version = "0.37", default-features = false, features = ["default_fonts", "clipboard", "wgpu", "x11", "wayland"], optional = true }
 egui-pop-core = { version = "0.22", default-features = false, optional = true }
 egui-pop-editors = { version = "=0.24.0", default-features = false, optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6", optional = true }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAlert", "NSApplication", "NSEvent", "NSMenu", "NSMenuItem", "NSOpenPanel", "NSPanel", "NSSavePanel", "NSWindow"], optional = true }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSURL"], optional = true }
 
 [dev-dependencies]
 insta = { version = "1.49", default-features = false }

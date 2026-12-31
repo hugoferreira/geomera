@@ -34,6 +34,16 @@ impl Workspace {
     pub(super) fn show_diagnostics(&mut self) {
         self.diagnostics_open = true;
     }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn reveal_preview(&mut self) {
+        self.active_pane = Pane::Preview;
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn toggle_diagnostics(&mut self) {
+        self.diagnostics_open = !self.diagnostics_open;
+    }
 }
 
 impl Editor {
@@ -108,7 +118,7 @@ impl Editor {
         ui.horizontal(|ui| {
             ui.set_min_height(CONTROL_HEIGHT);
             ui.spacing_mut().item_spacing.x = 6.0;
-            let modified = self.path.is_some() && self.saved_revision != self.source.version();
+            let modified = self.saved_revision != self.source.version();
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if self.path.is_some()
                     && Icon::Save
@@ -141,7 +151,7 @@ impl Editor {
                         .path
                         .as_ref()
                         .and_then(|path| path.file_name())
-                        .map_or_else(|| "Bracket example".into(), |name| name.to_string_lossy());
+                        .map_or_else(|| self.untitled_name.into(), |name| name.to_string_lossy());
                     let name_width = (ui.available_width() - if modified { 68.0 } else { 0.0 })
                         .clamp(0.0, 420.0);
                     let name = ui

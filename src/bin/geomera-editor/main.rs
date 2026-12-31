@@ -8,6 +8,8 @@ mod icon_study;
 mod icons;
 mod keyword_completion;
 mod links;
+#[cfg(target_os = "macos")]
+mod native_menu;
 mod point_drag;
 mod preview;
 mod source_editor;
@@ -54,6 +56,7 @@ struct Editor {
     source_hover: help::SourceHover,
     completion: source_editor::CompletionSession,
     path: Option<PathBuf>,
+    untitled_name: &'static str,
     disk_source: String,
     file_error: Option<String>,
     preview: Option<(u64, Preview)>,
@@ -69,6 +72,8 @@ struct Editor {
     branch_chosen: bool,
     view: canvas::View,
     workspace: workspace::Workspace,
+    #[cfg(target_os = "macos")]
+    native_menu: Option<native_menu::Menu>,
 }
 
 fn editor_theme() -> ThemeSpec {
@@ -97,6 +102,7 @@ impl Editor {
             source_hover,
             completion,
             path,
+            untitled_name: "Bracket example",
             file_error: None,
             preview: None,
             last_solved: None,
@@ -110,6 +116,8 @@ impl Editor {
             branch_chosen: false,
             view: canvas::View::default(),
             workspace: workspace::Workspace::default(),
+            #[cfg(target_os = "macos")]
+            native_menu: None,
         }
     }
 
@@ -508,11 +516,21 @@ impl Editor {
         }
     }
 
-    fn save(&mut self) {
-        let Some(path) = &self.path else { return };
+    fn save(&mut self) -> bool {
+        let Some(path) = self.path.clone() else {
+            #[cfg(target_os = "macos")]
+            if self.native_menu.is_some() {
+                return self.save_as();
+            }
+            return false;
+        };
         if self.saved_revision == self.source.version() {
-            return;
+            return true;
         }
+        self.write_source(path, true)
+    }
+
+    fn write_source(&mut self, path: PathBuf, check_disk: bool) -> bool {
         let text = self.source.text();
         let source = if self.disk_source.contains("\r\n")
             && self.disk_source.matches("\r\n").count() == self.disk_source.matches('\n').count()
@@ -521,29 +539,36 @@ impl Editor {
         } else {
             text
         };
-        let result = std::fs::read_to_string(path).and_then(|current| {
-            if current != self.disk_source {
+        let result = (|| {
+            if check_disk && std::fs::read_to_string(&path)? != self.disk_source {
                 return Err(std::io::Error::other(
                     "The file changed on disk. Copy your source before reopening it.",
                 ));
             }
-            if source == current {
+            if check_disk && source == self.disk_source {
                 return Ok(());
             }
-            std::fs::write(path, &source)
-        });
+            std::fs::write(&path, &source)
+        })();
         match result {
             Ok(()) => {
                 self.disk_source = source;
+                self.path = Some(path);
                 self.saved_revision = self.source.version();
                 self.source.mark_saved();
                 self.file_error = None;
+                true
             }
             Err(error) => {
-                self.file_error = Some(format!("{}: {error}", path.display()));
-                self.workspace.show_diagnostics();
+                self.report_file_error(&path, error);
+                false
             }
         }
+    }
+
+    fn report_file_error(&mut self, path: &std::path::Path, error: std::io::Error) {
+        self.file_error = Some(format!("{}: {error}", path.display()));
+        self.workspace.show_diagnostics();
     }
 
     fn source_panel(&mut self, ui: &mut egui::Ui) {
@@ -569,7 +594,9 @@ impl Editor {
                 Signal::Changed { .. } if self.drag.is_none() => {
                     self.queue_source_preview(ui.ctx())
                 }
-                Signal::Saved { .. } if self.drag.is_none() => self.save(),
+                Signal::Saved { .. } if self.drag.is_none() => {
+                    self.save();
+                }
                 _ => {}
             }
         }
@@ -671,9 +698,22 @@ impl Editor {
 }
 
 impl eframe::App for Editor {
+    #[cfg(target_os = "macos")]
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if ctx.input(|input| input.viewport().close_requested()) && !self.confirm_document_change()
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
+        self.handle_native_menu(ctx);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.poll_preview(ui.ctx());
         let bar = self.show_workspace(ui);
+        #[cfg(target_os = "macos")]
+        if let Some(menu) = &self.native_menu {
+            menu.refresh(self);
+        }
         // Input handled during the canvas pass can start its worker now.
         self.start_preview(ui.ctx());
         if cfg!(target_os = "macos") {
@@ -715,7 +755,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     eframe::run_native(
         "Geomera",
         options,
-        Box::new(move |creation| Ok(Box::new(Editor::new(source, path, &creation.egui_ctx)))),
+        Box::new(move |creation| {
+            let editor = Editor::new(source, path, &creation.egui_ctx);
+            #[cfg(target_os = "macos")]
+            let editor = editor.with_native_menu(&creation.egui_ctx);
+            Ok(Box::new(editor))
+        }),
     )?;
     Ok(())
 }
