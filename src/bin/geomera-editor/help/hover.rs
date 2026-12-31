@@ -1,4 +1,4 @@
-use super::{Builtin, Declaration, Topic};
+use super::{Builtin, Declaration, Property, Topic};
 use eframe::egui::{self, Rect, Response};
 use egui_pop_core::theme::Tokens;
 use egui_pop_editors::{
@@ -6,7 +6,7 @@ use egui_pop_editors::{
     assist::{AssistProvider, Hover, Reply, Request},
     buffer::{Pos, Span, byte_at},
 };
-use geomera::{ConstraintKind, SourceKeywordHelp, SourceMap};
+use geomera::{SourceKeywordHelp, SourceMap};
 use std::sync::mpsc::{self, Receiver, Sender};
 
 struct PendingHover {
@@ -140,18 +140,18 @@ fn resolve(line: &str, byte: usize, row: usize, map: Option<&SourceMap>) -> Opti
     if let Some(builtin) = Builtin::at(line, byte) {
         return Some(HelpAt::Card(Topic::Builtin(builtin)));
     }
-    if keyword.as_ref().is_some_and(|help| {
-        &line[help.bytes.clone()] == "center" && line[..help.bytes.start].ends_with('.')
-    }) {
-        return Some(HelpAt::Card(Topic::Center));
+    if let Some(help) = &keyword
+        && line[..help.bytes.start].ends_with('.')
+    {
+        if let Some(property) = Property::named(&line[help.bytes.clone()]) {
+            return Some(HelpAt::Card(Topic::Property(property)));
+        }
+        return keyword.map(HelpAt::Keyword);
     }
     let code = line.split('#').next()?.trim_end();
     let start = code.len() - code.trim_start().len();
     if (start..=code.len()).contains(&byte)
         && let Some(constraint) = map.and_then(|map| map.constraint_at(row, byte..byte))
-        && !keyword
-            .as_ref()
-            .is_some_and(|help| operand_property(line, help, constraint.kind))
     {
         return Some(HelpAt::Card(Topic::from(constraint)));
     }
@@ -163,27 +163,6 @@ fn declaration_at(line: &str, help: &SourceKeywordHelp) -> Option<Declaration> {
         return None;
     }
     Declaration::from_keyword(&line[help.bytes.clone()])
-}
-
-fn operand_property(line: &str, help: &SourceKeywordHelp, kind: ConstraintKind) -> bool {
-    let span = &help.bytes;
-    if !line[..span.start].ends_with('.') {
-        return false;
-    }
-    // A driving property keeps its constraint card. Other properties, such
-    // as H.center in a midpoint row, describe an operand of the relation.
-    let drives_constraint = line[span.end..].trim_start().starts_with(['=', '<', '>'])
-        && matches!(
-            (kind, &line[span.clone()]),
-            (ConstraintKind::Coordinate, "x" | "y")
-                | (
-                    ConstraintKind::Radius,
-                    "radius" | "major" | "minor" | "focal" | "transverse" | "conjugate"
-                )
-                | (ConstraintKind::Diameter, "diameter")
-                | (ConstraintKind::Sweep, "sweep")
-        );
-    !drives_constraint
 }
 
 fn keyword_at(line: &str, byte: usize) -> Option<SourceKeywordHelp> {
@@ -218,26 +197,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn center_help_covers_the_property_but_not_names_or_comments() {
-        let row = "H.center = midpoint(A, C) # H.center";
-        let property = row.find('.').unwrap();
-        for byte in property..=property + ".center".len() {
-            assert!(matches!(
-                resolve(row, byte, 0, None),
-                Some(HelpAt::Card(Topic::Center))
-            ));
+    fn property_hover_covers_the_dot_and_suffix() {
+        for suffix in geomera::source_properties() {
+            let code = format!("H.{suffix} = 5");
+            let row = format!("{code} # H.{suffix}");
+            let title = format!(".{suffix}");
+            for byte in 1..=1 + title.len() {
+                assert!(
+                    matches!(
+                        resolve(&row, byte, 0, None),
+                        Some(HelpAt::Card(Topic::Property(property))) if property.title == title
+                    ),
+                    "{row} at {byte}"
+                );
+            }
+            assert!(resolve(&row, 0, 0, None).is_none());
+            assert!(resolve(&row, row.rfind(suffix).unwrap(), 0, None).is_none());
         }
-        assert!(resolve(row, 0, 0, None).is_none());
-        assert!(resolve(row, row.rfind("center").unwrap(), 0, None).is_none());
-        assert!(!matches!(
-            resolve("point center", 7, 0, None),
-            Some(HelpAt::Card(Topic::Center))
-        ));
-        let operand = "distance A H.center = 10";
-        assert!(matches!(
-            resolve(operand, operand.find('.').unwrap(), 0, None),
-            Some(HelpAt::Card(Topic::Center))
-        ));
+        assert!(resolve("point center", 7, 0, None).is_none());
     }
 
     #[test]

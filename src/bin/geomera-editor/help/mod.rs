@@ -1,11 +1,11 @@
 //! Illustrated editor help and the syntax snippets shared with completion.
 mod builtin;
-mod center;
 mod code;
 mod constraint;
 mod declaration;
 mod drawing;
 mod hover;
+mod property;
 
 use crate::icons::Icon;
 use builtin::Builtin;
@@ -16,6 +16,7 @@ use eframe::egui::{
 };
 use egui_pop_core::theme::Tokens;
 use geomera::{ConstraintKind, ConstraintSource};
+use property::Property;
 
 pub(super) use constraint::operand_syntax;
 pub(super) use declaration::Declaration;
@@ -74,7 +75,7 @@ enum Topic {
     },
     Declaration(Declaration),
     Builtin(Builtin),
-    Center,
+    Property(&'static Property),
 }
 
 impl From<&ConstraintSource> for Topic {
@@ -105,7 +106,7 @@ impl Topic {
             }
             Self::Declaration(kind) => kind.card(),
             Self::Builtin(kind) => kind.card(),
-            Self::Center => center::card(),
+            Self::Property(property) => property.card(),
         }
     }
 
@@ -124,7 +125,7 @@ impl Topic {
                 Self::Constraint { kind, .. } => Icon::Constraint(kind).paint(&painter, rect, ink),
                 Self::Declaration(kind) => Icon::Declaration(kind).paint(&painter, rect, ink),
                 Self::Builtin(kind) => kind.icon(&painter, rect, ink, tokens),
-                Self::Center => Icon::Declaration(Declaration::Circle).paint(&painter, rect, ink),
+                Self::Property(property) => property.illustration.icon().paint(&painter, rect, ink),
             }
             ui.vertical(|ui| {
                 ui.label(
@@ -166,7 +167,11 @@ impl Topic {
             Self::Constraint { kind, .. } => constraint::preview(kind, painter, rect, tokens),
             Self::Declaration(kind) => declaration::preview(kind, painter, rect, tokens),
             Self::Builtin(kind) => kind.preview(painter, rect, tokens),
-            Self::Center => center::preview(painter, rect, tokens),
+            Self::Property(property) => {
+                property
+                    .illustration
+                    .preview(property.title, painter, rect, tokens)
+            }
         });
     }
 }

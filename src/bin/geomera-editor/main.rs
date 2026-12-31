@@ -876,7 +876,12 @@ mod tests {
     #[case("        H.center = midpoint(A, C)", ".", &["Point reference", ".center", "H.center = A", "on H.center X"])]
     #[case("        H.center = midpoint(A, C)", "center", &["Point reference", ".center", "H.center = A", "on H.center X"])]
     #[case("        H.center = midpoint(A, C)", "midpoint", &["Midpoint", "Before", "After"])]
-    #[case("        H.diameter = 10", "diameter", &["Diameter", "Before", "After"])]
+    #[case("        H.diameter = 10", "diameter", &["Length measurement", ".diameter", "H.diameter = 10"])]
+    #[case("        H.diameter = 10", "H", &["Diameter", "Before", "After"])]
+    #[case("        H.radius = 5", "radius", &["Length measurement", ".radius", "Cap.radius = H.radius"])]
+    #[case("        A = AB.start", "start", &["Point reference", ".start", "Edge.start"])]
+    #[case("        B = AB.end", "end", &["Point reference", ".end", "Edge.end"])]
+    #[case("        on A AB.support", "support", &["Supporting path", ".support", "Edge.support"])]
     fn resting_over_source_shows_the_expected_help(
         #[case] row: &str,
         #[case] token: &str,
