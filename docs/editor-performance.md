@@ -88,6 +88,44 @@ The timings exclude rendering and background solving.
 Run the timing probe with
 `cargo test --locked --release --features editor --bin geomera-editor completion_workloads -- --ignored --nocapture`.
 
+#### Native keystroke to dropdown
+
+An instrumented release build at `724fdb7` ran on an Apple M1 Pro with
+macOS 27.3.1. The [five-panel fixture](../tests/fixtures/drag/trimmed_grid_retry.geom)
+has 75 lines, five trimmed splines with hatched profiles, and grid and clearance
+constraints. Each trial restored the valid sketch, placed the caret at the start of
+`Guide0` in `on P0 Guide0 at 0.125`, and sent a native `g` key event.
+The dropdown offered ten suggestions, with `Guide0` first.
+
+Two runs interleaved 66 idle and 66 busy trials in total, after one setup
+keystroke. Busy trials started a fresh solve on the ordinary preview worker.
+The trace confirmed that `solve_until` was active at key delivery and when the
+first visible dropdown row was built in all 66 busy trials. The source edit
+cancelled the superseded solve through the ordinary cancellation path, and the
+worker had stopped by the time Metal presented the dropdown. Idle trials
+waited until the preview worker finished.
+
+The trace joins the AppKit event timestamp, native dispatch, egui input,
+completion query and item construction, first visible row, and the drawable's
+Metal presentation timestamp. Timing begins at the synthetic native key event
+and ends at display presentation as reported by Metal. Hardware keyboard
+latency and physical display response are outside the measurement. The table
+uses milliseconds and the nearest-rank 95th percentile.
+
+| Interval | Idle median | Idle p95 | Busy median | Busy p95 |
+| --- | ---: | ---: | ---: | ---: |
+| AppKit event to dropdown presentation | 31.61 | 40.85 | 32.37 | 38.44 |
+| Native dispatch to egui input | 0.92 | 7.22 | 3.03 | 8.50 |
+| Completion query and item construction | 0.026 | 0.042 | 0.027 | 0.041 |
+| Drawable submission to presentation | 21.36 | 24.90 | 21.95 | 24.88 |
+
+The longest measured event-to-presentation interval was 49.35 ms when
+idle and 49.19 ms with a solve in progress. The busy median was 0.76 ms
+higher for this keystroke. In the two runs, the busy median exceeded the idle
+median by 1.30 and 1.28 ms, respectively, while the idle median varied by
+4.87 ms between runs. Drawable submission to presentation accounted for most
+of the median latency.
+
 ## Metadata edits
 
 In an ARM64 macOS release build, a library probe alternated the original
