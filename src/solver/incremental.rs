@@ -376,10 +376,7 @@ pub(super) fn refine(
         let before = candidates.len();
         let mut accept = |values, pins: &[(usize, Position)]| {
             let mut world = world.clone();
-            for &(offset, position) in pins {
-                world[offset] = Some(position.x);
-                world[offset + 1] = Some(position.y);
-            }
+            lattice::retain_exact_pins(&mut world, pins);
             push_candidate(
                 &graph,
                 &mut candidates,
@@ -488,16 +485,16 @@ fn search_sites(
         })
         .collect();
     let mut trials = lattice::trials(&proposals).peekable();
-    let Some((_, first)) = trials.peek() else {
+    if trials.peek().is_none() {
         return Some(());
-    };
+    }
     let active = workspace.active.take().expect("scoped lattice search");
     // Each assignment pins the same coordinates. Remove those columns
     // from both the Jacobian and the normal matrix.
     let free = ActiveColumns::without_pins(
         active.index.len(),
         active.parameters.iter().copied(),
-        search.pins(graph.sketch, first).map(|(offset, _)| offset),
+        search.offsets(graph.sketch),
     );
     let fixed_edges = free.fixed_hard_edges(graph);
     workspace.active = Some(free);
@@ -509,10 +506,7 @@ fn search_sites(
         pins.clear();
         pins.extend(search.pins(graph.sketch, option));
         let mut trial = hint.clone();
-        for &(offset, position) in &pins {
-            trial[offset] = position.x / graph.scale;
-            trial[offset + 1] = position.y / graph.scale;
-        }
+        lattice::apply_pins(&mut trial, graph.scale, pins.iter().copied());
         // Continuous refinement cannot fix a residual involving only pins.
         if violates_fixed_edge(graph, &fixed_edges, &trial) {
             continue;

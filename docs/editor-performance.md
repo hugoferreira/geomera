@@ -465,3 +465,22 @@ wakes the UI and applies the result to the matching source revision or
 active drag. The editor coalesces pointer updates to the latest pending
 draft. Releasing a refined draft queues a full solve for its diagnostics
 and solution choices.
+
+## Solver refactor performance check
+
+On ARM64 macOS, the solver refactor was compared with `c48cf90` in
+interleaved release runs. Cold CLI runs include parsing and JSON output,
+with 15 fresh processes per build and sketch. Drag timings measure
+the library solve of already parsed drafts, including derived geometry.
+They report the median of seven runs of 1,200 edits and exclude UI
+scheduling and presentation.
+
+| Sketch | Cold median before → after | Drag p95 before → after |
+| --- | ---: | ---: |
+| Elliptic trim | 3.99 → 3.84 ms | 6.8 → 6.5 µs |
+| Coupled arc and splines | 7.63 → 7.77 ms | 294 → 291 µs |
+| Trimmed splines and lattice retry | 53.02 → 53.24 ms | 417 → 421 µs |
+
+All seven fixtures produced identical JSON reports before and after.
+For the three measured drag fixtures, the SVG output and the digests
+of the drag geometry and clipped hatch strokes also matched.

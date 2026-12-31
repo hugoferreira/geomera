@@ -6,6 +6,7 @@ use std::borrow::Cow;
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
+mod drag;
 mod driven;
 mod incremental;
 mod lattice;

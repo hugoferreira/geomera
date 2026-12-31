@@ -11,6 +11,12 @@ struct SnapGroup {
     fixed: Option<Position>,
 }
 
+impl SnapGroup {
+    fn offsets<'a>(&'a self, sketch: &'a Sketch) -> impl Iterator<Item = usize> + 'a {
+        self.points.iter().filter_map(|point| point.offset(sketch))
+    }
+}
+
 /// Site assignments available from a previous feasible branch.
 pub(super) struct RetainedSites<'a> {
     vertices: &'a [usize],
@@ -38,12 +44,7 @@ impl<'a> RetainedSites<'a> {
         let groups: Vec<_> = self
             .groups
             .iter()
-            .filter(|group| {
-                group
-                    .points
-                    .iter()
-                    .any(|point| point.offset(sketch).is_some_and(|offset| affected[offset]))
-            })
+            .filter(|group| group.offsets(sketch).any(|offset| affected[offset]))
             .collect();
         if groups.is_empty() {
             return None;
@@ -97,6 +98,10 @@ pub(super) struct SiteSearch<'a> {
 }
 
 impl SiteSearch<'_> {
+    pub(super) fn offsets<'a>(&'a self, sketch: &'a Sketch) -> impl Iterator<Item = usize> + 'a {
+        self.groups.iter().flat_map(|group| group.offsets(sketch))
+    }
+
     /// The closest local assignment to the relaxed drawing. The caller
     /// must verify that every hard relation survives the pins.
     pub(super) fn nearest_pins(
@@ -106,36 +111,21 @@ impl SiteSearch<'_> {
     ) -> Option<Vec<(usize, Position)>> {
         let mut pins = Vec::new();
         for group in &self.groups {
-            let target = group.points[0]
-                .offset(graph.sketch)
-                .map_or(Position::new(0.0, 0.0), |offset| {
-                    position(values, offset).scaled(graph.scale)
-                });
             let site = match group.fixed {
                 Some(fixed) if self.grid.contains(fixed) => fixed,
                 Some(_) => return None,
-                None => self.grid.nearest(target, [true; 2])?,
+                None => self
+                    .grid
+                    .nearest(world_target(graph, values, group.points[0]), [true; 2])?,
             };
-            pins.extend(
-                group
-                    .points
-                    .iter()
-                    .filter_map(|point| point.offset(graph.sketch).map(|offset| (offset, site))),
-            );
+            pins.extend(group.offsets(graph.sketch).map(|offset| (offset, site)));
         }
         Some(pins)
     }
 
     pub(super) fn proposals(&self, graph: &Graph<'_>, values: &[f64]) -> Vec<Assignment> {
         assignments(self.grid, self.groups.iter().copied(), |point| {
-            point
-                .offset(graph.sketch)
-                .map_or(Position::new(0.0, 0.0), |offset| {
-                    Position::new(
-                        values[offset] * graph.scale,
-                        values[offset + 1] * graph.scale,
-                    )
-                })
+            world_target(graph, values, point)
         })
     }
 
@@ -148,26 +138,18 @@ impl SiteSearch<'_> {
         assignments_where(
             self.grid,
             self.groups.iter().copied(),
-            |point| {
-                point
-                    .offset(graph.sketch)
-                    .map_or(Position::new(0.0, 0.0), |i| {
-                        position(values, i).scaled(graph.scale)
-                    })
-            },
+            |point| world_target(graph, values, point),
             |group, site| {
-                group.points.iter().all(|point| {
-                    point.offset(graph.sketch).is_none_or(|offset| {
-                        [site.x, site.y]
-                            .into_iter()
-                            .enumerate()
-                            .all(|(axis, value)| {
-                                let index = offset + axis;
-                                !known[index]
-                                    || (values[index] * graph.scale - value).abs()
-                                        <= self.grid.spacing() * 1e-9
-                            })
-                    })
+                group.offsets(graph.sketch).all(|offset| {
+                    [site.x, site.y]
+                        .into_iter()
+                        .enumerate()
+                        .all(|(axis, value)| {
+                            let index = offset + axis;
+                            !known[index]
+                                || (values[index] * graph.scale - value).abs()
+                                    <= self.grid.spacing() * 1e-9
+                        })
                 })
             },
         )
@@ -182,11 +164,34 @@ impl SiteSearch<'_> {
             .iter()
             .zip(&assignment.positions)
             .flat_map(move |(group, &position)| {
-                group
-                    .points
-                    .iter()
-                    .filter_map(move |point| point.offset(sketch).map(|offset| (offset, position)))
+                group.offsets(sketch).map(move |offset| (offset, position))
             })
+    }
+}
+
+fn world_target(graph: &Graph<'_>, values: &[f64], point: PointRef) -> Position {
+    point
+        .offset(graph.sketch)
+        .map_or(Position::new(0.0, 0.0), |offset| {
+            position(values, offset).scaled(graph.scale)
+        })
+}
+
+pub(super) fn apply_pins(
+    values: &mut [f64],
+    scale: f64,
+    pins: impl IntoIterator<Item = (usize, Position)>,
+) {
+    for (offset, position) in pins {
+        values[offset] = position.x / scale;
+        values[offset + 1] = position.y / scale;
+    }
+}
+
+pub(super) fn retain_exact_pins(world: &mut [Option<f64>], pins: &[(usize, Position)]) {
+    for &(offset, position) in pins {
+        world[offset] = Some(position.x);
+        world[offset + 1] = Some(position.y);
     }
 }
 
@@ -406,11 +411,7 @@ impl<'a, 's> AssignmentPrecheck<'a, 's> {
         planar::curves::seed_spline_points(sketch, &mut values, &mut known, &affected);
         driven::seed_midpoints(sketch, &mut values, &mut known);
         let mut snapped = vec![false; values.len()];
-        for offset in groups
-            .iter()
-            .flat_map(|group| &group.points)
-            .filter_map(|point| point.offset(sketch))
-        {
+        for offset in groups.iter().flat_map(|group| group.offsets(sketch)) {
             snapped[offset..offset + 2].fill(true);
         }
         let edges = graph
@@ -463,16 +464,12 @@ impl<'a, 's> AssignmentPrecheck<'a, 's> {
         if self.edges.is_empty() {
             return false;
         }
-        for (group, &position) in groups.iter().zip(positions) {
-            for offset in group
-                .points
-                .iter()
-                .filter_map(|point| point.offset(self.graph.sketch))
-            {
-                self.values[offset] = position.x / self.graph.scale;
-                self.values[offset + 1] = position.y / self.graph.scale;
-            }
-        }
+        let pins = groups.iter().zip(positions).flat_map(|(group, &position)| {
+            group
+                .offsets(self.graph.sketch)
+                .map(move |offset| (offset, position))
+        });
+        apply_pins(&mut self.values, self.graph.scale, pins);
         // Leave room for the residual tolerance in the hard relations that
         // supplied the inferred coordinates as well as in the tested row.
         let margin = self.graph.edges.len().max(32) as f64 * FEASIBILITY;
