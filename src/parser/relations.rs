@@ -2,22 +2,19 @@
 use super::parameters::{self, QuantityKind};
 use super::{Entity, syntax};
 use crate::curve_geometry::CurveDefinition;
-use crate::dimensions::{
-    AngularMeasure, DimensionAnnotation, DimensionExpression, DimensionFormat, DimensionMeasure,
-    DimensionPlacement, DimensionSide,
-};
-use crate::drafting::{CutSide, DraftingAnnotation, DraftingFeature};
+use crate::dimensions::AngularMeasure;
 use crate::syntax::{
     Keyword as K, Property, Symbol as S, Token,
     Token::{Punct, Word},
 };
-use crate::topology::hatching::{HatchAnnotation, HatchBoundary};
 use crate::{Diagnostic, Grid, GridShape, Planar, Position, Relation, Sketch, planar};
 use planar::{
     Angle, AngleTarget, Axis, BoundDirection, BoundSubject, CircleBranch, Gap, Locus, Measure,
     MeasureTarget, PointRef, Pose, RigidPose, RoundCurve, Side, Symmetry,
 };
 use std::collections::{HashMap, HashSet};
+
+mod annotations;
 
 pub(super) struct OperandReader<'a> {
     pub(super) entities: &'a HashMap<String, Entity>,
@@ -27,90 +24,6 @@ pub(super) struct OperandReader<'a> {
 }
 
 impl OperandReader<'_> {
-    pub(super) fn dimension_expression(
-        &self,
-        relation: &Relation,
-        measure: DimensionMeasure,
-        source: &str,
-    ) -> Result<Option<DimensionExpression>, Diagnostic> {
-        if matches!(
-            relation,
-            Relation::Planar(
-                Planar::Angle(_, AngleTarget::Degrees(_))
-                    | Planar::ContactAngle(_, _, _, AngleTarget::Degrees(_))
-            )
-        ) {
-            // Solver angles are normalized. Keep the author's signed target for display.
-            let text = source.split('#').next().unwrap_or_default();
-            let expression: Vec<_> = crate::syntax::tokens(text)
-                .map(|(token, _)| token)
-                .skip_while(|token| *token != Punct(S::Equal))
-                .skip(1)
-                .collect();
-            let value = self.scalar(&expression, QuantityKind::Angle)?;
-            Ok(Some(DimensionExpression::Constant(value)))
-        } else {
-            Ok(DimensionExpression::from_relation(relation, measure))
-        }
-    }
-
-    pub(super) fn drafting_annotation(
-        &self,
-        tokens: &[Token<'_>],
-    ) -> Result<DraftingAnnotation, Diagnostic> {
-        let feature = match tokens {
-            [Word(K::Centerline), a, b] => {
-                let (a, b) = (self.point_ref(a.text())?, self.point_ref(b.text())?);
-                if a == b {
-                    return Err(self.error("a centerline needs two distinct point references"));
-                }
-                DraftingFeature::Centerline(a, b)
-            }
-            [Word(K::Centermark), name] => match self.entities.get(name.text()) {
-                Some(Entity::Circle(index)) => DraftingFeature::CircleCenter(*index),
-                Some(Entity::Arc(index)) => DraftingFeature::ArcCenter(*index),
-                _ => return Err(self.error("expected a circle or arc for the center mark")),
-            },
-            [
-                Word(K::Cutline),
-                label,
-                start,
-                end,
-                Word(side @ (K::Left | K::Right)),
-            ] => {
-                if !super::identifier(label.text()) {
-                    return Err(self.error("expected a cutting-plane label"));
-                }
-                let (start, end) = (self.point_ref(start.text())?, self.point_ref(end.text())?);
-                if start == end {
-                    return Err(self.error("a cutting plane needs two distinct point references"));
-                }
-                DraftingFeature::Cutline {
-                    label: label.text().into(),
-                    start,
-                    end,
-                    side: if *side == K::Left {
-                        CutSide::Left
-                    } else {
-                        CutSide::Right
-                    },
-                }
-            }
-            [Word(K::Centerline), ..] => {
-                return Err(self.error("expected 'centerline POINT POINT'"));
-            }
-            [Word(K::Cutline), ..] => {
-                return Err(self.error("expected 'cutline LABEL POINT POINT left' or 'cutline LABEL POINT POINT right'"));
-            }
-            _ => return Err(self.error("expected 'centermark CIRCLE_OR_ARC'")),
-        };
-        Ok(DraftingAnnotation {
-            source_line: self.line,
-            feature,
-            coincident: false,
-        })
-    }
-
     fn error(&self, message: impl Into<String>) -> Diagnostic {
         syntax(self.line, message)
     }
@@ -536,217 +449,6 @@ impl OperandReader<'_> {
             )),
             None => Ok(Measure::Distance(a, b)),
         }
-    }
-
-    pub(super) fn reference_measure(
-        &self,
-        tokens: &[Token<'_>],
-    ) -> Result<crate::references::ReferenceMeasure, Diagnostic> {
-        use crate::references::ReferenceMeasure as R;
-        Ok(match tokens {
-            [Word(operation @ (K::Area | K::Perimeter)), selector] => {
-                let boundary = self.boundary_selector(selector.text())?;
-                if *operation == K::Area {
-                    R::Area(boundary)
-                } else {
-                    R::Perimeter(boundary)
-                }
-            }
-            [Word(K::Diameter), a, b] => R::DiameterSpan(self.point_span(a, b, None)?),
-            [Word(K::Diameter), a, b, Word(K::Along), axis] => {
-                R::DiameterSpan(self.point_span(a, b, Some(axis))?)
-            }
-            [Word(K::Angle), ..] => {
-                R::Dimension(DimensionMeasure::Angular(self.angular_measure(tokens)?))
-            }
-            [token] if let Some((name, Property::Sweep)) = Property::split(token.text()) => {
-                R::Dimension(DimensionMeasure::Angular(self.sweep_measure(name)?))
-            }
-            _ => R::Dimension(DimensionMeasure::Linear(self.measure(tokens)?)),
-        })
-    }
-
-    fn boundary_selector(&self, name: &str) -> Result<HatchBoundary, Diagnostic> {
-        match self.entities.get(name) {
-            Some(Entity::Line(index)) => Ok(HatchBoundary::Line(*index)),
-            Some(Entity::Arc(index)) => Ok(HatchBoundary::Arc(*index)),
-            Some(Entity::Circle(index)) => Ok(HatchBoundary::Circle(*index)),
-            Some(Entity::Curve(index)) => Ok(HatchBoundary::Curve(*index)),
-            _ => Err(self.error(format!(
-                "expected a line, arc or circle on a profile's outer boundary, got '{name}'"
-            ))),
-        }
-    }
-
-    pub(super) fn hatch_annotation(
-        &self,
-        tokens: &[Token<'_>],
-    ) -> Result<HatchAnnotation, Diagnostic> {
-        let [selector, settings @ ..] = tokens else {
-            return Err(self.error("expected a curve on the outer boundary after 'hatch'"));
-        };
-        let boundary = match self.entities.get(selector.text()) {
-            Some(Entity::Line(index)) => HatchBoundary::Line(*index),
-            Some(Entity::Arc(index)) => HatchBoundary::Arc(*index),
-            Some(Entity::Circle(index)) => HatchBoundary::Circle(*index),
-            Some(Entity::Curve(index)) => HatchBoundary::Curve(*index),
-            _ => {
-                return Err(self.error(format!(
-                    "expected a declared line, arc or circle for hatching, got '{}'",
-                    selector.text()
-                )));
-            }
-        };
-        let (mut angle, mut spacing) = (None, None);
-        let mut settings = settings;
-        while let [key, rest @ ..] = settings {
-            let setting = match key {
-                Word(K::Angle) => &mut angle,
-                Word(K::Spacing) => &mut spacing,
-                _ => return Err(self.error("expected an optional hatch angle or spacing")),
-            };
-            if setting.is_some() {
-                return Err(self.error(format!("duplicate hatch {}", key.text())));
-            }
-            let (sign, value, remaining) = match rest {
-                [Punct(S::Subtract), value, remaining @ ..] => (-1.0, value, remaining),
-                [Punct(S::Add), value, remaining @ ..] | [value, remaining @ ..] => {
-                    (1.0, value, remaining)
-                }
-                [] => return Err(self.error(format!("expected a number after '{}'", key.text()))),
-            };
-            if value.text().starts_with(['+', '-']) {
-                return Err(self.error(format!("expected a single sign for hatch {}", key.text())));
-            }
-            let number = sign * self.number(value.text())?;
-            if matches!(key, Word(K::Spacing)) && number <= 0.0 {
-                return Err(self.error("hatch spacing must be positive"));
-            }
-            *setting = Some(number);
-            settings = remaining;
-        }
-        Ok(HatchAnnotation {
-            source_line: self.line,
-            boundary,
-            angle,
-            spacing,
-        })
-    }
-
-    pub(super) fn dimension_annotation(
-        &self,
-        tokens: &[Token<'_>],
-    ) -> Result<DimensionAnnotation, Diagnostic> {
-        let angular = match tokens {
-            [Word(K::Angle), ..] => Some(self.angular_measure(tokens)?),
-            [token, suffix @ ..]
-                if let Some((name, Property::Sweep)) = Property::split(token.text()) =>
-            {
-                if !suffix.is_empty() {
-                    return Err(self.error("arc sweep annotations use automatic placement"));
-                }
-                let measure = self.sweep_measure(name)?;
-                if matches!(measure, AngularMeasure::CurveSweep(_)) {
-                    return Err(self.error("an elliptical sweep is a parameter angle; use a named reference measurement"));
-                }
-                Some(measure)
-            }
-            _ => None,
-        };
-        if let Some(angular) = angular {
-            return Ok(DimensionAnnotation {
-                measure: DimensionMeasure::Angular(angular),
-                placement: DimensionPlacement::AUTO,
-                format: DimensionFormat::Default,
-                source_line: self.line,
-                named_reference: false,
-                driver: None,
-                expression: None,
-            });
-        }
-        let arity = match tokens {
-            [Word(K::Length), _, ..] => 2,
-            [Word(K::Distance | K::Diameter), _, _, Word(K::Along), _, ..] => 5,
-            [Word(K::Distance | K::Diameter), _, _, Word(K::Along)] => {
-                return Err(self.error("expected a line or axis after 'along'"));
-            }
-            [Word(K::Distance | K::Diameter), _, _, ..] => 3,
-            [Word(K::Diameter), ..] => {
-                return Err(self.error("expected two opposite point references after 'diameter'"));
-            }
-            [token, ..] if Property::measured_size(token.text()).is_some() => 1,
-            _ => {
-                return Err(
-                    self.error("expected a length, distance, radius, diameter, angle or arc sweep")
-                );
-            }
-        };
-        let (operand, suffix) = tokens.split_at(arity);
-        let (measure, format) = match operand {
-            [Word(K::Diameter), a, b] => {
-                (self.point_span(a, b, None)?, DimensionFormat::DiameterSpan)
-            }
-            [Word(K::Diameter), a, b, Word(K::Along), axis] => (
-                self.point_span(a, b, Some(axis))?,
-                DimensionFormat::DiameterSpan,
-            ),
-            _ => (self.measure(operand)?, DimensionFormat::Default),
-        };
-        let (side, offset_tokens) = match suffix {
-            [] => (DimensionSide::Auto, &[][..]),
-            [Word(K::Above), rest @ ..] => (DimensionSide::Above, rest),
-            [Word(K::Below), rest @ ..] => (DimensionSide::Below, rest),
-            [Word(K::Left), rest @ ..] => (DimensionSide::Left, rest),
-            [Word(K::Right), rest @ ..] => (DimensionSide::Right, rest),
-            _ => {
-                return Err(
-                    self.error("expected an optional dimension side: above, below, left or right")
-                );
-            }
-        };
-        let offset = match offset_tokens {
-            [] => None,
-            [number] => {
-                let offset = self.number(number.text())?;
-                if offset <= 0.0 {
-                    return Err(self.error("dimension offset must be positive"));
-                }
-                Some(offset)
-            }
-            _ => return Err(self.error("expected a single dimension offset after the side")),
-        };
-        match measure {
-            Measure::Length(_)
-            | Measure::Distance(_, _)
-            | Measure::Projection(..)
-            | Measure::EllipseAxis(..)
-            | Measure::ConicSize(..) => {}
-            Measure::Radius(_)
-            | Measure::Diameter(_)
-            | Measure::ArcRadius(_)
-            | Measure::ArcDiameter(_)
-                if side == DimensionSide::Auto => {}
-            Measure::Radius(_)
-            | Measure::Diameter(_)
-            | Measure::ArcRadius(_)
-            | Measure::ArcDiameter(_) => {
-                return Err(self.error("radius and diameter annotations use automatic placement"));
-            }
-            _ => {
-                return Err(
-                    self.error("this measurement does not have graphical dimension notation yet")
-                );
-            }
-        }
-        Ok(DimensionAnnotation {
-            measure: DimensionMeasure::Linear(measure),
-            placement: DimensionPlacement { side, offset },
-            format,
-            source_line: self.line,
-            named_reference: false,
-            driver: None,
-            expression: None,
-        })
     }
 
     fn target_measure(&self, tokens: &[Token<'_>]) -> Result<MeasureTarget, Diagnostic> {
