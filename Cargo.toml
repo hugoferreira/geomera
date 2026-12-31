@@ -24,8 +24,8 @@ egui-pop-editors = { version = "=0.24.0", default-features = false, optional = t
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { version = "0.6", optional = true }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAlert", "NSApplication", "NSEvent", "NSMenu", "NSMenuItem", "NSOpenPanel", "NSPanel", "NSSavePanel", "NSWindow"], optional = true }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSURL"], optional = true }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSAlert", "NSApplication", "NSEvent", "NSFont", "NSImage", "NSMenu", "NSMenuItem", "NSOpenPanel", "NSPanel", "NSSavePanel", "NSScrollView", "NSText", "NSTextView", "NSView", "NSWindow"], optional = true }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSGeometry", "NSString", "NSURL"], optional = true }
 
 [dev-dependencies]
 insta = { version = "1.49", default-features = false }

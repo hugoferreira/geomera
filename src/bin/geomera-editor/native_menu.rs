@@ -13,8 +13,11 @@ use std::ffi::{CStr, OsStr};
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
+mod about;
+
 #[derive(Clone, Copy)]
 enum Command {
+    About,
     New,
     Open,
     Save,
@@ -99,13 +102,7 @@ impl Menu {
             items: Vec::new(),
             edit: edit.clone(),
         };
-        system_item(
-            &application,
-            "About Geomera",
-            sel!(orderFrontStandardAboutPanel:),
-            "",
-            cmd,
-        );
+        menu.add(&application, "About Geomera", Command::About, "", cmd);
         application.addItem(&NSMenuItem::separatorItem(mtm));
         let services = submenu(&application, "Services");
         application.addItem(&NSMenuItem::separatorItem(mtm));
@@ -174,6 +171,7 @@ impl Menu {
         );
 
         let app = NSApplication::sharedApplication(mtm);
+        about::install_app_icon(&app);
         app.setServicesMenu(Some(&services));
         app.setWindowsMenu(Some(&window));
         app.setMainMenu(Some(&root));
@@ -309,6 +307,7 @@ impl Editor {
         };
         for command in menu.take_pending() {
             match command {
+                Command::About => self.show_about(),
                 Command::New if self.confirm_document_change() => {
                     self.replace_document(ctx, "sketch untitled\n".into(), None);
                 }

@@ -26,6 +26,12 @@ the desktop editor.
 cargo run --locked --features editor --bin geomera-editor -- examples/slotted-flange.geom
 ```
 
+On macOS, build and open the app bundle with the Finder and Dock icon.
+
+```sh
+open "$(./scripts/bundle-macos.sh)"
+```
+
 Drag control point **B** in the rational quarter circle to reshape the spline.
 Hatching follows the profile boundary as you drag.
 [Spline source](examples/rational-quarter-circle.geom) ·
