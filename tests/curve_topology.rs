@@ -1,19 +1,16 @@
-use geomera::{Boundary, Geometry, PathEdge, SolveStatus, hatch_strokes, parse, solve};
+mod support;
+
+use geomera::{Boundary, PathEdge, SolveStatus, hatch_strokes};
 use std::f64::consts::PI;
+use support::{solve_source, solved};
 
 fn near(actual: f64, expected: f64) {
     assert!((actual - expected).abs() <= 1e-7, "{actual} != {expected}");
 }
 
-fn geometry(source: &str) -> Geometry {
-    let report = solve(&parse(source).unwrap());
-    assert_eq!(report.status, SolveStatus::Solved, "{report:?}");
-    report.geometry.unwrap()
-}
-
 #[test]
 fn a_full_ellipse_nests_a_hole_and_clips_hatches_at_analytic_intersections() {
-    let result = geometry(
+    let result = solved(
         "sketch oblique_bore
     point O, M, N
     ellipse Outer = O axes M N
@@ -53,7 +50,7 @@ fn a_full_ellipse_nests_a_hole_and_clips_hatches_at_analytic_intersections() {
 #[test]
 fn a_trimmed_ellipse_closes_a_profile_with_lines_in_either_direction() {
     for (endpoints, sweep, reversed) in [("M to N", "-90", false), ("N to M", "90", true)] {
-        let result = geometry(&format!(
+        let result = solved(&format!(
             "sketch quarter_ellipse
     point O, M, N
     construction ellipse Guide = O axes M N
@@ -89,9 +86,8 @@ fn a_trimmed_ellipse_closes_a_profile_with_lines_in_either_direction() {
 
 #[test]
 fn a_tangent_circle_and_ellipse_are_diagnosed_as_touching_boundaries() {
-    let report = solve(
-        &parse(
-            "sketch touching
+    let report = solve_source(
+        "sketch touching
     point O, M, N
     ellipse Outer = O axes M N
     circle Neighbor
@@ -101,8 +97,6 @@ fn a_tangent_circle_and_ellipse_are_diagnosed_as_touching_boundaries() {
         N = (0, 2)
         Neighbor.center = (5, 0)
         Neighbor.radius = 1",
-        )
-        .unwrap(),
     );
     assert_eq!(report.status, SolveStatus::Solved);
     assert!(report.geometry.unwrap().profiles.is_empty());
@@ -116,7 +110,7 @@ fn a_tangent_circle_and_ellipse_are_diagnosed_as_touching_boundaries() {
 
 #[test]
 fn complementary_trims_close_without_a_false_overlap_diagnostic() {
-    let result = geometry(
+    let result = solved(
         "sketch two_arcs
     point O, M, N
     construction ellipse Guide = O axes M N
@@ -145,7 +139,7 @@ fn internally_tangent_holes_are_diagnosed_with_solver_tolerance() {
             "Hole.center = Bore.center",
             &format!("Hole.center = ({x}, 0)"),
         );
-        solve(&parse(&source).unwrap())
+        solve_source(&source)
     };
 
     let touching = solve_offset(3.0);
@@ -184,7 +178,7 @@ const PARABOLIC_SECTION: &str = "sketch reflector_section
 
 #[test]
 fn a_parabolic_section_closes_a_profile_and_clips_hatching() {
-    let result = geometry(PARABOLIC_SECTION);
+    let result = solved(PARABOLIC_SECTION);
     let [profile] = result.profiles.as_slice() else {
         panic!("expected the parabolic segment and its chord to close");
     };
@@ -206,7 +200,7 @@ fn a_parabolic_section_closes_a_profile_and_clips_hatching() {
 
 #[test]
 fn a_hyperbolic_section_closes_a_profile_and_clips_hatching() {
-    let result = geometry(
+    let result = solved(
         "sketch hyperbolic_section
     point O, A, B, P, Q
     hyperbola Rim = O axes A B from P to Q
@@ -247,7 +241,7 @@ fn a_circle_tangent_to_the_parabola_diagnoses_crossing_profiles() {
             "    render",
             "        Neighbor = (0, -1) radius 1\n    render",
         );
-    let report = solve(&parse(&source).unwrap());
+    let report = solve_source(&source);
     assert_eq!(report.status, SolveStatus::Solved);
     assert!(report.geometry.unwrap().profiles.is_empty());
     assert!(
@@ -276,7 +270,7 @@ fn parabolic_boundaries_cross_touch_or_stay_separate(#[case] height: f64, #[case
                 y = height - 1.0
             ),
         );
-    let report = solve(&parse(&source).unwrap());
+    let report = solve_source(&source);
     assert_eq!(report.status, SolveStatus::Solved);
     assert_eq!(
         report
@@ -291,7 +285,7 @@ fn parabolic_boundaries_cross_touch_or_stay_separate(#[case] height: f64, #[case
 
 #[test]
 fn a_cubic_spline_and_chord_close_an_area_nine_profile() {
-    let result = geometry(
+    let result = solved(
         "sketch smooth_transition
     point A, B, C, D
     spline Edge = controls A, B, C, D
@@ -314,7 +308,7 @@ fn a_cubic_spline_and_chord_close_an_area_nine_profile() {
 
 #[test]
 fn rational_spline_hatching_respects_the_outer_curve_and_a_hole() {
-    let result = geometry(
+    let result = solved(
         "sketch rational_profile
     point O, A, B, C
     spline Rim = controls A, B, C degree 2 weights 1, 0.7071067811865476, 1 knots 0, 0, 0, 1, 1, 1
@@ -357,7 +351,7 @@ fn rational_spline_hatching_respects_the_outer_curve_and_a_hole() {
 
 #[test]
 fn a_closed_single_edge_spline_can_bound_material() {
-    let result = geometry(
+    let result = solved(
         "sketch closed_spline
     point O, A, B
     spline Rim = controls O, A, B, O
@@ -378,9 +372,8 @@ fn a_closed_single_edge_spline_can_bound_material() {
 
 #[test]
 fn a_looping_spline_is_not_a_material_profile() {
-    let report = solve(
-        &parse(
-            "sketch looped_spline
+    let report = solve_source(
+        "sketch looped_spline
     point A, B, C, D
     spline Rim = controls A, B, C, D
     line Chord = D -- A
@@ -389,8 +382,6 @@ fn a_looping_spline_is_not_a_material_profile() {
         B = (3, 3)
         C = (-2, 3)
         D = (1, 0)",
-        )
-        .unwrap(),
     );
     assert_eq!(report.status, SolveStatus::Solved);
     assert!(report.geometry.unwrap().profiles.is_empty());

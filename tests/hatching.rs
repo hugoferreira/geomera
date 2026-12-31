@@ -1,5 +1,10 @@
-use geomera::{SolveReport, hatch_strokes, parse, render_dxf, render_svg, solve};
+#[path = "support/arc_sector.rs"]
+mod arc_sector;
+mod support;
+
+use geomera::{hatch_strokes, parse, render_dxf, render_svg};
 use rstest::rstest;
+use support::{solve_source, solved};
 
 const SECTION: &str = include_str!("../examples/section-hatching.geom");
 
@@ -7,17 +12,15 @@ fn unmarked_section() -> &'static str {
     SECTION.split_once("    render\n").unwrap().0
 }
 
-fn report(source: &str) -> SolveReport {
-    solve(&parse(source).unwrap())
+fn section_with_hatches(rows: &[&str]) -> String {
+    let rows = rows.join("\n        ");
+    format!("{}    render\n        {rows}", unmarked_section())
 }
 
 #[test]
 fn hatching_clips_to_concave_outline_and_holes_without_changing_solved_geometry() {
-    let plain = report(unmarked_section());
-    let marked = report(&format!(
-        "{}    render\n        hatch Base angle 0 spacing 2",
-        unmarked_section()
-    ));
+    let plain = solve_source(unmarked_section());
+    let marked = solve_source(&section_with_hatches(&["hatch Base angle 0 spacing 2"]));
     assert_eq!(marked.status, plain.status);
     assert_eq!(marked.degrees_of_freedom, plain.degrees_of_freedom);
     let geometry = marked.geometry.unwrap();
@@ -50,20 +53,17 @@ fn hatching_clips_to_concave_outline_and_holes_without_changing_solved_geometry(
     }
     assert!(has_bore_row && has_recess_row);
     assert!(hatch_strokes(&geometry, 2.1).is_empty());
-    let both = report(&format!(
-        "{}    render\n        hatch Base angle 0\n        hatch Island angle 0 spacing 1",
-        unmarked_section()
-    ));
+    let both = solve_source(&section_with_hatches(&[
+        "hatch Base angle 0",
+        "hatch Island angle 0 spacing 1",
+    ]));
     let strokes = hatch_strokes(&both.geometry.unwrap(), 0.0);
     assert!(strokes.iter().any(|[a, b]| a.x > 7.0 && b.x < 9.0));
 }
 
 #[test]
 fn a_scanline_along_the_recess_edge_draws_only_the_remaining_material() {
-    let marked = report(&format!(
-        "{}    render\n        hatch Base angle 0 spacing 4",
-        unmarked_section()
-    ));
+    let marked = solve_source(&section_with_hatches(&["hatch Base angle 0 spacing 4"]));
     let geometry = marked.geometry.unwrap();
     let strokes = hatch_strokes(&geometry, 0.0);
     let edge_row: Vec<_> = strokes.iter().filter(|[a, _]| a.y == 14.0).collect();
@@ -77,24 +77,10 @@ fn a_scanline_along_the_recess_edge_draws_only_the_remaining_material() {
 #[case(270, (0, 0))]
 fn signed_arc_boundaries_clip_hatch_strokes(#[case] sweep: i32, #[case] hole: (i32, i32)) {
     let (x, y) = hole;
-    let geometry = report(&format!(
-        "sketch section
-    point A, B
-    construction point O
-    line Chord = A -- B
-    arc Rim = A -- B around O
-    circle Hole
-    constrain
-        A = (10, 0)
-        B = (0, 10)
-        O = origin
-        Rim.sweep = {sweep}
-        Hole = ({x}, {y}) radius 1
-    render
-        hatch Rim angle 0 spacing 2"
-    ))
-    .geometry
-    .unwrap();
+    let source = arc_sector::source(sweep, hole);
+    let geometry = solved(&format!(
+        "{source}    render\n        hatch Rim angle 0 spacing 2"
+    ));
     let strokes = hatch_strokes(&geometry, 0.0);
     assert!(!strokes.is_empty());
     for [a, b] in strokes {
@@ -125,7 +111,7 @@ fn hatch_rows_accept_forward_keyword_names_and_coalesce_equivalent_specs() {
         angle = (0, 0) radius 1
         spacing = (4, 0) radius 1
 ";
-    let markup = report(source);
+    let markup = solve_source(source);
     assert!(markup.diagnostics.is_empty(), "{:?}", markup.diagnostics);
     let geometry = markup.geometry.unwrap();
     assert_eq!(geometry.hatch_regions.len(), 2);
@@ -157,7 +143,7 @@ fn hatch_rows_accept_forward_keyword_names_and_coalesce_equivalent_specs() {
 #[case("hatch Base 1", "optional hatch angle or spacing")]
 #[case("hatch A", "declared line, arc or circle")]
 fn invalid_hatch_rows_get_source_diagnostics(#[case] row: &str, #[case] message: &str) {
-    let source = format!("{}    render\n        {row}", unmarked_section());
+    let source = section_with_hatches(&[row]);
     let diagnostic = parse(&source).unwrap_err();
     assert_eq!(diagnostic.line, Some(source.lines().count()));
     assert!(diagnostic.message.contains(message), "{diagnostic}");
@@ -179,7 +165,7 @@ fn failed_hatch_selections_keep_the_solved_sketch_available() {
 ",
         unmarked_section()
     );
-    let annotated = report(&source);
+    let annotated = solve_source(&source);
     assert!(annotated.status.is_feasible());
     assert!(annotated.geometry.unwrap().hatch_regions.is_empty());
     let hatch_diagnostics: Vec<_> = annotated

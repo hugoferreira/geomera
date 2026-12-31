@@ -1,9 +1,8 @@
-use geomera::{SolveReport, SolveStatus, SourceEntity, parse, parse_with_source_map, solve};
-use rstest::rstest;
+mod support;
 
-fn solve_body(body: &str) -> SolveReport {
-    solve(&parse(body).unwrap())
-}
+use geomera::{SolveStatus, SourceEntity, parse, parse_with_source_map, solve};
+use rstest::rstest;
+use support::solve_source;
 
 fn near(actual: f64, expected: f64) {
     assert!((actual - expected).abs() < 1e-6, "{actual} != {expected}");
@@ -67,7 +66,7 @@ fn invalid_line_guides_are_diagnosed_at_the_constraint(
 
 #[test]
 fn along_remains_contextual_for_names_and_projections() {
-    let report = solve_body(
+    let report = solve_source(
         "sketch contextual
     point A, B, C, D
     line along = A -- B
@@ -150,7 +149,7 @@ fn intersection_uses_each_operands_own_bounds(
 
 #[test]
 fn intersection_is_contextual_and_accepts_axes() {
-    let report = solve_body("sketch axes\n    point intersection = intersection(X,Y)");
+    let report = solve_source("sketch axes\n    point intersection = intersection(X,Y)");
     assert_eq!(report.status, SolveStatus::Solved);
     let point = &report.geometry.unwrap().points[0];
     assert_eq!(point.name, "intersection");
@@ -171,18 +170,18 @@ fn explicit_coincidence_closes_profiles_without_merging_named_points() {
         C=(0,4)
 ";
     let open = format!("{source}        D=(0,0)\n");
-    assert!(solve_body(&open).geometry.unwrap().profiles.is_empty());
+    assert!(solve_source(&open).geometry.unwrap().profiles.is_empty());
     let soft = format!("{source}        prefer CD.end = A\n");
-    assert!(solve_body(&soft).geometry.unwrap().profiles.is_empty());
+    assert!(solve_source(&soft).geometry.unwrap().profiles.is_empty());
     let closed = format!("{source}        CD.end = A\n");
-    let geometry = solve_body(&closed).geometry.unwrap();
+    let geometry = solve_source(&closed).geometry.unwrap();
     assert_eq!(geometry.profiles.len(), 1);
     assert_eq!(geometry.points.len(), 4);
     assert_eq!(geometry.lines[2].end, 3);
     assert_eq!(geometry.point_vertices, [0, 1, 2, 0]);
 
     let collapsed = format!("{closed}        B = C\n");
-    assert_eq!(solve_body(&collapsed).status, SolveStatus::Inconsistent);
+    assert_eq!(solve_source(&collapsed).status, SolveStatus::Inconsistent);
 }
 
 #[test]
@@ -203,7 +202,7 @@ fn supports_bounded_incidence_and_same_coordinate_constraints() {
         on P AB
         vertical P C
 ";
-    let report = solve_body(sketch);
+    let report = solve_source(sketch);
     assert_eq!(report.degrees_of_freedom, Some(0));
     let geometry = report.geometry.unwrap();
     near(geometry.points[3].position.x, 2.0);
@@ -211,11 +210,11 @@ fn supports_bounded_incidence_and_same_coordinate_constraints() {
     near(geometry.circles[1].center.x, 2.0);
 
     let outside = sketch.replace("C.x=2", "C.x=5");
-    assert!(!solve_body(&outside).status.is_feasible());
+    assert!(!solve_source(&outside).status.is_feasible());
     let extension = outside.replace("on P AB", "on P supporting AB");
-    assert!(solve_body(&extension).status.is_feasible());
+    assert!(solve_source(&extension).status.is_feasible());
     let boundary = sketch.replace("vertical P C", "prefer P=A");
-    assert_eq!(solve_body(&boundary).degrees_of_freedom, Some(1));
+    assert_eq!(solve_source(&boundary).degrees_of_freedom, Some(1));
 }
 
 #[test]
@@ -237,7 +236,7 @@ fn composes_midpoint_collinearity_and_reflection() {
         collinear H.center P Q
         prefer distance M P along X=2
 ";
-    let report = solve_body(sketch);
+    let report = solve_source(sketch);
     assert!(report.status.is_feasible(), "{:?}", report.diagnostics);
     let geometry = report.geometry.unwrap();
     near(geometry.points[2].position.x, 4.0);
@@ -259,7 +258,7 @@ fn invalid_operand_types_are_rejected_at_the_statement_line() {
 
 #[test]
 fn incidence_on_a_short_support_checks_its_full_offset() {
-    let report = solve_body(
+    let report = solve_source(
         r"sketch small_support
     point A, B, P
     line L=A--B
@@ -283,7 +282,7 @@ fn incidence_on_a_short_support_checks_its_full_offset() {
 
 #[test]
 fn signed_distances_and_length_relationships_share_measurements() {
-    let report = solve_body(
+    let report = solve_source(
         r"sketch dimensions
     point A, B, C, D, E, F, P, Q
     construction line AB=A--B
@@ -322,7 +321,7 @@ fn signed_distances_and_length_relationships_share_measurements() {
 
 #[test]
 fn bearings_are_directed_and_circle_dimensions_can_be_shared() {
-    let report = solve_body(
+    let report = solve_source(
         r"sketch angles
     point A, B, C, D
     construction line AB=A--B
@@ -351,7 +350,7 @@ fn bearings_are_directed_and_circle_dimensions_can_be_shared() {
     near(geometry.points[3].position.y, 4.0 - 3.0_f64.sqrt());
     near(geometry.circles[1].radius, 3.0);
 
-    let equal = solve_body(
+    let equal = solve_source(
         r"sketch same_angle
     point A, B, C
     construction line AB=A--B
@@ -370,7 +369,7 @@ fn bearings_are_directed_and_circle_dimensions_can_be_shared() {
 
 #[test]
 fn radius_and_diameter_conflicts_use_the_same_dimension() {
-    let report = solve_body(
+    let report = solve_source(
         "sketch radii\n    circle H\n    constrain\n        H.radius=4\n        H.diameter=6\n",
     );
     assert_eq!(report.status, SolveStatus::Inconsistent);
@@ -388,9 +387,9 @@ fn positive_contact_angle_turns_clockwise() {
         P = origin
         angle Edge H at P = 90
 ";
-    assert!(solve_body(source).status.is_feasible());
+    assert!(solve_source(source).status.is_feasible());
     assert!(
-        !solve_body(&source.replace("= 90", "= -90"))
+        !solve_source(&source.replace("= 90", "= -90"))
             .status
             .is_feasible()
     );
@@ -398,7 +397,7 @@ fn positive_contact_angle_turns_clockwise() {
 
 #[test]
 fn zero_distance_fixes_both_coordinates_without_welding_profiles() {
-    let report = solve_body(
+    let report = solve_source(
         "sketch zero\n    point A, B\n    constrain\n        A=origin\n        distance A B=0\n",
     );
     assert_eq!(report.degrees_of_freedom, Some(0));
@@ -407,7 +406,7 @@ fn zero_distance_fixes_both_coordinates_without_welding_profiles() {
 
 #[test]
 fn distance_to_a_named_line_preserves_the_signed_offset() {
-    let report = solve_body(
+    let report = solve_source(
         r"sketch names
     point A, B, P
     construction line Guide=A--B
@@ -425,7 +424,7 @@ fn distance_to_a_named_line_preserves_the_signed_offset() {
 
 #[test]
 fn measurement_keywords_remain_valid_point_names() {
-    let report = solve_body(
+    let report = solve_source(
         r"sketch keyword_names
     point length, distance, angle
     constrain
@@ -440,9 +439,9 @@ fn measurement_keywords_remain_valid_point_names() {
 #[test]
 fn soft_dimensions_do_not_loosen_hard_residuals() {
     let sketch = "sketch conflict\n    point A,B\n    constrain\n        A=origin\n        B=(5,0)\n        distance A B=6\n";
-    assert!(!solve_body(sketch).status.is_feasible());
+    assert!(!solve_source(sketch).status.is_feasible());
     assert!(
-        !solve_body(&format!("{sketch}        prefer distance A B=1000000000\n"))
+        !solve_source(&format!("{sketch}        prefer distance A B=1000000000\n"))
             .status
             .is_feasible()
     );
@@ -461,30 +460,32 @@ fn line_tangency_chooses_a_side_and_checks_the_contact() {
         H.radius=3
         tangent AB H left at P
 ";
-    let left = solve_body(source);
+    let left = solve_source(source);
     assert_eq!(left.status, SolveStatus::Solved, "{:?}", left.diagnostics);
     let left = left.geometry.unwrap();
     near(left.circles[0].center.y, 3.0);
     near(left.points[2].position.x, 2.0);
     near(left.points[2].position.y, 0.0);
 
-    let right = solve_body(&source.replace("H left", "H right"))
+    let right = solve_source(&source.replace("H left", "H right"))
         .geometry
         .unwrap();
     near(right.circles[0].center.y, -3.0);
 
-    let either = solve_body(&source.replace("H left", "H"));
+    let either = solve_source(&source.replace("H left", "H"));
     assert_eq!(either.alternatives.len(), 1);
     let outside = source.replace("H.center.x=2", "H.center.x=7");
-    assert!(!solve_body(&outside).status.is_feasible());
+    assert!(!solve_source(&outside).status.is_feasible());
     let extended = outside.replace("tangent AB", "tangent supporting AB");
     near(
-        solve_body(&extended).geometry.unwrap().points[2].position.x,
+        solve_source(&extended).geometry.unwrap().points[2]
+            .position
+            .x,
         7.0,
     );
 
     let endpoint = source.replace("H.center.x=2", "prefer H.center=(-5,3)");
-    let report = solve_body(&endpoint);
+    let report = solve_source(&endpoint);
     assert_eq!(report.degrees_of_freedom, Some(1));
     near(report.geometry.unwrap().points[2].position.x, -5.0);
 }
@@ -501,7 +502,7 @@ fn circle_tangency_distinguishes_internal_and_external_contact() {
         J.radius=2
         tangent H J internal at P
 ";
-    let internal = solve_body(source);
+    let internal = solve_source(source);
     assert_eq!(internal.alternatives.len(), 1, "{:?}", internal.diagnostics);
     for geometry in internal.geometry.iter().chain(&internal.alternatives) {
         near(geometry.circles[1].center.x.abs(), 3.0);
@@ -510,13 +511,13 @@ fn circle_tangency_distinguishes_internal_and_external_contact() {
             5.0 / 3.0,
         );
     }
-    let external = solve_body(&source.replace("internal", "external"));
+    let external = solve_source(&source.replace("internal", "external"));
     assert_eq!(external.alternatives.len(), 1);
     for geometry in external.geometry.iter().chain(&external.alternatives) {
         near(geometry.circles[1].center.x.abs(), 7.0);
     }
     let coincident = source.replace("J.radius=2", "J.radius=5");
-    assert!(!solve_body(&coincident).status.is_feasible());
+    assert!(!solve_source(&coincident).status.is_feasible());
 }
 
 #[test]
@@ -539,7 +540,7 @@ fn gaps_and_angles_have_explicit_geometry() {
         gap H J external=2
         angle AB H at P=0
 ";
-    let report = solve_body(source);
+    let report = solve_source(source);
     assert_eq!(
         report.status,
         SolveStatus::Solved,
@@ -553,7 +554,7 @@ fn gaps_and_angles_have_explicit_geometry() {
     near(geometry.points[4].position.y, 0.0);
     near(geometry.circles[1].radius, 2.0);
 
-    let circle_gap = solve_body(
+    let circle_gap = solve_source(
         r"sketch nested
     construction circle Outer, Inner
     constrain
@@ -576,11 +577,11 @@ fn gaps_and_angles_have_explicit_geometry() {
         gap AB H right=3
 ";
     near(
-        solve_body(line_gap).geometry.unwrap().circles[0].center.y,
+        solve_source(line_gap).geometry.unwrap().circles[0].center.y,
         -5.0,
     );
     let opposite = line_gap.replace("right=3", "left=-5");
-    assert!(!solve_body(&opposite).status.is_feasible());
+    assert!(!solve_source(&opposite).status.is_feasible());
 }
 
 #[test]
@@ -593,7 +594,7 @@ fn assignments_fix_entities_without_a_prefix() {
         prefer = (0, 0) -- (5, 0)
         fix = (2, 3) radius 1
 ";
-    let report = solve_body(source);
+    let report = solve_source(source);
     let geometry = report.geometry.unwrap();
     near(geometry.points[1].position.x, 5.0);
     near(geometry.circles[0].center.y, 3.0);
@@ -613,7 +614,7 @@ fn fixed_entities_can_share_a_contact_constraint() {
         H = (3,1) radius 2
         tangent AB H right at P
 ";
-    let report = solve_body(source);
+    let report = solve_source(source);
     assert_eq!(
         report.status,
         SolveStatus::Solved,
@@ -625,16 +626,16 @@ fn fixed_entities_can_share_a_contact_constraint() {
     near(geometry.points[2].position.y, 1.0);
     near(geometry.circles[0].radius, 2.0);
     let conflict = format!("{source}        H.diameter=5\n");
-    assert_eq!(solve_body(&conflict).status, SolveStatus::Inconsistent);
+    assert_eq!(solve_source(&conflict).status, SolveStatus::Inconsistent);
 }
 
 #[test]
 fn rigid_group_rotates_without_distorting_or_reflecting_the_shape() {
     let source = include_str!("../examples/rigid-bracket.geom");
     let floating = source.replace("        A = origin\n        angle AB = -30\n", "");
-    assert_eq!(solve_body(&floating).degrees_of_freedom, Some(3));
+    assert_eq!(solve_source(&floating).degrees_of_freedom, Some(3));
     let moved = source.replace("A = origin", "A = (3, -2)");
-    let report = solve_body(&moved);
+    let report = solve_source(&moved);
     assert_eq!(
         report.status,
         SolveStatus::Solved,
@@ -696,7 +697,7 @@ fn bounds_use_typed_measurements_and_directed_sides(
     #[case] constraint: &str,
     #[case] feasible: bool,
 ) {
-    let report = solve_body(&format!(
+    let report = solve_source(&format!(
         "sketch bounds
     point A, B
     line Rail = A -- B
@@ -711,7 +712,7 @@ fn bounds_use_typed_measurements_and_directed_sides(
 
 #[test]
 fn length_range_bounds_do_not_remove_local_freedom() {
-    let report = solve_body(
+    let report = solve_source(
         "sketch range
     param minimum = 12
     point A, B
@@ -730,7 +731,7 @@ fn length_range_bounds_do_not_remove_local_freedom() {
 
 #[test]
 fn incompatible_constant_length_bounds_are_inconsistent() {
-    let report = solve_body(
+    let report = solve_source(
         "sketch empty_range
     point A, B
     line Rail = A -- B
@@ -839,7 +840,7 @@ fn angle_bounds_respect_signed_direction_and_contact(
         C = (5, 5)
         {constraint}"
     );
-    let report = solve_body(&source);
+    let report = solve_source(&source);
     assert_eq!(report.status.is_feasible(), feasible, "{report:?}");
 }
 
@@ -849,7 +850,7 @@ fn angle_bounds_respect_signed_direction_and_contact(
 #[case("angle Rail >= 30\n        angle Rail <= 20")]
 #[case("angle Rail = -180\n        angle Rail <= 0")]
 fn impossible_shortest_turn_ranges_are_inconsistent(#[case] bounds: &str) {
-    let report = solve_body(&format!(
+    let report = solve_source(&format!(
         "sketch impossible_turn
     point A, B
     line Rail = A -- B

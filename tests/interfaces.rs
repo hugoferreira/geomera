@@ -21,6 +21,38 @@ fn run(args: &[&str], input: &str) -> Output {
     process.wait_with_output().unwrap()
 }
 
+const ROUNDED_SLOT: &str = include_str!("../examples/rounded-slot.geom");
+
+#[track_caller]
+fn export(source: &str, format: &str) -> Output {
+    let output = run(&["export", "-", "--format", format], source);
+    assert!(
+        output.status.success(),
+        "{format} export exited with {}: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output
+}
+
+#[track_caller]
+fn cad_json(source: &str) -> Value {
+    serde_json::from_slice(&export(source, "cad-json").stdout).unwrap()
+}
+
+fn mcp_session(requests: &[Value]) -> Output {
+    let initialize = json!({"jsonrpc": "2.0", "id": "init", "method": "initialize", "params": {
+        "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "test", "version": "0.1"}
+    }});
+    let initialized = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+    let mut input = format!("{initialize}\n{initialized}\n");
+    for request in requests {
+        input.push_str(&request.to_string());
+        input.push('\n');
+    }
+    run(&["mcp"], &input)
+}
+
 #[test]
 fn cli_projects_success_and_failure_at_the_process_boundary() {
     let help = run(&["--help"], "");
@@ -68,17 +100,12 @@ fn cli_projects_success_and_failure_at_the_process_boundary() {
 
 #[test]
 fn cad_json_carries_a_declared_grid_and_omits_it_when_absent() {
-    let args = ["export", "-", "--format", "cad-json"];
-    let default = run(&args, geomera::BRACKET);
-    assert!(default.status.success());
-    let default: Value = serde_json::from_slice(&default.stdout).unwrap();
+    let default = cad_json(geomera::BRACKET);
     assert!(default["sketch"].get("grid").is_none());
     assert!(default["geometry"].get("grid").is_none());
 
     let source = geomera::BRACKET.replace("units mm", "units mm\n    grid 2.5 hexagonal");
-    let output = run(&args, &source);
-    assert!(output.status.success());
-    let artifact: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let artifact = cad_json(&source);
     let grid = json!({ "shape": "hexagonal", "spacing": 2.5 });
     assert_eq!(artifact["sketch"]["grid"], grid);
     assert_eq!(artifact["geometry"]["grid"], grid);
@@ -94,9 +121,7 @@ fn cad_json_exports_planar_relations_and_profile_vertex_aliases() {
         .replace("point A, B, C, D", "point A, B, C, D, E")
         .replace("line DA = D -- A", "line DA = D -- E")
         .replace("        A = origin", "        E = A\n        A = origin");
-    let output = run(&["export", "-", "--format", "cad-json"], &source);
-    assert!(output.status.success());
-    let artifact: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let artifact = cad_json(&source);
     assert_eq!(artifact["schema_version"], 1);
     assert_eq!(artifact["sketch"]["constraints"][0]["kind"], "planar");
     assert_eq!(
@@ -112,16 +137,17 @@ fn cad_json_exports_planar_relations_and_profile_vertex_aliases() {
 }
 
 #[test]
-fn rounded_slot_exports_native_arcs_and_a_closed_cad_path() {
-    let source = include_str!("../examples/rounded-slot.geom")
-        .replace("dimensions on", "dimension length Top above");
-    let cad = run(&["export", "-", "--format", "cad-json"], &source);
-    assert!(
-        cad.status.success(),
-        "{}",
-        String::from_utf8_lossy(&cad.stderr)
-    );
-    let cad: Value = serde_json::from_slice(&cad.stdout).unwrap();
+fn rounded_slot_exports_native_arcs_profiles_and_selective_dimensions() {
+    let source = ROUNDED_SLOT.replace("dimensions on", "dimension length Top above");
+    let cad = cad_json(&source);
+    let annotations = json!([{
+        "source_line": 21,
+        "measure": {"kind": "length", "operands": 0},
+        "side": "above",
+        "driver": {"constraint_line": 12, "literal": 30.0, "soft": false}
+    }]);
+    assert_eq!(cad["sketch"]["dimension_annotations"], annotations);
+    assert_eq!(cad["geometry"]["dimension_annotations"], annotations);
     let geometry = &cad["geometry"];
     let arcs = geometry["arcs"].as_array().unwrap();
     assert_eq!(arcs.len(), 2);
@@ -154,9 +180,10 @@ fn rounded_slot_exports_native_arcs_and_a_closed_cad_path() {
             })
     );
 
-    let svg = run(&["export", "-", "--format", "svg"], &source);
-    assert!(svg.status.success());
+    let svg = export(&source, "svg");
     let svg = String::from_utf8(svg.stdout).unwrap();
+    assert_eq!(svg.matches("<text ").count(), 1);
+    assert!(svg.contains(">30 mm</text>"));
     for (name, clockwise) in [("Right", "1"), ("Left", "0")] {
         let prefix = format!("<path id=\"{name}\" d=\"");
         let (_, path) = svg.split_once(&prefix).unwrap();
@@ -164,8 +191,7 @@ fn rounded_slot_exports_native_arcs_and_a_closed_cad_path() {
         assert_eq!(coordinates[3], "A");
         assert_eq!(coordinates[8], clockwise);
     }
-    let dxf = run(&["export", "-", "--format", "dxf"], &source);
-    assert!(dxf.status.success());
+    let dxf = export(&source, "dxf");
     let dxf = String::from_utf8(dxf.stdout).unwrap();
     assert_eq!(dxf.matches("\n0\nARC\n").count(), 2);
     assert_eq!(dxf.matches("\n100\nAcDbArc\n50\n").count(), 2);
@@ -174,14 +200,7 @@ fn rounded_slot_exports_native_arcs_and_a_closed_cad_path() {
     let request = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
         "name": "export_sketch", "arguments": {"source": source, "format": "cad-json"}
     }});
-    let initialize = json!({"jsonrpc": "2.0", "id": "init", "method": "initialize", "params": {
-        "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "test", "version": "0.1"}
-    }});
-    let initialized = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
-    let mcp = run(
-        &["mcp"],
-        &format!("{initialize}\n{initialized}\n{request}\n"),
-    );
+    let mcp = mcp_session(&[request]);
     assert!(mcp.status.success());
     let stdout = String::from_utf8(mcp.stdout).unwrap();
     let mcp: Value = serde_json::from_str(stdout.lines().last().unwrap()).unwrap();
@@ -196,37 +215,12 @@ fn rounded_slot_exports_native_arcs_and_a_closed_cad_path() {
 }
 
 #[test]
-fn selective_dimension_rows_export_typed_metadata_and_replace_bulk_labels() {
-    let source = include_str!("../examples/rounded-slot.geom")
-        .replace("dimensions on", "dimension length Top above");
-    let output = run(&["export", "-", "--format", "cad-json"], &source);
-    assert!(output.status.success());
-    let artifact: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let annotations = json!([{
-        "source_line": 21,
-        "measure": {"kind": "length", "operands": 0},
-        "side": "above",
-        "driver": {"constraint_line": 12, "literal": 30.0, "soft": false}
-    }]);
-    assert_eq!(artifact["sketch"]["dimension_annotations"], annotations);
-    assert_eq!(artifact["geometry"]["dimension_annotations"], annotations);
-
-    let svg = run(&["export", "-", "--format", "svg"], &source);
-    assert!(svg.status.success());
-    let svg = String::from_utf8(svg.stdout).unwrap();
-    assert_eq!(svg.matches("<text ").count(), 1);
-    assert!(svg.contains(">30 mm</text>"));
-}
-
-#[test]
 fn angular_rows_export_typed_measurements() {
-    let source = include_str!("../examples/rounded-slot.geom").replace(
+    let source = ROUNDED_SLOT.replace(
         "dimensions on",
         "dimension angle X Top\n        dimension Right.sweep",
     );
-    let output = run(&["export", "-", "--format", "cad-json"], &source);
-    assert!(output.status.success());
-    let artifact: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let artifact = cad_json(&source);
     let annotations = json!([
         {
             "source_line": 21,
@@ -254,10 +248,7 @@ fn cad_export_keeps_unique_dimension_links_and_omits_ambiguous_links() {
         "    render\n        dimensions on",
         "        length CD = length AB\n        H.diameter = 10\n        prefer angle AB = -30\n    render\n        dimension length CD below\n        dimension H.diameter\n        dimension angle AB",
     );
-    let args = ["export", "-", "--format", "cad-json"];
-    let output = run(&args, &source);
-    assert!(output.status.success());
-    let artifact: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let artifact = cad_json(&source);
     let rows = artifact["geometry"]["dimension_annotations"]
         .as_array()
         .unwrap();
@@ -290,8 +281,7 @@ fn fixed_dimension_placement_is_exported_and_invalid_sides_report_the_render_row
         "dimension length Right right 8",
         "dimension length Right above 8",
     );
-    let output = run(&["export", "-", "--format", "svg"], &source);
-    assert!(output.status.success());
+    let output = export(&source, "svg");
     let svg = String::from_utf8(output.stdout).unwrap();
     assert!(svg.contains(">60 mm</text>"));
     assert!(!svg.contains(">22 mm</text>"));
@@ -301,9 +291,7 @@ fn fixed_dimension_placement_is_exported_and_invalid_sides_report_the_render_row
             .contains("line 19: the placement side is parallel to the measured span")
     );
 
-    let output = run(&["export", "-", "--format", "cad-json"], &source);
-    assert!(output.status.success());
-    let artifact: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let artifact = cad_json(&source);
     let row = &artifact["geometry"]["dimension_annotations"][2];
     assert_eq!(row["side"], "below");
     assert_eq!(row["offset"], 14.0);
@@ -313,14 +301,12 @@ fn fixed_dimension_placement_is_exported_and_invalid_sides_report_the_render_row
 #[test]
 fn drafting_strokes_have_separate_export_layers_and_keep_typed_operands() {
     let source = include_str!("../examples/drafting-marks.geom");
-    let svg = run(&["export", "-", "--format", "svg"], source);
-    assert!(svg.status.success());
+    let svg = export(source, "svg");
     let svg = String::from_utf8(svg.stdout).unwrap();
     assert!(svg.contains("<g class=\"drafting\""));
     assert!(!svg.contains("id=\"L\""));
 
-    let dxf = run(&["export", "-", "--format", "dxf"], source);
-    assert!(dxf.status.success());
+    let dxf = export(source, "dxf");
     let dxf = String::from_utf8(dxf.stdout).unwrap();
     assert!(
         dxf.matches("\n0\nLINE\n100\nAcDbEntity\n8\nDRAFTING\n")
@@ -328,9 +314,7 @@ fn drafting_strokes_have_separate_export_layers_and_keep_typed_operands() {
             > 4
     );
 
-    let output = run(&["export", "-", "--format", "cad-json"], source);
-    assert!(output.status.success());
-    let artifact: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let artifact = cad_json(source);
     let rows = &artifact["geometry"]["drafting_annotations"];
     assert_eq!(*rows, artifact["sketch"]["drafting_annotations"]);
     assert_eq!(
@@ -352,9 +336,7 @@ fn drafting_strokes_have_separate_export_layers_and_keep_typed_operands() {
 #[test]
 fn cad_export_preserves_section_diameter_intent() {
     let source = include_str!("../examples/stepped-section.geom");
-    let output = run(&["export", "-", "--format", "cad-json"], source);
-    assert!(output.status.success());
-    let artifact: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let artifact = cad_json(source);
     let rows = &artifact["geometry"]["dimension_annotations"];
     assert_eq!(*rows, artifact["sketch"]["dimension_annotations"]);
     assert_eq!(rows[0]["measure"]["kind"], "projection");
@@ -442,12 +424,7 @@ fn hatch_diagnostics_follow_the_requested_branch_in_cli_and_mcp() {
         "name": "export_sketch",
         "arguments": {"source": source, "format": "svg", "branch": invalid_branch}
     }});
-    let initialize = json!({"jsonrpc": "2.0", "id": "init", "method": "initialize", "params": {
-        "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "test", "version": "0.1"}
-    }});
-    let initialized = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
-    let input = format!("{initialize}\n{initialized}\n{request}\n");
-    let mcp = run(&["mcp"], &input);
+    let mcp = mcp_session(&[request]);
     let stdout = String::from_utf8(mcp.stdout).unwrap();
     let message: Value = serde_json::from_str(stdout.lines().last().unwrap()).unwrap();
     assert_eq!(message["result"]["isError"], false);
@@ -459,11 +436,7 @@ fn hatch_diagnostics_follow_the_requested_branch_in_cli_and_mcp() {
 
 #[test]
 fn mcp_initializes_lists_tools_and_calls_them_over_stdio() {
-    let input = [
-        json!({"jsonrpc": "2.0", "id": "init", "method": "initialize", "params": {
-            "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "test", "version": "0.1"}
-        }}),
-        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+    let output = mcp_session(&[
         json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
         json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
             "name": "solve_sketch", "arguments": {"source": geomera::BRACKET}
@@ -474,8 +447,7 @@ fn mcp_initializes_lists_tools_and_calls_them_over_stdio() {
         json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {
             "name": "solve_sketch", "arguments": {"source": "garbage"}
         }}),
-    ].map(|message| format!("{message}\n")).concat();
-    let output = run(&["mcp"], &input);
+    ]);
     assert!(output.status.success());
     assert!(output.stderr.is_empty());
     let responses: Vec<Value> = String::from_utf8(output.stdout)

@@ -1,8 +1,11 @@
+mod support;
+
 use geomera::{
     CurveShape, PreviewSolver, SolveStatus, SourceEntity, parse, parse_with_source_map, solve,
 };
 use rstest::rstest;
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI, SQRT_2};
+use support::solve_source;
 
 const TRIM: &str = include_str!("../examples/elliptic-trim.geom");
 const BORE: &str = include_str!("../examples/oblique-bore.geom");
@@ -37,7 +40,7 @@ fn names_and_drives_semiaxes_with_derived_focus_points() {
 #[test]
 fn an_open_sweep_preserves_both_trims_and_their_profiles() {
     let source = TRIM.replace("        Rim.sweep = -90\n", "");
-    let report = solve(&parse(&source).unwrap());
+    let report = solve_source(&source);
     assert_eq!(report.status, SolveStatus::Solved, "{report:?}");
     let mut sweeps: Vec<_> = report
         .geometry
@@ -67,7 +70,7 @@ fn bounded_incidence_differs_from_support(#[case] support: &str, #[case] is_feas
         "Rim.sweep = -90",
         &format!("Rim.sweep = -90\n        P = (-4, 0)\n        on P {support}"),
     );
-    let report = solve(&parse(&source).unwrap());
+    let report = solve_source(&source);
     assert_eq!(report.status.is_feasible(), is_feasible, "{report:?}");
 }
 
@@ -86,7 +89,7 @@ fn elliptical_sweep_is_an_eccentric_angle_independent_of_minor_tip_side(#[case] 
         B = (0, {y})
         Rim.sweep = -45",
     );
-    let report = solve(&parse(&source).unwrap());
+    let report = solve_source(&source);
     assert_eq!(report.status, SolveStatus::Solved, "{report:?}");
     let geometry = report.geometry.unwrap();
     let endpoint = geometry.points[3].position;
@@ -101,7 +104,7 @@ fn contact_tangency_and_contact_angle_read_bounded_ellipse_geometry() {
         .replace("point O, A, B", "point O, A, B, L, R")
         .replace("line Base", "construction line Edge = L -- R\n    line Base")
         .replace("Rim.sweep = -90", "Rim.sweep = -90\n        Edge = (4, -1) -- (4, 1)\n        tangent Edge Rim at A\n        angle Edge Rim at A = 0");
-    let report = solve(&parse(&source).unwrap());
+    let report = solve_source(&source);
     assert_eq!(report.status, SolveStatus::Solved, "{report:?}");
 }
 
@@ -111,7 +114,7 @@ fn preview_refreshes_axis_edits_and_keeps_ellipse_identity() {
     let before = preview.solve(parse(BORE).unwrap());
     let revised = BORE.replace("Bore.major = 4", "Bore.major = 5");
     let after = preview.solve(parse(&revised).unwrap());
-    let fresh = solve(&parse(&revised).unwrap());
+    let fresh = solve_source(&revised);
     for report in [&*before, &*after, &fresh] {
         assert_eq!(report.status, SolveStatus::Solved, "{report:?}");
     }
@@ -138,7 +141,7 @@ fn a_large_independent_dimension_does_not_allow_swapped_semiaxes() {
         L = origin
         R = (1000000000, 0)
         length Long = 1000000000";
-    assert!(!solve(&parse(source).unwrap()).status.is_feasible());
+    assert!(!solve_source(source).status.is_feasible());
 }
 
 #[test]
@@ -147,10 +150,7 @@ fn incompatible_signed_trim_sweeps_are_inconsistent() {
         "Rim.sweep = -90",
         "Rim.sweep = -90\n        Rim.sweep = 270",
     );
-    assert_eq!(
-        solve(&parse(&source).unwrap()).status,
-        SolveStatus::Inconsistent
-    );
+    assert_eq!(solve_source(&source).status, SolveStatus::Inconsistent);
 }
 
 #[test]
@@ -168,7 +168,7 @@ fn incidence_uses_actual_axes_when_the_sketch_scale_is_large() {
         R = (1000000000, 0)
         length Long = 1000000000
         on P Bore";
-    let report = solve(&parse(source).unwrap());
+    let report = solve_source(source);
     assert_eq!(report.status, SolveStatus::Inconsistent);
     assert!(report.diagnostics[0].message.contains("supporting ellipse"));
 }

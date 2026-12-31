@@ -1,25 +1,15 @@
-use geomera::{Boundary, Geometry, PathEdge, SolveStatus, parse, render_dxf, render_svg, solve};
+#[path = "support/arc_sector.rs"]
+mod arc_sector;
+mod support;
+
+use geomera::{Boundary, Geometry, PathEdge, SolveStatus, render_dxf, render_svg};
 use rstest::rstest;
 use std::f64::consts::{FRAC_PI_2, PI, SQRT_2, TAU};
+use support::{solve_source, solved};
 
 fn sector(sweep: i32, hole: (i32, i32)) -> (Geometry, Vec<&'static str>) {
-    let (x, y) = hole;
-    let source = format!(
-        "sketch sector
-    point A, B
-    construction point O
-    line Chord = A -- B
-    arc Rim = A --- B around O
-    circle Hole
-    constrain
-        A = (10, 0)
-        B = (0, 10)
-        O = origin
-        Rim.sweep = {sweep}
-        Hole = ({x}, {y}) radius 1
-"
-    );
-    let report = solve(&parse(&source).unwrap());
+    let source = arc_sector::source(sweep, hole).replace("arc Rim = A -- B", "arc Rim = A --- B");
+    let report = solve_source(&source);
     assert_eq!(report.status, SolveStatus::Solved);
     (
         report.geometry.unwrap(),
@@ -114,9 +104,7 @@ fn profile_measurements_include_only_immediate_holes() {
         Outer = (0, 0) radius 10
         Hole = (0, 0) radius 6
         Island = (0, 0) radius 2";
-    let report = solve(&parse(source).unwrap());
-    assert_eq!(report.status, SolveStatus::Solved);
-    let geometry = report.geometry.unwrap();
+    let geometry = solved(source);
     let [ring, island] = geometry.profiles.as_slice() else {
         panic!("expected a ring and a separate nested island");
     };
@@ -139,9 +127,7 @@ fn linear_profile_measurements_work_far_from_the_origin() {
         B = (1000010, 2000000)
         C = (1000010, 2000008)
         D = (1000000, 2000008)";
-    let report = solve(&parse(source).unwrap());
-    assert_eq!(report.status, SolveStatus::Solved);
-    let geometry = report.geometry.unwrap();
+    let geometry = solved(source);
     let [profile] = geometry.profiles.as_slice() else {
         panic!("expected a rectangle");
     };

@@ -1,10 +1,9 @@
+mod support;
+
 use geomera::{Boundary, LineStyle, PathEdge, SolveStatus, parse, solve};
 use rstest::rstest;
 use std::f64::consts::{FRAC_PI_2, PI};
-
-fn solve_source(source: &str) -> geomera::SolveReport {
-    solve(&parse(source).expect("the source should parse"))
-}
+use support::solve_source;
 
 fn feasible(source: &str) -> geomera::Geometry {
     let report = solve_source(source);
@@ -548,7 +547,7 @@ fn strict_order_follows_the_bounded_signed_sweep(
         Cap.sweep = {sweep}
         before {order} on Cap"
     );
-    let report = solve(&parse(&source).unwrap());
+    let report = solve_source(&source);
     assert_eq!(report.status.is_feasible(), feasible, "{report:?}");
 }
 
@@ -563,7 +562,7 @@ fn sweep_bounds_select_the_clockwise_branch_without_a_new_equality() {
         B = (0, -5)
         Cap.sweep >= 30
         Cap.sweep <= 120";
-    let report = solve(&parse(source).unwrap());
+    let report = solve_source(source);
     assert_eq!(report.status, SolveStatus::Solved, "{report:?}");
     assert_eq!(report.degrees_of_freedom, Some(0));
     let arc = &report.geometry.unwrap().arcs[0];
@@ -583,7 +582,7 @@ fn explicitly_coincident_points_cannot_be_strictly_ordered() {
         P = A
         Q = P
         before P Q on Cap";
-    let report = solve(&parse(source).unwrap());
+    let report = solve_source(source);
     assert_eq!(report.status, SolveStatus::Inconsistent);
     assert_eq!(report.diagnostics[0].line, Some(10));
 }

@@ -1,15 +1,12 @@
+mod support;
+
 use geomera::{
-    BRACKET, Bounds, DimensionId, DimensionViewport, Geometry, Position, SolveStatus, SourceEntity,
+    BRACKET, Bounds, DimensionId, DimensionViewport, Position, SolveStatus, SourceEntity,
     dimension_drawings, parse, parse_with_source_map, preview_dimension_drawings, render_dxf,
     render_svg, solve,
 };
 use rstest::rstest;
-
-fn geometry(source: &str) -> Geometry {
-    let result = solve(&parse(source).unwrap());
-    assert_eq!(result.status, SolveStatus::Solved);
-    result.geometry.unwrap()
-}
+use support::{solve_source, solved};
 
 #[rstest]
 #[case("", 0)]
@@ -28,7 +25,7 @@ fn rows_select_dimensions_and_the_toggle_controls_visibility(
 ) {
     let source = BRACKET.split("    render").next().unwrap();
     let source = format!("{source}{render}");
-    let result = solve(&parse(&source).unwrap());
+    let result = solve_source(&source);
     let geometry = result.geometry.unwrap();
     assert_eq!(result.degrees_of_freedom, Some(0));
     assert_eq!(result.alternatives.len(), 3);
@@ -80,7 +77,7 @@ fn explicit_dimensions_resolve_forward_and_keyword_named_operands() {
         left = (13, 3)
         H = (4, 8) radius 2
 ";
-    let geometry = geometry(source);
+    let geometry = solved(source);
     let drawings = dimension_drawings(&geometry, 1.0, |_| (4.0, 1.0));
     let [length, distance, radius] = drawings.as_slice() else {
         panic!("unexpected dimensions");
@@ -122,7 +119,7 @@ fn a_zero_projection_displays_unsigned_zero() {
     render
         dimension distance A B along Axis
 ";
-    let geometry = geometry(source);
+    let geometry = solved(source);
     let drawings = dimension_drawings(&geometry, 1.0, |_| (4.0, 1.0));
     assert_eq!(drawings[0].label, "0 mm");
 }
@@ -138,11 +135,11 @@ fn contact_annotations_respect_the_selected_arc_branch_and_explicit_support() {
         Edge = (-5, 0) -- (5, 0)
         P = (-4, 0)
 ";
-    let baseline = solve(&parse(source).unwrap());
+    let baseline = solve_source(source);
     let source = format!(
         "{source}    render\n        dimension angle Edge Cap at P\n        dimension angle Edge Cap.support at P"
     );
-    let result = solve(&parse(&source).unwrap());
+    let result = solve_source(&source);
     assert_eq!(result.degrees_of_freedom, baseline.degrees_of_freedom);
     assert_eq!(result.alternatives.len(), 1);
     assert_eq!(result.alternatives.len(), baseline.alternatives.len());
@@ -213,7 +210,7 @@ fn only_line_support_extends_a_contact_beyond_the_segment() {
         dimension angle Edge X at P
         dimension angle Edge.support X at P
 ";
-    let geometry = geometry(source);
+    let geometry = solved(source);
     let drawings = dimension_drawings(&geometry, 0.25, |_| (1.2, 0.25));
     assert_eq!(drawings.len(), 1);
     assert_eq!(drawings[0].id, DimensionId::Annotation(9));
@@ -232,7 +229,7 @@ fn contact_tolerance_scales_with_small_geometry() {
         dimension angle Tiny Y at P
         dimension angle Tiny Y at A
 ";
-    let geometry = geometry(source);
+    let geometry = solved(source);
     let drawings = dimension_drawings(&geometry, 1e-9, |_| (5e-9, 1e-9));
     assert_eq!(drawings.len(), 1);
     assert_eq!(drawings[0].id, DimensionId::Annotation(9));
@@ -240,7 +237,7 @@ fn contact_tolerance_scales_with_small_geometry() {
 
 #[test]
 fn labels_distinguish_reference_measurements_and_unmet_targets() {
-    let geometry = geometry(include_str!("../examples/dimension-targets.geom"));
+    let geometry = solved(include_str!("../examples/dimension-targets.geom"));
     let drawings = dimension_drawings(&geometry, 0.4, |label| (label.len() as f64 * 0.19, 0.4));
     let labels: Vec<_> = drawings
         .iter()
@@ -274,7 +271,7 @@ fn angle_expression_targets_follow_the_selected_branch() {
             "dimension length Base\n        dimension length LeftArm",
             "dimension angle Base",
         );
-    let report = solve(&parse(&source).unwrap());
+    let report = solve_source(&source);
     assert_eq!(report.status, SolveStatus::Solved);
     assert_eq!(report.alternatives.len(), 1);
     for geometry in report.geometry.iter().chain(&report.alternatives) {
@@ -300,7 +297,7 @@ fn solver_noise_on_zero_projection_does_not_create_a_second_value() {
     render
         dimension distance A B along X
 ";
-    let geometry = geometry(source);
+    let geometry = solved(source);
     let drawing = &dimension_drawings(&geometry, 0.4, |_| (2.0, 0.4))[0];
     assert_eq!(drawing.label, "0 mm");
     assert_eq!(
@@ -322,7 +319,7 @@ fn fixed_dimensions_keep_shared_and_separate_baselines_across_zoom() {
         dimension distance B C along X above 12
         dimension distance C B along Y right 20
 ";
-    let geometry = geometry(source);
+    let geometry = solved(source);
     let bounds = Bounds {
         min: Position { x: -60.0, y: -60.0 },
         max: Position { x: 100.0, y: 100.0 },
@@ -359,7 +356,7 @@ fn fixed_zero_projection_uses_its_axis_and_parallel_side_is_diagnosed() {
         dimension distance A B along X above 12
         dimension length Edge above 12
 ";
-    let geometry = geometry(source);
+    let geometry = solved(source);
     let drawings = dimension_drawings(&geometry, 0.25, |_| (1.2, 0.25));
     let [zero] = drawings.as_slice() else {
         panic!("expected only the zero projection")

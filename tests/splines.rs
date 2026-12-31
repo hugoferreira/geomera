@@ -1,17 +1,14 @@
-use geomera::{SolveStatus, parse, solve};
+mod support;
+
+use geomera::{SolveStatus, parse};
 use rstest::rstest;
+use support::{solve_source, solved};
 
 const CUBIC: &str = include_str!("../examples/cubic-transition.geom");
 const RATIONAL: &str = include_str!("../examples/rational-quarter-circle.geom");
 
 fn near(a: f64, b: f64) {
     assert!((a - b).abs() < 1e-6, "{a} != {b}");
-}
-
-fn solved(source: &str) -> geomera::Geometry {
-    let report = solve(&parse(source).unwrap());
-    assert_eq!(report.status, SolveStatus::Solved, "{report:?}");
-    report.geometry.unwrap()
 }
 
 #[test]
@@ -79,10 +76,7 @@ fn join_modes_distinguish_direction_speed_and_signed_curvature(
     let source = CUBIC
         .replace("E = (8, -2)", handle)
         .replace("Next derivative", &format!("Next {mode}"));
-    assert_eq!(
-        solve(&parse(&source).unwrap()).status.is_feasible(),
-        feasible
-    );
+    assert_eq!(solve_source(&source).status.is_feasible(), feasible);
 }
 
 #[rstest]
@@ -108,7 +102,7 @@ fn a_reversed_trim_and_its_support_share_the_same_knot_coordinates(
         on Q Guide at 0.75
         on R {curve} at {t}"
     );
-    let report = solve(&parse(&source).unwrap());
+    let report = solve_source(&source);
     assert_eq!(report.status.is_feasible(), feasible, "{report:?}");
     if let Some(geometry) = report.geometry {
         near(geometry.curves[1].point_at(0.0).x, 4.5);
@@ -147,7 +141,7 @@ fn trimming_at_a_self_intersection_reports_ambiguous_parameters() {
         C = (-2, 3)
         D = (1, 0)
         P = (0.5, 0.5625)";
-    let report = solve(&parse(source).unwrap());
+    let report = solve_source(source);
     assert!(!report.status.is_feasible());
     assert!(
         report
@@ -169,7 +163,7 @@ fn an_interior_corner_has_no_single_contact_tangent() {
         C = (1, 1)
         Edge = (1, -1) -- (1, 1)
         tangent Edge Bend at B";
-    assert!(!solve(&parse(source).unwrap()).status.is_feasible());
+    assert!(!solve_source(source).status.is_feasible());
 
     let source = source
         .replace(
@@ -178,7 +172,7 @@ fn an_interior_corner_has_no_single_contact_tangent() {
     line Edge",
         )
         .replace("Edge Bend at B", "Edge Upright at B");
-    assert_eq!(solve(&parse(&source).unwrap()).status, SolveStatus::Solved);
+    assert_eq!(solve_source(&source).status, SolveStatus::Solved);
 }
 
 #[test]
@@ -192,9 +186,9 @@ fn tangent_continuity_is_independent_of_knot_domain_scale() {
         J = (0.25, 0)
         B = (0.5, 0)
         smooth First Next tangent";
-    assert_eq!(solve(&parse(source).unwrap()).status, SolveStatus::Solved);
+    assert_eq!(solve_source(source).status, SolveStatus::Solved);
     let derivative = source.replace("Next tangent", "Next derivative");
-    assert!(!solve(&parse(&derivative).unwrap()).status.is_feasible());
+    assert!(!solve_source(&derivative).status.is_feasible());
 }
 
 #[test]
@@ -208,7 +202,7 @@ fn clustered_knots_keep_different_trim_parameters_distinct() {
         B = (1, 0)
         C = (0, 1)
         D = (1, 1)";
-    let report = solve(&parse(source).unwrap());
+    let report = solve_source(source);
     assert!(
         report
             .diagnostics
@@ -256,7 +250,7 @@ fn a_tiny_knot_domain_does_not_turn_an_interior_contact_into_an_endpoint() {
         P = (1, 0.5)
         Edge = (1, 0) -- (1, 1)
         tangent Edge Bend at P";
-    assert_eq!(solve(&parse(source).unwrap()).status, SolveStatus::Solved);
+    assert_eq!(solve_source(source).status, SolveStatus::Solved);
 }
 
 #[test]
@@ -268,7 +262,7 @@ fn explicit_knots_can_start_with_signed_literals() {
         A = origin
         B = (4, 0)
         on P Edge at -1.5";
-    let report = solve(&parse(source).unwrap());
+    let report = solve_source(source);
     assert!(report.status.is_feasible(), "{report:?}");
     near(report.geometry.unwrap().points[2].position.x, 2.0);
 }
@@ -288,7 +282,7 @@ fn explicit_endpoint_parameters_do_not_hide_an_ambiguous_trim() {
         on Q Guide at 0.5
         P = origin
         Q = (0, 1)";
-    let report = solve(&parse(source).unwrap());
+    let report = solve_source(source);
     assert!(!report.status.is_feasible());
     assert!(
         report
