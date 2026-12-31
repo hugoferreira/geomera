@@ -197,8 +197,12 @@ fn highlight_line(line: &str, entities: &HashMap<Arc<str>, Kind>) -> Runs {
             kind: Kind::Number,
         },
         geomera::SourceHighlight::Property(bytes) => Run {
+            kind: match &line[bytes.clone()] {
+                "x" => Kind::Tag,
+                "y" => Kind::Macro,
+                _ => Kind::Function,
+            },
             bytes,
-            kind: Kind::Function,
         },
         geomera::SourceHighlight::Operator(bytes) => Run {
             bytes,
@@ -219,15 +223,31 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
-    fn axis_keywords_use_the_preview_label_colours() {
-        let line = "point joint = intersection(X, Y) # X Y";
-        let runs = highlight_line(line, &HashMap::new());
-        let axes: Vec<_> = runs
-            .iter()
-            .filter(|run| matches!(run.kind, Kind::Tag | Kind::Macro))
-            .map(|run| (&line[run.bytes.clone()], run.kind))
-            .collect();
-        assert_eq!(axes, [("X", Kind::Tag), ("Y", Kind::Macro)]);
+    fn axes_and_coordinate_properties_use_the_preview_label_colours() {
+        let points = HashMap::from([(Arc::from("P"), Kind::Constant)]);
+        let highlighted = |line: &str| {
+            highlight_line(line, &points)
+                .iter()
+                .filter(|run| matches!(run.kind, Kind::Tag | Kind::Macro | Kind::Constant))
+                .map(|run| (line[run.bytes.clone()].to_owned(), run.kind))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            highlighted("point joint = intersection(X, Y) # X Y"),
+            [
+                ("joint".into(), Kind::Constant),
+                ("X".into(), Kind::Tag),
+                ("Y".into(), Kind::Macro),
+            ]
+        );
+        assert_eq!(
+            highlighted("P.x = 5"),
+            [("P".into(), Kind::Constant), ("x".into(), Kind::Tag)]
+        );
+        assert_eq!(
+            highlighted("P.y = 8"),
+            [("P".into(), Kind::Constant), ("y".into(), Kind::Macro)]
+        );
 
         let ctx = Context::default();
         theme::install(&ctx, &crate::editor_theme());
