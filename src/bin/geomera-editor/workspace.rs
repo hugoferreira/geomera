@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 const SPLIT_MIN_WIDTH: f32 = 760.0;
 const SOURCE_MIN_WIDTH: f32 = 260.0;
 const PREVIEW_MIN_WIDTH: f32 = 352.0;
+const SPLIT_INSET: i8 = 3;
 const CONTROL_HEIGHT: f32 = 26.0;
 const COPY_FEEDBACK: Duration = Duration::from_secs(2);
 const MACOS_TOOLBAR_INSET: i8 = 84;
@@ -68,22 +69,32 @@ impl Editor {
                 .show(ui, |ui| self.diagnostics_panel(ui, &tokens));
         }
 
-        if split {
+        let grip_center = split.then(|| {
             egui::Panel::left("source")
                 .default_size(420.0)
                 .size_range(SOURCE_MIN_WIDTH..=width - PREVIEW_MIN_WIDTH)
                 .resizable(true)
-                .frame(pane_frame(&tokens, Pane::Source))
-                .show(ui, |ui| self.workspace_pane(ui, Pane::Source, true));
-        }
+                .show_separator_line(false)
+                .frame(pane_frame(&tokens, Pane::Source, split))
+                .show(ui, |ui| self.workspace_pane(ui, Pane::Source, split))
+                .response
+                .rect
+                .right_center()
+        });
         let pane = if split {
             Pane::Preview
         } else {
             self.workspace.active_pane
         };
         egui::CentralPanel::default()
-            .frame(pane_frame(&tokens, pane))
+            .frame(pane_frame(&tokens, pane, split))
             .show(ui, |ui| self.workspace_pane(ui, pane, split));
+        if let Some(center) = grip_center {
+            for dy in [-4.0, 0.0, 4.0] {
+                ui.painter()
+                    .circle_filled(center + egui::vec2(0.0, dy), 1.25, tokens.text.muted);
+            }
+        }
         toolbar.response.rect
     }
 
@@ -542,13 +553,20 @@ fn bar_frame(tokens: &Tokens) -> Frame {
         .inner_margin(Margin::symmetric(14, 7))
 }
 
-fn pane_frame(tokens: &Tokens, pane: Pane) -> Frame {
+fn pane_frame(tokens: &Tokens, pane: Pane, split: bool) -> Frame {
+    let mut margin = Margin::symmetric(12, 10);
+    if split {
+        match pane {
+            Pane::Source => margin.right = SPLIT_INSET,
+            Pane::Preview => margin.left = SPLIT_INSET,
+        }
+    }
     Frame::new()
         .fill(match pane {
             Pane::Source => tokens.surface.panel,
             Pane::Preview => tokens.surface.canvas,
         })
-        .inner_margin(Margin::symmetric(12, 10))
+        .inner_margin(margin)
 }
 
 #[cfg(test)]
@@ -633,24 +651,26 @@ mod tests {
         let ctx = egui::Context::default();
         let mut editor = Editor::new(text.into(), None, &ctx);
         editor.source.request_focus();
-        let mut frame = || {
-            ctx.run_ui(
+        let mut frame = |events| {
+            let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
                         egui::vec2(1000.0, 620.0),
                     )),
+                    events,
                     ..Default::default()
                 },
                 |ui| {
                     editor.show_workspace(ui);
                 },
-            )
+            );
+            output.textures_delta.clear();
+            output
         };
         // The scroll area reserves room for a newly visible scrollbar on the next frame.
-        frame().textures_delta.clear();
-        let mut output = frame();
-        output.textures_delta.clear();
+        frame(Vec::new());
+        let output = frame(Vec::new());
         let mut frames = output.shapes.iter().filter_map(|shape| match &shape.shape {
             egui::Shape::Rect(frame)
                 if frame.stroke.width > 0.0
@@ -664,36 +684,45 @@ mod tests {
         });
         let source = frames.next().expect("source frame");
         let preview = frames.next().expect("preview frame");
-        assert!(source.rect.right() < preview.rect.left());
+        assert_eq!(preview.rect.left() - source.rect.right(), 6.0);
         assert_eq!(source.rect.y_range(), preview.rect.y_range());
         assert_eq!(source.corner_radius, preview.corner_radius);
         assert!(frames.next().is_none());
 
-        let divider_bottom = output
+        let grip_x = source.rect.right() + 3.0;
+        let grip_dots: Vec<_> = output
             .shapes
             .iter()
-            .find_map(|shape| match &shape.shape {
-                egui::Shape::LineSegment {
-                    points: [start, end],
-                    ..
-                } if start.x == end.x
-                    && source.rect.right() < start.x
-                    && start.x < preview.rect.left() =>
-                {
-                    Some(end.y)
-                }
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Circle(dot) if dot.center.x == grip_x => Some(dot.center.y),
                 _ => None,
             })
-            .expect("split pane divider");
-        assert_eq!(
-            divider_bottom,
-            preview.rect.bottom()
-                + f32::from(
-                    pane_frame(&Tokens::of(&ctx), Pane::Preview)
-                        .inner_margin
-                        .bottom
-                )
-        );
+            .collect();
+        let center_y = source.rect.center().y;
+        assert_eq!(grip_dots, [center_y - 4.0, center_y, center_y + 4.0]);
+        assert!(!output.shapes.iter().any(|shape| matches!(
+            &shape.shape,
+            egui::Shape::LineSegment { points: [start, end], .. }
+                if start.x == end.x && source.rect.right() < start.x
+                    && start.x < preview.rect.left()
+        )));
+
+        let start = egui::pos2(grip_x, center_y);
+        let end = start - egui::vec2(72.0, 0.0);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(vec![egui::Event::PointerMoved(start)]);
+        frame(vec![button(start, true)]);
+        frame(vec![egui::Event::PointerMoved(end)]);
+        let resized = frame(vec![button(end, false)]);
+        assert!(resized.shapes.iter().any(|shape| matches!(
+            &shape.shape,
+            egui::Shape::Circle(dot) if dot.center == end
+        )));
     }
 
     #[test]
