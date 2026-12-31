@@ -1,5 +1,9 @@
-use super::*;
-use std::io::BufRead;
+use super::document::{Format, SolvedSketch, error_json, report_json};
+use clap::ValueEnum;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::borrow::Cow;
+use std::io::{self, BufRead, Read, Write};
 
 const MAX_MESSAGE: usize = 512 * 1024;
 const PROTOCOL: &str = "2025-11-25";
@@ -162,16 +166,18 @@ impl Session {
     }
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SolveInput {
-    source: String,
+struct SolveInput<'a> {
+    #[serde(borrow)]
+    source: Cow<'a, str>,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ExportInput {
-    source: String,
+struct ExportInput<'a> {
+    #[serde(borrow)]
+    source: Cow<'a, str>,
     format: Format,
     #[serde(default)]
     branch: usize,
@@ -184,40 +190,38 @@ fn call(id: &Value, params: &Value) -> Value {
     else {
         return error(id.clone(), -32602, "Unknown tool");
     };
-    let arguments = params["arguments"].clone();
+    let arguments = &params["arguments"];
     let (source, export) = match tool {
-        Tool::SolveSketch => match serde_json::from_value::<SolveInput>(arguments) {
+        Tool::SolveSketch => match SolveInput::deserialize(arguments) {
             Ok(input) => (input.source, None),
             Err(detail) => return error(id.clone(), -32602, &detail.to_string()),
         },
-        Tool::ExportSketch => match serde_json::from_value::<ExportInput>(arguments) {
+        Tool::ExportSketch => match ExportInput::deserialize(arguments) {
             Ok(input) => (input.source, Some((input.format, input.branch))),
             Err(detail) => return error(id.clone(), -32602, &detail.to_string()),
         },
     };
-    let sketch = match geomera::parse(&source) {
-        Ok(sketch) => sketch,
+    let solved = match SolvedSketch::from_source(&source) {
+        Ok(solved) => solved,
         Err(detail) => return content(id, error_json(&detail).to_string(), true),
     };
-    let report = geomera::solve(&sketch);
+    let report = &solved.report;
     if let Some((format, branch)) = export {
-        return match artifact(&sketch, &report, format, branch) {
+        return match solved.export(format, branch) {
             Ok(artifact) => {
-                let hatch_diagnostics = report
-                    .branch_geometry(branch)
-                    .map_or(&[][..], |geometry| &geometry.hatch_diagnostics);
-                let diagnostics: Vec<_> = hatch_diagnostics
+                let diagnostics: Vec<_> = artifact
+                    .hatch_diagnostics
                     .iter()
-                    .chain(&artifact.diagnostics)
+                    .chain(&artifact.drawing.diagnostics)
                     .collect();
                 if diagnostics.is_empty() {
-                    content(id, artifact.data, false)
+                    content(id, artifact.drawing.data, false)
                 } else {
                     result(
                         id,
                         json!({
                             "content": [
-                                {"type": "text", "text": artifact.data},
+                                {"type": "text", "text": artifact.drawing.data},
                                 {"type": "text", "text": json!({"diagnostics": diagnostics}).to_string()}
                             ],
                             "isError": false
@@ -226,14 +230,14 @@ fn call(id: &Value, params: &Value) -> Value {
                 }
             }
             Err(_) if !report.status.is_feasible() => {
-                content(id, report_json(&report).to_string(), true)
+                content(id, report_json(report).to_string(), true)
             }
             Err(detail) => content(id, error_json(&detail).to_string(), true),
         };
     }
     content(
         id,
-        report_json(&report).to_string(),
+        report_json(report).to_string(),
         !report.status.is_feasible(),
     )
 }

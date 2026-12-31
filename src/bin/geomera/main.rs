@@ -1,8 +1,9 @@
+mod document;
 mod mcp;
 
-use clap::{Parser, Subcommand, ValueEnum};
-use geomera::{Diagnostic, DrawingExport, Sketch, SolveReport};
-use serde_json::{Value, json};
+use clap::{Parser, Subcommand};
+use document::{Format, SolvedSketch, error_json, report_json};
+use geomera::{Diagnostic, SolveReport};
 use std::io::{self, IsTerminal, Read, Write};
 use std::process::ExitCode;
 
@@ -43,14 +44,6 @@ enum Command {
     Mcp,
 }
 
-#[derive(Clone, Copy, ValueEnum, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "kebab-case")]
-enum Format {
-    Svg,
-    Dxf,
-    CadJson,
-}
-
 fn source(input: &str) -> io::Result<String> {
     const READ_LIMIT: u64 = 64 * 1024 + 1;
     let mut output = String::new();
@@ -68,63 +61,6 @@ fn source(input: &str) -> io::Result<String> {
             .read_to_string(&mut output)?;
     }
     Ok(output)
-}
-
-fn report_json(report: &SolveReport) -> Value {
-    json!({
-        "schema_version": 1,
-        "ok": report.status.is_feasible(),
-        "report": report,
-    })
-}
-
-fn error_json(error: &Diagnostic) -> Value {
-    json!({"schema_version": 1, "ok": false, "error": error})
-}
-
-fn artifact(
-    sketch: &Sketch,
-    report: &SolveReport,
-    format: Format,
-    branch: usize,
-) -> Result<DrawingExport, Diagnostic> {
-    let geometry = report.branch_geometry(branch).ok_or_else(|| Diagnostic {
-        code: if report.status.is_feasible() {
-            "branch_unavailable"
-        } else {
-            "no_feasible_geometry"
-        },
-        line: None,
-        message: if report.status.is_feasible() {
-            format!(
-                "branch {branch} is unavailable, choose 0 through {}",
-                report.alternatives.len()
-            )
-        } else {
-            format!("sketch is {}", report.status)
-        },
-    })?;
-    Ok(match format {
-        Format::Svg => geomera::render_svg_with_diagnostics(geometry),
-        Format::Dxf => geomera::render_dxf_with_diagnostics(geometry),
-        Format::CadJson => DrawingExport {
-            data: format!(
-                "{}\n",
-                serde_json::to_string_pretty(&json!({
-                    "schema_version": 1,
-                    "branch": branch,
-                    "sketch": sketch,
-                    "geometry": geometry,
-                }))
-                .map_err(|error| Diagnostic {
-                    code: "serialization_error",
-                    line: None,
-                    message: error.to_string(),
-                })?
-            ),
-            diagnostics: Vec::new(),
-        },
-    })
 }
 
 fn execute(command: Command, mut stdout: impl Write, mut stderr: impl Write) -> io::Result<u8> {
@@ -149,8 +85,8 @@ fn execute(command: Command, mut stdout: impl Write, mut stderr: impl Write) -> 
             return Ok(1);
         }
     };
-    let sketch = match geomera::parse(&text) {
-        Ok(sketch) => sketch,
+    let solved = match SolvedSketch::from_source(&text) {
+        Ok(solved) => solved,
         Err(error) => {
             if structured {
                 writeln!(stdout, "{}", error_json(&error))?;
@@ -160,10 +96,10 @@ fn execute(command: Command, mut stdout: impl Write, mut stderr: impl Write) -> 
             return Ok(3);
         }
     };
-    let report = geomera::solve(&sketch);
+    let SolvedSketch { sketch, report } = &solved;
     let status = if report.status.is_feasible() { 0 } else { 4 };
     match command {
-        Command::Solve { json: true, .. } => writeln!(stdout, "{}", report_json(&report))?,
+        Command::Solve { json: true, .. } => writeln!(stdout, "{}", report_json(report))?,
         Command::Solve { json: false, .. } => {
             let summary = match report.degrees_of_freedom {
                 Some(degrees) => format!(
@@ -179,28 +115,27 @@ fn execute(command: Command, mut stdout: impl Write, mut stderr: impl Write) -> 
             } else {
                 writeln!(stderr, "{summary}")?;
             }
-            write_diagnostics(&mut stderr, input, &report, 0)?;
+            write_diagnostics(&mut stderr, input, report, 0)?;
         }
-        Command::Export { format, branch, .. } => {
-            match artifact(&sketch, &report, format, branch) {
-                Ok(output) => {
-                    stdout.write_all(output.data.as_bytes())?;
-                    write_diagnostics(&mut stderr, input, &report, branch)?;
-                    for diagnostic in output.diagnostics {
-                        writeln!(stderr, "{input}: {diagnostic}")?;
-                    }
-                }
-                Err(error) => {
-                    writeln!(stderr, "{input}: {error}")?;
-                    write_diagnostics(&mut stderr, input, &report, branch)?;
-                    return Ok(if error.code == "serialization_error" {
-                        1
-                    } else {
-                        4
-                    });
+        Command::Export { format, branch, .. } => match solved.export(format, branch) {
+            Ok(artifact) => {
+                let output = artifact.drawing;
+                stdout.write_all(output.data.as_bytes())?;
+                write_diagnostics(&mut stderr, input, report, branch)?;
+                for diagnostic in output.diagnostics {
+                    writeln!(stderr, "{input}: {diagnostic}")?;
                 }
             }
-        }
+            Err(error) => {
+                writeln!(stderr, "{input}: {error}")?;
+                write_diagnostics(&mut stderr, input, report, branch)?;
+                return Ok(if error.code == "serialization_error" {
+                    1
+                } else {
+                    4
+                });
+            }
+        },
         Command::Mcp => unreachable!(),
     }
     Ok(status)
