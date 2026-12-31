@@ -55,6 +55,7 @@ impl Editor {
             toolbar_frame.inner_margin.left = MACOS_TOOLBAR_INSET;
         }
         let toolbar = egui::Panel::top("document-bar")
+            .show_separator_line(false)
             .frame(toolbar_frame)
             .show(ui, |ui| self.document_bar(ui, &tokens, preview_visible));
 
@@ -554,7 +555,7 @@ fn bar_frame(tokens: &Tokens) -> Frame {
 }
 
 fn pane_frame(tokens: &Tokens, pane: Pane, split: bool) -> Frame {
-    let mut margin = Margin::symmetric(12, 10);
+    let mut margin = Margin::symmetric(6, 5);
     if split {
         match pane {
             Pane::Source => margin.right = SPLIT_INSET,
@@ -647,6 +648,7 @@ mod tests {
         let mut editor = Editor::new(text.into(), None, &ctx);
         editor.source.request_focus();
         let mut frame = |events| {
+            let mut toolbar = egui::Rect::NOTHING;
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
@@ -657,15 +659,15 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    editor.show_workspace(ui);
+                    toolbar = editor.show_workspace(ui);
                 },
             );
             output.textures_delta.clear();
-            output
+            (output, toolbar)
         };
         // The scroll area reserves room for a newly visible scrollbar on the next frame.
         frame(Vec::new());
-        let output = frame(Vec::new());
+        let (output, toolbar) = frame(Vec::new());
         let mut frames = output.shapes.iter().filter_map(|shape| match &shape.shape {
             egui::Shape::Rect(frame)
                 if frame.stroke.width > 0.0
@@ -682,7 +684,16 @@ mod tests {
         assert_eq!(preview.rect.left() - source.rect.right(), 6.0);
         assert_eq!(source.rect.y_range(), preview.rect.y_range());
         assert_eq!(source.corner_radius, preview.corner_radius);
+        assert_eq!(source.rect.left() - toolbar.left(), 6.0);
+        assert_eq!(toolbar.right() - preview.rect.right(), 6.0);
+        assert_eq!(source.rect.top() - toolbar.bottom(), 5.0);
         assert!(frames.next().is_none());
+        assert!(!output.shapes.iter().any(|shape| matches!(
+            &shape.shape,
+            egui::Shape::LineSegment { points: [start, end], .. }
+                if start.y == end.y && end.y <= source.rect.top()
+                    && start.x <= source.rect.left() && end.x >= preview.rect.right()
+        )));
 
         let tokens = Tokens::of(&ctx);
         assert_eq!(source.fill, tokens.surface.sunken);
@@ -728,7 +739,7 @@ mod tests {
         frame(vec![egui::Event::PointerMoved(start)]);
         frame(vec![button(start, true)]);
         frame(vec![egui::Event::PointerMoved(end)]);
-        let resized = frame(vec![button(end, false)]);
+        let (resized, _) = frame(vec![button(end, false)]);
         assert!(resized.shapes.iter().any(|shape| matches!(
             &shape.shape,
             egui::Shape::Circle(dot) if dot.center == end
