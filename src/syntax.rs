@@ -638,8 +638,10 @@ pub enum SourceHighlight {
     Path(Range<usize>),
     /// A point name at its declaration.
     PointDeclaration(Range<usize>),
-    /// A use of a declared point name or the built-in origin.
+    /// A use of a declared point name.
     Point(Range<usize>),
+    /// A use of the built-in origin.
+    Origin(Range<usize>),
     Number(Range<usize>),
     /// The `x` suffix of a coordinate property.
     XCoordinate(Range<usize>),
@@ -965,7 +967,7 @@ pub fn source_highlights_with_entity_kinds<'a>(
                 (Token::Word(K::Origin), kind)
                     if !matches!(kind, Some(DeclarationKind::Sketch)) =>
                 {
-                    Some(SourceHighlight::Point(bytes))
+                    Some(SourceHighlight::Origin(bytes))
                 }
                 _ if keywords.contains(&index) => Some(SourceHighlight::Keyword(bytes)),
                 (Token::Punct(_), _) => Some(SourceHighlight::Operator(bytes)),
@@ -980,14 +982,14 @@ pub fn source_highlights_with_entity_kinds<'a>(
                 _ => {
                     if let Some((name, property)) = Property::split(spelling) {
                         let name_end = bytes.start + name.len();
-                        let kind = if matches!(property, Property::X | Property::Y)
+                        let name_bytes = bytes.start..name_end;
+                        receiver = if matches!(property, Property::X | Property::Y)
                             && name == K::Origin.spelling()
                         {
-                            Some(SourceEntityKind::Point)
+                            Some(SourceHighlight::Origin(name_bytes))
                         } else {
-                            entity_kind(name)
+                            entity_kind(name).map(|kind| kind.reference_highlight(name_bytes))
                         };
-                        receiver = kind.map(|kind| kind.reference_highlight(bytes.start..name_end));
                         let suffix = name_end + 1..bytes.end;
                         Some(match property {
                             Property::X => SourceHighlight::XCoordinate(suffix),
@@ -1390,7 +1392,7 @@ mod tests {
             source_highlights("    distance = origin").collect::<Vec<_>>(),
             [
                 SourceHighlight::Operator(13..14),
-                SourceHighlight::Point(15..21)
+                SourceHighlight::Origin(15..21)
             ]
         );
         assert_eq!(
@@ -1402,20 +1404,20 @@ mod tests {
     }
 
     #[test]
-    fn highlights_the_origin_as_a_point_reference() {
+    fn highlights_only_builtin_origin_references_as_origin() {
         for source in [
             "distance P origin = 2",
             "sketch = origin",
             "origin.x = 0",
             "origin.y = 0",
         ] {
-            let points: Vec<_> = source_highlights(source)
+            let origins: Vec<_> = source_highlights(source)
                 .filter_map(|span| match span {
-                    SourceHighlight::Point(bytes) => Some(&source[bytes]),
+                    SourceHighlight::Origin(bytes) => Some(&source[bytes]),
                     _ => None,
                 })
                 .collect();
-            assert_eq!(points, ["origin"]);
+            assert_eq!(origins, ["origin"]);
         }
         assert_eq!(
             source_highlights("sketch origin").collect::<Vec<_>>(),
@@ -1524,7 +1526,7 @@ mod tests {
             ),
             ("point A = intersection(X, Y)", vec![PointDeclaration(6..7)]),
             ("A.x = 2", vec![Point(0..1)]),
-            ("A = origin", vec![Point(0..1), Point(4..10)]),
+            ("A = origin", vec![Point(0..1)]),
         ] {
             let points: Vec<_> = source_highlights_with_entity_kinds(line, entity_kind)
                 .filter(|span| matches!(span, Point(_) | PointDeclaration(_)))
@@ -1535,7 +1537,7 @@ mod tests {
 
     #[test]
     fn highlights_coordinate_suffixes_separately_from_their_point_names() {
-        use SourceHighlight::{Number, Operator, Point, XCoordinate, YCoordinate};
+        use SourceHighlight::{Number, Operator, Origin, Point, XCoordinate, YCoordinate};
 
         for (line, expected) in [
             (
@@ -1545,7 +1547,7 @@ mod tests {
             (
                 "origin.y = 0",
                 [
-                    Point(0..6),
+                    Origin(0..6),
                     YCoordinate(7..8),
                     Operator(9..10),
                     Number(11..12),

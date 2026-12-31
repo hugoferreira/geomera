@@ -216,9 +216,9 @@ pub(super) fn source_runs<'a>(
             SourceHighlight::Declaration(bytes)
             | SourceHighlight::PathDeclaration(bytes)
             | SourceHighlight::Path(bytes) => (bytes, Kind::Type),
-            SourceHighlight::Point(bytes) | SourceHighlight::PointDeclaration(bytes) => {
-                (bytes, Kind::Constant)
-            }
+            SourceHighlight::Point(bytes)
+            | SourceHighlight::PointDeclaration(bytes)
+            | SourceHighlight::Origin(bytes) => (bytes, Kind::Constant),
             SourceHighlight::Number(bytes) => (bytes, Kind::Number),
             SourceHighlight::Property(bytes) => (bytes, Kind::Function),
             SourceHighlight::Operator(bytes) => (bytes, Kind::Operator),
@@ -275,7 +275,7 @@ mod tests {
     fn point_declarations_and_references_use_one_dark_yellow() {
         let mut highlighter = SketchHighlighter::default();
         let buffer = Buffer::from_text(
-            "sketch example\n    line Edge = A -- Cut\n    point A, B\n    construction point Cut = intersection(Edge, Guide.support)\n    constrain\n        Cut.x = 5 # Cut",
+            "sketch example\n    line Edge = A -- Cut\n    point A, B\n    construction point Cut = intersection(Edge, Guide.support)\n    constrain\n        Cut.x = 5 # Cut\n        A = origin",
         );
         let runs = highlighter.highlight(&buffer, 0..buffer.line_count(), 500);
         let points = |index: usize| {
@@ -291,6 +291,7 @@ mod tests {
         assert_eq!(points(2), ["A", "B"]);
         assert_eq!(points(3), ["Cut"]);
         assert_eq!(points(5), ["Cut"]);
+        assert_eq!(points(6), ["A", "origin"]);
 
         let ctx = Context::default();
         theme::install(&ctx, &crate::editor_theme());

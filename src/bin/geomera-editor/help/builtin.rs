@@ -14,14 +14,11 @@ pub(super) enum Builtin {
 impl Builtin {
     pub(super) fn at(line: &str, byte: usize) -> Option<Self> {
         let code = line.split('#').next()?;
-        if !code.contains(['X', 'Y']) && !code.contains("origin") {
-            return None;
-        }
-        // Treat the sketch header as a name. The cards apply to references in the body.
+        // Skip axis help on an invalid sketch name.
         let mut words = code.split_whitespace();
         if matches!(
             (words.next(), words.next()),
-            (Some("sketch"), Some("X" | "Y" | "origin"))
+            (Some("sketch"), Some("X" | "Y"))
         ) {
             return None;
         }
@@ -29,9 +26,7 @@ impl Builtin {
             let (kind, span) = match highlight {
                 SourceHighlight::XAxis(span) => (Self::XAxis, span),
                 SourceHighlight::YAxis(span) => (Self::YAxis, span),
-                SourceHighlight::Point(span) if &code[span.start..span.end] == "origin" => {
-                    (Self::Origin, span)
-                }
+                SourceHighlight::Origin(span) => (Self::Origin, span),
                 _ => return None,
             };
             (span.contains(&byte) || span.end == byte).then_some(kind)
@@ -147,6 +142,8 @@ mod tests {
             ("    A = origin", "origin", Some(Origin)),
             ("    on origin Edge", "origin", Some(Origin)),
             ("    origin.x = 0", "origin", Some(Origin)),
+            ("    origin.y = 0", "origin", Some(Origin)),
+            ("    sketch = origin", "origin", Some(Origin)),
             ("    origin.x = 0", "x", None),
             ("sketch origin", "origin", None),
             ("    A = my_origin", "origin", None),
