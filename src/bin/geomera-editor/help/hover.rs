@@ -140,6 +140,11 @@ fn resolve(line: &str, byte: usize, row: usize, map: Option<&SourceMap>) -> Opti
     if let Some(builtin) = Builtin::at(line, byte) {
         return Some(HelpAt::Card(Topic::Builtin(builtin)));
     }
+    if keyword.as_ref().is_some_and(|help| {
+        &line[help.bytes.clone()] == "center" && line[..help.bytes.start].ends_with('.')
+    }) {
+        return Some(HelpAt::Card(Topic::Center));
+    }
     let code = line.split('#').next()?.trim_end();
     let start = code.len() - code.trim_start().len();
     if (start..=code.len()).contains(&byte)
@@ -182,11 +187,18 @@ fn operand_property(line: &str, help: &SourceKeywordHelp, kind: ConstraintKind) 
 }
 
 fn keyword_at(line: &str, byte: usize) -> Option<SourceKeywordHelp> {
-    geomera::source_keyword_help(line, byte).or_else(|| {
-        // The widget reports a caret column, which can round to the end of a word.
-        geomera::source_keyword_help(line, byte.checked_sub(1)?)
-            .filter(|help| help.bytes.end == byte)
-    })
+    geomera::source_keyword_help(line, byte)
+        .or_else(|| {
+            // The dot belongs to the property for hover purposes.
+            (line.as_bytes().get(byte) == Some(&b'.')).then_some(())?;
+            let suffix = byte + 1;
+            geomera::source_keyword_help(line, suffix).filter(|help| help.bytes.start == suffix)
+        })
+        .or_else(|| {
+            // The widget reports a caret column, which can round to the end of a word.
+            geomera::source_keyword_help(line, byte.checked_sub(1)?)
+                .filter(|help| help.bytes.end == byte)
+        })
 }
 
 fn plain_hover(line: &str, row: usize, help: SourceKeywordHelp) -> Hover {
@@ -204,6 +216,29 @@ fn plain_hover(line: &str, row: usize, help: SourceKeywordHelp) -> Hover {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn center_help_covers_the_property_but_not_names_or_comments() {
+        let row = "H.center = midpoint(A, C) # H.center";
+        let property = row.find('.').unwrap();
+        for byte in property..=property + ".center".len() {
+            assert!(matches!(
+                resolve(row, byte, 0, None),
+                Some(HelpAt::Card(Topic::Center))
+            ));
+        }
+        assert!(resolve(row, 0, 0, None).is_none());
+        assert!(resolve(row, row.rfind("center").unwrap(), 0, None).is_none());
+        assert!(!matches!(
+            resolve("point center", 7, 0, None),
+            Some(HelpAt::Card(Topic::Center))
+        ));
+        let operand = "distance A H.center = 10";
+        assert!(matches!(
+            resolve(operand, operand.find('.').unwrap(), 0, None),
+            Some(HelpAt::Card(Topic::Center))
+        ));
+    }
 
     #[test]
     fn intersection_has_its_own_keyword_help() {

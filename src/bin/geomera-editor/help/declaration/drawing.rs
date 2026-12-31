@@ -5,27 +5,7 @@ use egui_pop_core::theme::Tokens;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 pub(in crate::help) fn preview(kind: Declaration, painter: &Painter, rect: Rect, tokens: &Tokens) {
-    let grid = rect.shrink(6.0);
-    let center = grid.center();
-    let spacing = 14.0;
-    let columns = (grid.width() / (2.0 * spacing)) as i32;
-    let rows = (grid.height() / (2.0 * spacing)) as i32;
-    drawing::grid(
-        painter,
-        grid,
-        (-columns..=columns).map(|col| center.x + spacing * col as f32),
-        (-rows..=rows).map(|row| center.y + spacing * row as f32),
-        tokens,
-    );
-    let scale = (grid.width() / 128.0).clamp(0.01, 1.35);
-    let sketch = Sketch::new(
-        painter.clone(),
-        center,
-        scale,
-        tokens.accent.default,
-        tokens,
-    );
-    draw(kind, &sketch);
+    draw(kind, &drawing::gridded_sketch(painter, rect, tokens));
 }
 
 fn draw(kind: Declaration, sketch: &Sketch) {

@@ -28,6 +28,29 @@ pub(super) fn grid(
     }
 }
 
+pub(super) fn gridded_sketch(painter: &Painter, rect: Rect, tokens: &Tokens) -> Sketch {
+    let rect = rect.shrink(6.0);
+    let center = rect.center();
+    let spacing = 14.0;
+    let columns = (rect.width() / (2.0 * spacing)) as i32;
+    let rows = (rect.height() / (2.0 * spacing)) as i32;
+    grid(
+        painter,
+        rect,
+        (-columns..=columns).map(|col| center.x + spacing * col as f32),
+        (-rows..=rows).map(|row| center.y + spacing * row as f32),
+        tokens,
+    );
+    let scale = (rect.width() / 128.0).clamp(0.01, 1.35);
+    Sketch::new(
+        painter.clone(),
+        center,
+        scale,
+        tokens.accent.default,
+        tokens,
+    )
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum LabelPosition {
     Above,

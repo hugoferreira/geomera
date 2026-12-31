@@ -873,7 +873,8 @@ mod tests {
     #[case("        A = origin", "A", &["Fixed geometry", "Before", "After"])]
     #[case("        horizontal AB", "horizontal", &["Horizontal", "horizontal <segment>",
         "horizontal <point-ref> <point-ref>", "Before", "After"])]
-    #[case("        H.center = midpoint(A, C)", "center", &["Use the center of a circle, arc, ellipse, or hyperbola as a point.", "H.center = A"])]
+    #[case("        H.center = midpoint(A, C)", ".", &["Point reference", ".center", "H.center = A", "on H.center X"])]
+    #[case("        H.center = midpoint(A, C)", "center", &["Point reference", ".center", "H.center = A", "on H.center X"])]
     #[case("        H.center = midpoint(A, C)", "midpoint", &["Midpoint", "Before", "After"])]
     #[case("        H.diameter = 10", "diameter", &["Diameter", "Before", "After"])]
     fn resting_over_source_shows_the_expected_help(

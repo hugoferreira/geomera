@@ -1,5 +1,6 @@
 //! Illustrated editor help and the syntax snippets shared with completion.
 mod builtin;
+mod center;
 mod code;
 mod constraint;
 mod declaration;
@@ -73,6 +74,7 @@ enum Topic {
     },
     Declaration(Declaration),
     Builtin(Builtin),
+    Center,
 }
 
 impl From<&ConstraintSource> for Topic {
@@ -103,6 +105,7 @@ impl Topic {
             }
             Self::Declaration(kind) => kind.card(),
             Self::Builtin(kind) => kind.card(),
+            Self::Center => center::card(),
         }
     }
 
@@ -121,6 +124,7 @@ impl Topic {
                 Self::Constraint { kind, .. } => Icon::Constraint(kind).paint(&painter, rect, ink),
                 Self::Declaration(kind) => Icon::Declaration(kind).paint(&painter, rect, ink),
                 Self::Builtin(kind) => kind.icon(&painter, rect, ink, tokens),
+                Self::Center => Icon::Declaration(Declaration::Circle).paint(&painter, rect, ink),
             }
             ui.vertical(|ui| {
                 ui.label(
@@ -162,6 +166,7 @@ impl Topic {
             Self::Constraint { kind, .. } => constraint::preview(kind, painter, rect, tokens),
             Self::Declaration(kind) => declaration::preview(kind, painter, rect, tokens),
             Self::Builtin(kind) => kind.preview(painter, rect, tokens),
+            Self::Center => center::preview(painter, rect, tokens),
         });
     }
 }
