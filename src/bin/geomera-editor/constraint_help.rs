@@ -1,9 +1,11 @@
 mod cards;
 mod sketch;
+mod syntax;
 
 use crate::icons::Icon;
 use eframe::egui::{self, Context, Frame, RichText, Sense, Stroke, Ui, Vec2};
 use egui_pop_core::theme::Tokens;
+use egui_pop_editors::tokens::EditorTokens;
 use geomera::ConstraintSource;
 
 const WIDTH: f32 = 406.0;
@@ -20,6 +22,18 @@ struct Card {
 
 pub(super) fn show(ui: &mut Ui, tokens: &Tokens, source: &ConstraintSource) {
     let card = cards::get(source.kind);
+    let editor_colors = EditorTokens::of(ui.ctx());
+    let code = |ui: &mut Ui, text| {
+        ui.add(
+            egui::Label::new(syntax::layout(
+                text,
+                ui.style(),
+                &editor_colors,
+                tokens.text.default,
+            ))
+            .wrap(),
+        );
+    };
     ui.set_width(width(ui.ctx()));
     ui.spacing_mut().item_spacing.y = 7.0;
 
@@ -44,28 +58,17 @@ pub(super) fn show(ui: &mut Ui, tokens: &Tokens, source: &ConstraintSource) {
                 (false, true) => "Soft constraint",
                 (false, false) => "Hard constraint",
             };
-            ui.horizontal(|ui| {
-                ui.weak(status);
-                ui.label(
-                    RichText::new(format!("{:02}:", source.statement.line + 1))
-                        .monospace()
-                        .color(tokens.text.muted),
-                );
-            });
+            ui.weak(status);
         });
     });
     ui.add(egui::Label::new(card.description).wrap());
     inset(tokens).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.add(egui::Label::new(RichText::new(card.syntax).monospace()).wrap());
+        code(ui, card.syntax);
     });
     ui.horizontal_wrapped(|ui| {
         ui.strong("Example");
-        ui.label(
-            RichText::new(card.example)
-                .monospace()
-                .color(tokens.accent.default),
-        );
+        code(ui, card.example);
     });
     sketch::show(ui, tokens, source.kind);
 }

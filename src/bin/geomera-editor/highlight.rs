@@ -195,31 +195,35 @@ impl Highlighter for SketchHighlighter {
 }
 
 fn highlight_line(line: &str, entities: &EntityNames) -> Runs {
-    let runs: SmallVec<[Run; 16]> =
-        geomera::source_highlights_with_entity_kinds(line, |name| entities.get(name).copied())
-            .map(|span| {
-                let (bytes, kind) = match span {
-                    SourceHighlight::Keyword(bytes) => (bytes, Kind::Keyword),
-                    SourceHighlight::XAxis(bytes) => (bytes, X_AXIS_KIND),
-                    SourceHighlight::YAxis(bytes) => (bytes, Y_AXIS_KIND),
-                    SourceHighlight::Comment(bytes) => (bytes, Kind::Comment),
-                    SourceHighlight::Declaration(bytes) => (bytes, Kind::Type),
-                    SourceHighlight::Point(bytes) => (bytes, Kind::Constant),
-                    SourceHighlight::Number(bytes) => (bytes, Kind::Number),
-                    SourceHighlight::Property(bytes) => {
-                        let kind = match &line[bytes.clone()] {
-                            "x" => X_AXIS_KIND,
-                            "y" => Y_AXIS_KIND,
-                            _ => Kind::Function,
-                        };
-                        (bytes, kind)
-                    }
-                    SourceHighlight::Operator(bytes) => (bytes, Kind::Operator),
-                };
-                Run { bytes, kind }
-            })
-            .collect();
+    let runs: SmallVec<[Run; 16]> = source_runs(line, |name| entities.get(name).copied()).collect();
     Arc::from(runs.as_slice())
+}
+
+pub(super) fn source_runs<'a>(
+    line: &'a str,
+    entity: impl Fn(&str) -> Option<SourceEntityKind> + 'a,
+) -> impl Iterator<Item = Run> {
+    geomera::source_highlights_with_entity_kinds(line, entity).map(move |span| {
+        let (bytes, kind) = match span {
+            SourceHighlight::Keyword(bytes) => (bytes, Kind::Keyword),
+            SourceHighlight::XAxis(bytes) => (bytes, X_AXIS_KIND),
+            SourceHighlight::YAxis(bytes) => (bytes, Y_AXIS_KIND),
+            SourceHighlight::Comment(bytes) => (bytes, Kind::Comment),
+            SourceHighlight::Declaration(bytes) => (bytes, Kind::Type),
+            SourceHighlight::Point(bytes) => (bytes, Kind::Constant),
+            SourceHighlight::Number(bytes) => (bytes, Kind::Number),
+            SourceHighlight::Property(bytes) => {
+                let kind = match &line[bytes.clone()] {
+                    "x" => X_AXIS_KIND,
+                    "y" => Y_AXIS_KIND,
+                    _ => Kind::Function,
+                };
+                (bytes, kind)
+            }
+            SourceHighlight::Operator(bytes) => (bytes, Kind::Operator),
+        };
+        Run { bytes, kind }
+    })
 }
 
 #[cfg(test)]

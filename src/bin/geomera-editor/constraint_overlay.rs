@@ -347,7 +347,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn marker_tooltip_shows_a_zero_padded_row_and_constraint_name() {
+    fn marker_tooltip_shows_constraint_help_without_the_source_row() {
         let (_, map) = geomera::parse_with_source_map(
             "sketch example\n    point A\n    constrain\n        A = origin\n",
         )
@@ -387,7 +387,6 @@ mod tests {
             })
             .collect();
         for expected in [
-            "04:",
             "Fixed geometry",
             "Hard constraint",
             "Example",
@@ -397,6 +396,7 @@ mod tests {
         ] {
             assert!(text.contains(&expected), "{text:?}");
         }
+        assert!(!text.contains(&"04:"), "{text:?}");
         assert!(
             text.iter()
                 .any(|text| text.contains("<point-ref> = origin"))

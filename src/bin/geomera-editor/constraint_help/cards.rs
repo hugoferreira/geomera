@@ -1,17 +1,17 @@
 use super::Card;
 use geomera::ConstraintKind as Kind;
 
-// Brackets mark optional syntax. A vertical bar separates alternatives.
+// Angle brackets identify replaceable operands in syntax templates.
 pub(super) fn get(kind: Kind) -> Card {
     let (description, syntax, example) = match kind {
         Kind::Fixed => (
             "Fix a point's position or the defining geometry of a line, circle or arc.",
-            "<point-ref> = origin | (x, y)\n<line> = (x, y) -- (u, v)\n<circle> = (x, y) radius <value>\n<arc> = (x, y) -- (u, v) around (cx, cy)",
+            "<point-ref> = origin\n<point-ref> = (x, y)\n<line> = (x, y) -- (u, v)\n<circle> = (x, y) radius <value>\n<arc> = (x, y) -- (u, v) around (cx, cy)",
             "A = origin",
         ),
         Kind::Rigid => (
             "Keep the reference shape's distances and handedness. The group can move and rotate as one shape.",
-            "rigid\n    <point-ref> = (x, y)\n    <circle>.(radius | diameter) = <value>",
+            "rigid\n    <point-ref> = (x, y)\n    <circle>.radius = <value>\n    <circle>.diameter = <value>",
             "rigid\n    A = (0, 0)\n    B = (4, 0)",
         ),
         Kind::Coincident => (
@@ -25,8 +25,8 @@ pub(super) fn get(kind: Kind) -> Card {
             "M = midpoint(A, B)",
         ),
         Kind::Incidence => (
-            "Place a point on a bounded path or sketch axis. Use .support to extend a bounded path, or at to select a spline parameter.",
-            "on <point-ref> <path[.support] | X | Y>\non <point-ref> supporting <path>\non <point-ref> <spline[.support]> at <parameter>\n[construction] point <name> = intersection(<locus>, <locus>)\n<point-ref> = <ellipse-or-hyperbola>.(focus1 | focus2)",
+            "Place a point on a path or axis, at an intersection, or at an ellipse or hyperbola focus. Use .support to extend a path. Use at to select a spline parameter. An intersection can be a construction point.",
+            "on <point> <path or axis>\non <point> <spline> at <parameter>\npoint P = intersection(AB, Cap.support)\nP = Rim.focus1\nQ = Rim.focus2",
             "on P AB",
         ),
         Kind::Along => (
@@ -45,8 +45,8 @@ pub(super) fn get(kind: Kind) -> Card {
             "continue CD AB",
         ),
         Kind::Extended => (
-            "Place a new point on a line or arc's continuation, at a named point or the first forward hit on a bounded path.",
-            "[construction] point <name> = extended(<line | arc>, <point | bounded-path>)",
+            "Follow a line or arc past its end to a named point or the first hit on a bounded path. You can declare the new point with construction point.",
+            "point <name> = extended(<guide>, <target>)",
             "point Hit = extended(AB, CD)",
         ),
         Kind::Horizontal => (
@@ -81,37 +81,37 @@ pub(super) fn get(kind: Kind) -> Card {
         ),
         Kind::Symmetric => (
             "Reflect two points, two lines or two arcs about a line, or rotate them a half turn around a point. Reversed swaps the second line or arc's endpoints.",
-            "symmetric <a> <b> about <line | X | Y> [reversed]\nsymmetric <a> <b> around <point-ref> [reversed]",
+            "symmetric <a> <b> about <line or axis>\nsymmetric <a> <b> around <point>",
             "symmetric A B about Y",
         ),
         Kind::Length => (
-            "Set or bound the length along a segment or arc. The target can be a length expression or a scaled and offset measurement.",
-            "length <segment | arc> <op> <target>\n<op> = = | >= | <=\n<target> = <length> | [<factor>*]<measure>[±<offset>]",
+            "Set the length of a segment or arc, or give it a minimum or maximum. A target can be a value, an expression, or a scaled measurement with an offset.",
+            "length <path> = <value>\nlength <path> >= <minimum>\nlength <path> <= <maximum>\nlength AB = 2 * length CD + 5",
             "length AB = 8",
         ),
         Kind::Distance => (
-            "Drive a point span, signed offset or signed projection. For a directed line, its left side is positive. Left and right keep a point on the chosen side.",
-            "distance <point-ref> [<point-ref | line | X | Y>] <op> <target>\ndistance <point-ref> <point-ref> along <line | X | Y> <op> <target>\n(left | right) <point-ref> of <line | X | Y>\n<op> = = | >= | <=\n<target> = <length> | [<factor>*]<measure>[±<offset>]",
+            "Measure from the origin, between two points, from a line, or along a direction. A line’s left side is positive. Set a target with = or bound it with >= or <=. You can use an expression or another measurement.",
+            "distance A = 8\ndistance A B = 8\ndistance P AB = -5\ndistance A B along X = 8\nleft P of AB\nright P of AB",
             "distance A B = 8",
         ),
         Kind::Radius => (
-            "Drive a circle or arc radius, or a conic's size property. Set a value, compare with another measurement or apply a bound.",
-            "<round>.radius <op> <target>\n<ellipse>.(major | minor) <op> <target>\n<parabola>.focal <op> <target>\n<hyperbola>.(transverse | conjugate) <op> <target>\n<op> = = | >= | <=\n<target> = <length> | [<factor>*]<measure>[±<offset>]",
+            "Set a circle or arc radius, or a conic’s size property. Use = to set a target, >= for a minimum, or <= for a maximum. The target can be an expression or another measurement.",
+            "H.radius = 2\nBore.major = 6\nBore.minor = 4\nReflector.focal = 3\nRim.transverse = 6\nRim.conjugate = 4",
             "H.radius = 2",
         ),
         Kind::Diameter => (
-            "Drive the diameter of a circle or arc. Set a value, compare with another measurement or apply a bound.",
-            "<circle | arc>.diameter <op> <target>\n<op> = = | >= | <=\n<target> = <length> | [<factor>*]<measure>[±<offset>]",
+            "Set or bound the diameter of a circle or arc. The target can be a value, an expression, or another measurement.",
+            "<circle or arc>.diameter = <value>\n<circle or arc>.diameter >= <minimum>\n<circle or arc>.diameter <= <maximum>",
             "H.diameter = 4",
         ),
         Kind::Angle => (
-            "Set or bound a directed turn. Positive angles turn clockwise. One direction is measured from positive X. At a contact, use each path's tangent.",
-            "angle [<from>] <to> = <angle> | angle [<from>] <to>\nangle <path> <path> at <point-ref> = <angle> | angle [<from>] <to>\nangle [<from>] <to> <bound> <angle>\nangle <path> <path> at <point-ref> <bound> <angle>\n<bound> = >= | <=",
+            "Measure a clockwise turn from positive X, between two directions, or between tangents at a contact. Use = for degrees or a matching angle, or >= and <= for degree limits.",
+            "angle AB = 30\nangle AB CD = 30\nangle AB Cap at P = 90\nangle AB CD = angle EF\nangle AB CD >= 15",
             "angle AB = 30",
         ),
         Kind::Sweep => (
             "Set the signed sweep of a circular arc or trimmed ellipse. Positive values turn clockwise. Circular arcs also accept bounds.",
-            "<arc | trimmed-ellipse>.sweep = <angle>\n<arc>.sweep >= | <= <angle>",
+            "<arc or trimmed ellipse>.sweep = <angle>\n<arc>.sweep >= <minimum>\n<arc>.sweep <= <maximum>",
             "Cap.sweep = -90",
         ),
         Kind::Snap => (
@@ -120,23 +120,23 @@ pub(super) fn get(kind: Kind) -> Card {
             "snap P",
         ),
         Kind::Gap => (
-            "Drive signed clearance. Lines become parallel, line-to-round clearance is measured from the supporting line, and round pairs use external or internal clearance. A line and round curve can appear in either order. Use .support on an arc to measure against its full circle.",
-            "gap <line> <line> <comparison>\ngap <line> <round> [left | right] <comparison>\ngap <round> <round> (external | internal) <comparison>\n<comparison> = = <length> | (>= | <=) <target>\n<target> = <length> | [<factor>*]<measure>[±<offset>]",
+            "Set signed clearance between parallel lines or round paths. A line and a round path can appear in either order, with an optional left or right qualifier. Use .support for an arc’s full circle. Bounds can use an expression or another measurement.",
+            "gap AB CD = 3\ngap AB H right = 3\ngap H J external = 3\ngap H J internal = 3\ngap AB H >= 1\ngap AB H <= 5",
             "gap AB H = 1",
         ),
         Kind::Tangent => (
-            "Make two paths touch with a common tangent. A line and round curve can appear in either order. Use .support to extend a bounded operand. With a conic or spline, name the contact point.",
-            "tangent <line[.support]> <round> [left | right] [at <point-ref>]\ntangent <round> <round> (external | internal) [at <point-ref>]\ntangent <conic-or-spline> <path> at <point-ref>",
+            "Make two paths touch with a common tangent. A line and round path can appear in either order, with an optional left or right qualifier. Use .support to extend a path. A conic or spline needs a contact point.",
+            "tangent AB H\ntangent AB.support H left at P\ntangent Cap H external\ntangent Cap H internal at P\ntangent Rim AB at P",
             "tangent AB H",
         ),
         Kind::Continuity => (
             "Join the first spline's end to the second's start. Choose matching tangent directions, derivatives or signed curvature.",
-            "smooth <first-spline> <next-spline> tangent | derivative | curvature",
+            "smooth First Next tangent\nsmooth First Next derivative\nsmooth First Next curvature",
             "smooth First Next tangent",
         ),
         Kind::Refraction => (
-            "Join two directed rays at a straight interface. The ratio is the outgoing refractive index divided by the incoming index.",
-            "refract <incoming> <outgoing> at <point-ref> across <line[.support]> ratio <value>",
+            "Join two directed rays at a straight interface. The ratio is the outgoing refractive index divided by the incoming index. Use .support to allow contact beyond the interface's endpoints.",
+            "refract <in> <out> at <hit> across <line> ratio <n>",
             "refract AB CD at B across EF ratio 2",
         ),
     };
