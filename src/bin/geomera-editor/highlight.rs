@@ -212,7 +212,9 @@ pub(super) fn source_runs<'a>(
             SourceHighlight::Declaration(bytes) | SourceHighlight::Path(bytes) => {
                 (bytes, Kind::Type)
             }
-            SourceHighlight::Point(bytes) => (bytes, Kind::Constant),
+            SourceHighlight::Point(bytes) | SourceHighlight::PointDeclaration(bytes) => {
+                (bytes, Kind::Constant)
+            }
             SourceHighlight::Number(bytes) => (bytes, Kind::Number),
             SourceHighlight::Property(bytes) => {
                 let kind = match &line[bytes.clone()] {

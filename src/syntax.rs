@@ -634,6 +634,9 @@ pub enum SourceHighlight {
     Declaration(Range<usize>),
     /// A use of a declared path name, including the name before a property suffix.
     Path(Range<usize>),
+    /// A point name at its declaration.
+    PointDeclaration(Range<usize>),
+    /// A use of a declared point name or the built-in origin.
     Point(Range<usize>),
     Number(Range<usize>),
     Property(Range<usize>),
@@ -925,7 +928,7 @@ pub fn source_highlights_with_entity_kinds<'a>(
                 && (index == head + 1 || declares_many && index > head)
                 && !matches!(token, Token::Punct(_))
             {
-                Some(SourceHighlight::Point(bytes))
+                Some(SourceHighlight::PointDeclaration(bytes))
             } else if (declares_many && index > head || declares_one && index == head + 1)
                 && !matches!(token, Token::Punct(_))
             {
@@ -1436,6 +1439,27 @@ mod tests {
                 source_highlights_with_entity_kinds(line, entity_kind).collect::<Vec<_>>(),
                 expected,
             );
+        }
+    }
+
+    #[test]
+    fn highlights_point_references_separately_from_declarations() {
+        use SourceHighlight::{Point, PointDeclaration};
+
+        let entity_kind = |name: &str| matches!(name, "A" | "B").then_some(SourceEntityKind::Point);
+        for (line, expected) in [
+            (
+                "point A, B",
+                vec![PointDeclaration(6..7), PointDeclaration(9..10)],
+            ),
+            ("point A = intersection(X, Y)", vec![PointDeclaration(6..7)]),
+            ("A.x = 2", vec![Point(0..1)]),
+            ("A = origin", vec![Point(0..1), Point(4..10)]),
+        ] {
+            let points: Vec<_> = source_highlights_with_entity_kinds(line, entity_kind)
+                .filter(|span| matches!(span, Point(_) | PointDeclaration(_)))
+                .collect();
+            assert_eq!(points, expected, "{line}");
         }
     }
 
