@@ -630,8 +630,10 @@ pub enum SourceHighlight {
     Keyword(Range<usize>),
     XAxis(Range<usize>),
     YAxis(Range<usize>),
-    /// A path, parameter, reference, or sketch name at its declaration.
+    /// A parameter, reference, or sketch name at its declaration.
     Declaration(Range<usize>),
+    /// A path name at its declaration.
+    PathDeclaration(Range<usize>),
     /// A use of a declared path name, including the name before a property suffix.
     Path(Range<usize>),
     /// A point name at its declaration.
@@ -814,6 +816,13 @@ impl SourceEntityKind {
             Self::Path => SourceHighlight::Path(bytes),
         }
     }
+
+    fn declaration_highlight(self, bytes: Range<usize>) -> SourceHighlight {
+        match self {
+            Self::Point => SourceHighlight::PointDeclaration(bytes),
+            Self::Path => SourceHighlight::PathDeclaration(bytes),
+        }
+    }
 }
 
 /// Names and kinds of entities declared on a source line.
@@ -881,6 +890,48 @@ pub fn source_highlights_with_entities<'a>(
     })
 }
 
+#[derive(Clone, Copy)]
+enum DeclarationKind {
+    Sketch,
+    Binding,
+    Entity(SourceEntityKind),
+}
+
+impl DeclarationKind {
+    fn highlight(self, bytes: Range<usize>) -> SourceHighlight {
+        match self {
+            Self::Sketch | Self::Binding => SourceHighlight::Declaration(bytes),
+            Self::Entity(kind) => kind.declaration_highlight(bytes),
+        }
+    }
+}
+
+fn declaration_names(parts: &[Token<'_>]) -> Option<(DeclarationKind, Range<usize>)> {
+    use Keyword as K;
+    use Token::{Punct, Word};
+
+    let head = usize::from(matches!(parts.first(), Some(Word(K::Construction))));
+    let first_name = head + 1;
+    if parts.get(first_name) == Some(&Punct(Symbol::Equal)) {
+        return None;
+    }
+    let Word(keyword) = *parts.get(head)? else {
+        return None;
+    };
+    let kind = match keyword {
+        K::Sketch => DeclarationKind::Sketch,
+        K::Param | K::Reference => DeclarationKind::Binding,
+        entity => DeclarationKind::Entity(SourceEntityKind::declared_by(entity)?),
+    };
+    let is_list = match keyword {
+        K::Point => parts.get(first_name + 1) != Some(&Punct(Symbol::Equal)),
+        K::Circle => true,
+        _ => false,
+    };
+    let end = if is_list { parts.len() } else { first_name + 1 };
+    Some((kind, first_name..end))
+}
+
 /// Highlight source with a lookup of the kind of each declared entity name.
 pub fn source_highlights_with_entity_kinds<'a>(
     line: &'a str,
@@ -892,68 +943,52 @@ pub fn source_highlights_with_entity_kinds<'a>(
         .map_or((line, None), |(code, _)| (code, Some(code.len())));
     let (parts, spans) = line_tokens(code);
     let keywords = keyword_indices(&parts);
-    let head = usize::from(
-        matches!(parts.first(), Some(Token::Word(K::Construction)))
-            && !matches!(parts.get(1), Some(Token::Punct(Symbol::Equal))),
-    );
-    let declaration = parts
-        .get(head)
-        .copied()
-        .filter(|_| parts.get(head + 1) != Some(&Token::Punct(Symbol::Equal)));
-    let declares_sketch = declaration == Some(Token::Word(K::Sketch));
-    let declares_points = declaration == Some(Token::Word(K::Point));
-    let derived_point =
-        declares_points && parts.get(head + 2) == Some(&Token::Punct(Symbol::Equal));
-    let declares_many =
-        declares_points && !derived_point || declaration == Some(Token::Word(K::Circle));
-    let declares_one = matches!(declaration, Some(Token::Word(keyword)) if
-        matches!(keyword, K::Sketch | K::Param | K::Reference)
-            || SourceEntityKind::declared_by(keyword) == Some(SourceEntityKind::Path));
+    let declaration = declaration_names(&parts);
     parts
         .into_iter()
         .zip(spans)
         .enumerate()
         .flat_map(move |(index, (token, bytes))| {
             let spelling = token.text();
+            let declared_name = declaration
+                .as_ref()
+                .filter(|(_, names)| names.contains(&index))
+                .map(|(kind, _)| *kind);
             let mut receiver = None;
-            let highlight = if token == Token::Word(K::XAxis) {
-                Some(SourceHighlight::XAxis(bytes))
-            } else if token == Token::Word(K::YAxis) {
-                Some(SourceHighlight::YAxis(bytes))
-            } else if token == Token::Word(K::Origin) && !(declares_sketch && index == head + 1) {
-                Some(SourceHighlight::Point(bytes))
-            } else if keywords.contains(&index) {
-                Some(SourceHighlight::Keyword(bytes))
-            } else if declares_points
-                && (index == head + 1 || declares_many && index > head)
-                && !matches!(token, Token::Punct(_))
-            {
-                Some(SourceHighlight::PointDeclaration(bytes))
-            } else if (declares_many && index > head || declares_one && index == head + 1)
-                && !matches!(token, Token::Punct(_))
-            {
-                Some(SourceHighlight::Declaration(bytes))
-            } else if matches!(token, Token::Punct(_)) {
-                Some(SourceHighlight::Operator(bytes))
-            } else if matches!(
-                spelling.as_bytes().first(),
-                Some(b'0'..=b'9' | b'.' | b'+' | b'-')
-            ) && spelling.parse::<f64>().is_ok_and(f64::is_finite)
-            {
-                Some(SourceHighlight::Number(bytes))
-            } else if let Some((name, property)) = Property::split(spelling) {
-                let name_end = bytes.start + name.len();
-                let kind = if matches!(property, Property::X | Property::Y)
-                    && name == K::Origin.spelling()
+            let highlight = match (token, declared_name) {
+                (Token::Word(K::XAxis), _) => Some(SourceHighlight::XAxis(bytes)),
+                (Token::Word(K::YAxis), _) => Some(SourceHighlight::YAxis(bytes)),
+                (Token::Word(K::Origin), kind)
+                    if !matches!(kind, Some(DeclarationKind::Sketch)) =>
                 {
-                    Some(SourceEntityKind::Point)
-                } else {
-                    entity_kind(name)
-                };
-                receiver = kind.map(|kind| kind.reference_highlight(bytes.start..name_end));
-                Some(SourceHighlight::Property(name_end + 1..bytes.end))
-            } else {
-                entity_kind(spelling).map(|kind| kind.reference_highlight(bytes))
+                    Some(SourceHighlight::Point(bytes))
+                }
+                _ if keywords.contains(&index) => Some(SourceHighlight::Keyword(bytes)),
+                (Token::Punct(_), _) => Some(SourceHighlight::Operator(bytes)),
+                (_, Some(kind)) => Some(kind.highlight(bytes)),
+                _ if matches!(
+                    spelling.as_bytes().first(),
+                    Some(b'0'..=b'9' | b'.' | b'+' | b'-')
+                ) && spelling.parse::<f64>().is_ok_and(f64::is_finite) =>
+                {
+                    Some(SourceHighlight::Number(bytes))
+                }
+                _ => {
+                    if let Some((name, property)) = Property::split(spelling) {
+                        let name_end = bytes.start + name.len();
+                        let kind = if matches!(property, Property::X | Property::Y)
+                            && name == K::Origin.spelling()
+                        {
+                            Some(SourceEntityKind::Point)
+                        } else {
+                            entity_kind(name)
+                        };
+                        receiver = kind.map(|kind| kind.reference_highlight(bytes.start..name_end));
+                        Some(SourceHighlight::Property(name_end + 1..bytes.end))
+                    } else {
+                        entity_kind(spelling).map(|kind| kind.reference_highlight(bytes))
+                    }
+                }
             };
             receiver.into_iter().chain(highlight)
         })
@@ -1301,7 +1336,7 @@ mod tests {
         let line = "ellipse Bore = axes axes from to";
         let selected: Vec<_> = source_highlights(line)
             .filter_map(|item| match item {
-                SourceHighlight::Keyword(span) | SourceHighlight::Declaration(span) => {
+                SourceHighlight::Keyword(span) | SourceHighlight::PathDeclaration(span) => {
                     Some(&line[span])
                 }
                 _ => None,
@@ -1387,7 +1422,7 @@ mod tests {
         let declaration = "    circle radius, Hole";
         let names: Vec<_> = source_highlights(declaration)
             .filter_map(|span| match span {
-                SourceHighlight::Declaration(bytes) => Some(&declaration[bytes]),
+                SourceHighlight::PathDeclaration(bytes) => Some(&declaration[bytes]),
                 _ => None,
             })
             .collect();
@@ -1424,11 +1459,20 @@ mod tests {
 
     #[test]
     fn highlights_path_references_separately_from_declarations() {
-        use SourceHighlight::{Declaration, Keyword, Operator, Path, Property};
+        use SourceHighlight::{Keyword, Operator, Path, PathDeclaration, Property};
 
         let entity_kind = |name: &str| (name == "H").then_some(SourceEntityKind::Path);
         for (line, expected) in [
-            ("circle H", vec![Keyword(0..6), Declaration(7..8)]),
+            ("circle H", vec![Keyword(0..6), PathDeclaration(7..8)]),
+            (
+                "circle H, G",
+                vec![
+                    Keyword(0..6),
+                    PathDeclaration(7..8),
+                    Operator(8..9),
+                    PathDeclaration(10..11),
+                ],
+            ),
             ("on P H", vec![Keyword(0..2), Path(5..6)]),
             (
                 "H.center = A",
@@ -1439,6 +1483,23 @@ mod tests {
                 source_highlights_with_entity_kinds(line, entity_kind).collect::<Vec<_>>(),
                 expected,
             );
+        }
+    }
+
+    #[test]
+    fn sketch_parameter_and_reference_names_are_declarations() {
+        for (line, name) in [
+            ("sketch sample", "sample"),
+            ("param span = 20", "span"),
+            ("reference perimeter = length AB", "perimeter"),
+        ] {
+            let names: Vec<_> = source_highlights(line)
+                .filter_map(|span| match span {
+                    SourceHighlight::Declaration(bytes) => Some(&line[bytes]),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(names, [name]);
         }
     }
 
