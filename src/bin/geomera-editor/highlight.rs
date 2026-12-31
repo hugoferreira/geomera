@@ -22,8 +22,8 @@ pub(super) struct SketchHighlighter {
     recent: Generation,
     previous: Generation,
     rows: Box<[Option<CachedLine>]>,
-    declarations: Vec<(usize, Arc<str>)>,
-    point_names: HashSet<Arc<str>>,
+    declarations: Vec<(usize, Arc<str>, Kind)>,
+    entity_names: HashMap<Arc<str>, Kind>,
     first_edited: Option<usize>,
 }
 
@@ -34,41 +34,49 @@ impl Default for SketchHighlighter {
             previous: Generation::default(),
             rows: vec![None; ROW_SLOTS].into_boxed_slice(),
             declarations: Vec::new(),
-            point_names: HashSet::new(),
+            entity_names: HashMap::new(),
             first_edited: Some(0),
         }
     }
 }
 
 impl SketchHighlighter {
-    fn update_point_names(&mut self, buffer: &Buffer) {
+    fn update_entity_names(&mut self, buffer: &Buffer) {
         let Some(first) = self.first_edited.take() else {
             return;
         };
         let old_len = self.declarations.len();
-        let retained = self.declarations.partition_point(|(row, _)| *row < first);
+        let retained = self
+            .declarations
+            .partition_point(|(row, _, _)| *row < first);
         self.declarations.truncate(retained);
         for (row, line) in buffer.lines().iter().enumerate().skip(first) {
-            for name in geomera::source_point_names(line) {
+            let points = geomera::source_point_names(line).map(|name| (name, Kind::Constant));
+            let curves = geomera::source_curve_names(line).map(|name| (name, Kind::Type));
+            for (name, kind) in points.chain(curves) {
                 let name = self
-                    .point_names
-                    .get(name)
-                    .cloned()
-                    .unwrap_or_else(|| Arc::from(name));
-                self.declarations.push((row, name));
+                    .entity_names
+                    .get_key_value(name)
+                    .map_or_else(|| Arc::from(name), |(name, _)| Arc::clone(name));
+                self.declarations.push((row, name, kind));
             }
         }
         if retained == old_len && retained == self.declarations.len() {
             return;
         }
-        let points: HashSet<_> = self
-            .declarations
-            .iter()
-            .map(|(_, name)| Arc::clone(name))
-            .collect();
-        if points != self.point_names {
-            let changed: HashSet<_> = points
-                .symmetric_difference(&self.point_names)
+        let mut names = HashMap::new();
+        for (_, name, kind) in &self.declarations {
+            // During edits a name may temporarily refer to both kinds of entity.
+            let entry = names.entry(Arc::clone(name)).or_insert(*kind);
+            if *kind == Kind::Constant {
+                *entry = *kind;
+            }
+        }
+        if names != self.entity_names {
+            let changed: HashSet<_> = names
+                .keys()
+                .chain(self.entity_names.keys())
+                .filter(|name| names.get(*name) != self.entity_names.get(*name))
                 .map(AsRef::as_ref)
                 .collect();
             let affected = |line: &str| {
@@ -90,7 +98,7 @@ impl SketchHighlighter {
                     *row = None;
                 }
             }
-            self.point_names = points;
+            self.entity_names = names;
         }
     }
 
@@ -110,7 +118,7 @@ impl SketchHighlighter {
             self.rows[slot] = Some((Arc::clone(text), Arc::clone(runs)));
             return Arc::clone(runs);
         }
-        let runs = highlight_line(line, &self.point_names);
+        let runs = highlight_line(line, &self.entity_names);
         if line.len() <= MAX_LINE_BYTES {
             if self.recent.lines.len() == GENERATION_LINES
                 || self.recent.text_bytes + line.len() > GENERATION_TEXT_BYTES
@@ -146,47 +154,50 @@ impl Highlighter for SketchHighlighter {
     }
 
     fn highlight(&mut self, buffer: &Buffer, lines: Range<usize>, _: usize) -> Vec<Option<Runs>> {
-        self.update_point_names(buffer);
+        self.update_entity_names(buffer);
         lines
             .map(|index| Some(self.runs(index, buffer.line(index))))
             .collect()
     }
 }
 
-fn highlight_line(line: &str, points: &HashSet<Arc<str>>) -> Runs {
-    let runs: SmallVec<[Run; 16]> =
-        geomera::source_highlights_with_points(line, |name| points.contains(name))
-            .map(|span| match span {
-                geomera::SourceHighlight::Keyword(bytes) => Run {
-                    bytes,
-                    kind: Kind::Keyword,
-                },
-                geomera::SourceHighlight::Comment(bytes) => Run {
-                    bytes,
-                    kind: Kind::Comment,
-                },
-                geomera::SourceHighlight::Declaration(bytes) => Run {
-                    bytes,
-                    kind: Kind::Type,
-                },
-                geomera::SourceHighlight::Point(bytes) => Run {
-                    bytes,
-                    kind: Kind::Constant,
-                },
-                geomera::SourceHighlight::Number(bytes) => Run {
-                    bytes,
-                    kind: Kind::Number,
-                },
-                geomera::SourceHighlight::Property(bytes) => Run {
-                    bytes,
-                    kind: Kind::Function,
-                },
-                geomera::SourceHighlight::Operator(bytes) => Run {
-                    bytes,
-                    kind: Kind::Operator,
-                },
-            })
-            .collect();
+fn highlight_line(line: &str, entities: &HashMap<Arc<str>, Kind>) -> Runs {
+    let runs: SmallVec<[Run; 16]> = geomera::source_highlights_with_entities(
+        line,
+        |name| entities.get(name) == Some(&Kind::Constant),
+        |name| entities.get(name) == Some(&Kind::Type),
+    )
+    .map(|span| match span {
+        geomera::SourceHighlight::Keyword(bytes) => Run {
+            bytes,
+            kind: Kind::Keyword,
+        },
+        geomera::SourceHighlight::Comment(bytes) => Run {
+            bytes,
+            kind: Kind::Comment,
+        },
+        geomera::SourceHighlight::Declaration(bytes) => Run {
+            bytes,
+            kind: Kind::Type,
+        },
+        geomera::SourceHighlight::Point(bytes) => Run {
+            bytes,
+            kind: Kind::Constant,
+        },
+        geomera::SourceHighlight::Number(bytes) => Run {
+            bytes,
+            kind: Kind::Number,
+        },
+        geomera::SourceHighlight::Property(bytes) => Run {
+            bytes,
+            kind: Kind::Function,
+        },
+        geomera::SourceHighlight::Operator(bytes) => Run {
+            bytes,
+            kind: Kind::Operator,
+        },
+    })
+    .collect();
     Arc::from(runs.as_slice())
 }
 
@@ -227,7 +238,49 @@ mod tests {
             colors.kind(Kind::Constant),
             Color32::from_rgb(0xe5, 0xc0, 0x7b)
         );
-        assert_ne!(colors.kind(Kind::Type), colors.kind(Kind::Constant));
+        assert_eq!(
+            colors.kind(Kind::Keyword),
+            Color32::from_rgb(0x61, 0xaf, 0xef)
+        );
+        assert_eq!(colors.kind(Kind::Type), Color32::from_rgb(0xc9, 0xa0, 0xdc));
+        assert_eq!(
+            colors.kind(Kind::Number),
+            Color32::from_rgb(0x73, 0xc7, 0xb8)
+        );
+    }
+
+    #[test]
+    fn curve_references_match_declarations_and_recolour_after_edits() {
+        let mut highlighter = SketchHighlighter::default();
+        let mut buffer = Buffer::from_text(
+            "    line AB = A -- B\n    constrain\n        H.center = A\n        length AB = 80\n    circle G, H",
+        );
+        let before = highlighter.highlight(&buffer, 0..5, 500);
+        let tokens = |row: &Option<Runs>, line: &str, kind| {
+            row.as_ref()
+                .unwrap()
+                .iter()
+                .filter(|run| run.kind == kind)
+                .map(|run| line[run.bytes.clone()].to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(tokens(&before[0], buffer.line(0), Kind::Type), ["AB"]);
+        assert_eq!(tokens(&before[2], buffer.line(2), Kind::Type), ["H"]);
+        assert_eq!(
+            tokens(&before[2], buffer.line(2), Kind::Function),
+            ["center"]
+        );
+        assert_eq!(tokens(&before[3], buffer.line(3), Kind::Type), ["AB"]);
+        assert_eq!(tokens(&before[4], buffer.line(4), Kind::Type), ["G", "H"]);
+
+        buffer.apply(&Change::new(Pos::new(4, 14), Pos::new(4, 15), "I"));
+        highlighter.edited(4);
+        let after = highlighter.highlight(&buffer, 0..5, 500);
+        assert!(tokens(&after[2], buffer.line(2), Kind::Type).is_empty());
+        assert!(Arc::ptr_eq(
+            before[3].as_ref().unwrap(),
+            after[3].as_ref().unwrap()
+        ));
     }
 
     #[test]

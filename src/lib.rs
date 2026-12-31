@@ -42,8 +42,9 @@ pub use source_map::{
     PointPositionSource, PointPositionTarget, SourceEntity, SourceMap, SourceSpan,
 };
 pub use syntax::{
-    SourceHighlight, SourceKeywordHelp, source_highlights, source_highlights_with_points,
-    source_keyword_help, source_keywords, source_point_names, source_properties,
+    SourceHighlight, SourceKeywordHelp, source_curve_names, source_highlights,
+    source_highlights_with_entities, source_highlights_with_points, source_keyword_help,
+    source_keywords, source_point_names, source_properties,
 };
 use topology::hatching::HatchAnnotation;
 pub use topology::hatching::{HatchRegion, hatch_strokes};

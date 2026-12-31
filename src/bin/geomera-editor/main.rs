@@ -71,6 +71,8 @@ struct Editor {
 fn editor_theme() -> ThemeSpec {
     ThemeSpec::new("one-dark-pro")
         .override_token("syntax.constant", "{gold.11}".into())
+        .override_token("syntax.number", "#73c7b8".into())
+        .override_token("syntax.type", "#c9a0dc".into())
         .override_token("editor-frame.rest.fill", "{surface.sunken}".into())
         .override_token("editor.gutter", "{surface.sunken}".into())
         .override_token("editor.line-number", "{gray.8}".into())

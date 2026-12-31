@@ -624,6 +624,7 @@ fn line_tokens(line: &str) -> (LineTokens<'_>, TokenSpans) {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SourceHighlight {
     Keyword(Range<usize>),
+    /// A declaration name or a reference to a declared non-point entity.
     Declaration(Range<usize>),
     Point(Range<usize>),
     Number(Range<usize>),
@@ -771,15 +772,41 @@ pub fn source_highlights(line: &str) -> impl Iterator<Item = SourceHighlight> {
 
 /// Point names declared on a source line, including unfinished intersection declarations.
 pub fn source_point_names(line: &str) -> impl Iterator<Item = &str> {
+    source_entity_names(line, |keyword| keyword == Keyword::Point)
+}
+
+/// Non-point entity names declared on a source line.
+pub fn source_curve_names(line: &str) -> impl Iterator<Item = &str> {
+    source_entity_names(line, is_curve_declaration)
+}
+
+fn is_curve_declaration(keyword: Keyword) -> bool {
+    matches!(
+        keyword,
+        Keyword::Line
+            | Keyword::Circle
+            | Keyword::Arc
+            | Keyword::Ellipse
+            | Keyword::Parabola
+            | Keyword::Hyperbola
+            | Keyword::Spline
+    )
+}
+
+fn source_entity_names(
+    line: &str,
+    accepts: impl FnOnce(Keyword) -> bool,
+) -> impl Iterator<Item = &str> {
     use Token::{Punct, Word};
     let mut tokens = tokens(line.split('#').next().unwrap_or_default()).map(|(token, _)| token);
     let head = match tokens.next() {
         Some(Word(Keyword::Construction)) => tokens.next(),
         head => head,
     };
-    let first = (head == Some(Word(Keyword::Point)))
+    let first = matches!(head, Some(Word(keyword)) if accepts(keyword))
         .then(|| tokens.next())
         .flatten();
+    let accepts_list = matches!(head, Some(Word(Keyword::Point | Keyword::Circle)));
     first
         .filter(|token| !matches!(token, Punct(_)))
         .map(|token| token.text())
@@ -787,7 +814,7 @@ pub fn source_point_names(line: &str) -> impl Iterator<Item = &str> {
         .chain(
             std::iter::from_fn(move || {
                 first?;
-                if tokens.next() == Some(Punct(Symbol::Comma)) {
+                if accepts_list && tokens.next() == Some(Punct(Symbol::Comma)) {
                     tokens
                         .next()
                         .filter(|token| !matches!(token, Punct(_)))
@@ -804,6 +831,15 @@ pub fn source_point_names(line: &str) -> impl Iterator<Item = &str> {
 pub fn source_highlights_with_points<'a>(
     line: &'a str,
     is_point: impl Fn(&str) -> bool + 'a,
+) -> impl Iterator<Item = SourceHighlight> + 'a {
+    source_highlights_with_entities(line, is_point, |_| false)
+}
+
+/// Highlight source using the entity names collected from sketch declarations.
+pub fn source_highlights_with_entities<'a>(
+    line: &'a str,
+    is_point: impl Fn(&str) -> bool + 'a,
+    is_curve: impl Fn(&str) -> bool + 'a,
 ) -> impl Iterator<Item = SourceHighlight> + 'a {
     use Keyword as K;
     let (code, comment) = line
@@ -823,27 +859,16 @@ pub fn source_highlights_with_points<'a>(
     let declares_many = declares_points && !derived_point
         || !assignment && operation == Some(Token::Word(K::Circle));
     let declares_one = !assignment
-        && matches!(
-            operation,
-            Some(Token::Word(
-                K::Sketch
-                    | K::Param
-                    | K::Reference
-                    | K::Line
-                    | K::Arc
-                    | K::Ellipse
-                    | K::Parabola
-                    | K::Hyperbola
-                    | K::Spline
-            ))
-        );
+        && matches!(operation, Some(Token::Word(keyword)) if
+            matches!(keyword, K::Sketch | K::Param | K::Reference)
+                || is_curve_declaration(keyword));
     parts
         .into_iter()
         .zip(spans)
         .enumerate()
         .flat_map(move |(index, (token, bytes))| {
             let spelling = token.text();
-            let mut point_receiver = None;
+            let mut receiver = None;
             let highlight = if keywords.contains(&index) {
                 Some(SourceHighlight::Keyword(bytes))
             } else if declares_points
@@ -864,20 +889,23 @@ pub fn source_highlights_with_points<'a>(
             {
                 Some(SourceHighlight::Number(bytes))
             } else if let Some((name, _)) = Property::split(spelling) {
+                let name_bytes = bytes.start..bytes.start + name.len();
                 if is_point(name) {
-                    point_receiver = Some(SourceHighlight::Point(
-                        bytes.start..bytes.start + name.len(),
-                    ));
+                    receiver = Some(SourceHighlight::Point(name_bytes));
+                } else if is_curve(name) {
+                    receiver = Some(SourceHighlight::Declaration(name_bytes));
                 }
                 Some(SourceHighlight::Property(
                     bytes.start + name.len() + 1..bytes.end,
                 ))
             } else if is_point(spelling) {
                 Some(SourceHighlight::Point(bytes))
+            } else if is_curve(spelling) {
+                Some(SourceHighlight::Declaration(bytes))
             } else {
                 None
             };
-            point_receiver.into_iter().chain(highlight)
+            receiver.into_iter().chain(highlight)
         })
         .chain(comment.map(|start| SourceHighlight::Comment(start..line.len())))
 }
