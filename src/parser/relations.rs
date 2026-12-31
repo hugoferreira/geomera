@@ -1,6 +1,6 @@
 //! Resolve constraint operands and lower source forms into the typed IR.
 use super::parameters::{self, QuantityKind};
-use super::{Entity, syntax};
+use super::{Entity, midpoint_call, syntax};
 use crate::curve_geometry::CurveDefinition;
 use crate::dimensions::AngularMeasure;
 use crate::syntax::{
@@ -1023,29 +1023,20 @@ impl OperandReader<'_> {
             [Word(K::Perpendicular), a, b] => {
                 return Ok(Relation::Perpendicular(line(a)?, line(b)?));
             }
-            [
-                target,
-                Punct(S::Equal),
-                Word(K::Midpoint),
-                Punct(S::Open),
-                a,
-                Punct(S::Comma),
-                b,
-                Punct(S::Close),
-            ] => match (p(target)?, p(a)?, p(b)?) {
-                (PointRef::Center(circle), PointRef::Point(a), PointRef::Point(b)) => {
-                    return Ok(Relation::Midpoint(circle, a, b));
+            [target, Punct(S::Equal), rhs @ ..] if let Some(arguments) = midpoint_call(rhs) => {
+                match arguments {
+                    [a, Punct(S::Comma), b, Punct(S::Close)] => match (p(target)?, p(a)?, p(b)?) {
+                        (PointRef::Center(circle), PointRef::Point(a), PointRef::Point(b)) => {
+                            return Ok(Relation::Midpoint(circle, a, b));
+                        }
+                        (target, a, b) => Planar::Midpoint(target, a, b),
+                    },
+                    [arc, Punct(S::Close)] => {
+                        Planar::ArcMidpoint(p(target)?, self.arc(arc.text())?)
+                    }
+                    _ => return Err(self.error("expected midpoint(POINT, POINT) or midpoint(ARC)")),
                 }
-                (target, a, b) => Planar::Midpoint(target, a, b),
-            },
-            [
-                target,
-                Punct(S::Equal),
-                Word(K::Midpoint),
-                Punct(S::Open),
-                arc,
-                Punct(S::Close),
-            ] => Planar::ArcMidpoint(p(target)?, self.arc(arc.text())?),
+            }
             [point, Punct(S::Equal), target]
                 if let Some((name, focus @ (Property::Focus1 | Property::Focus2))) =
                     Property::split(target.text()) =>

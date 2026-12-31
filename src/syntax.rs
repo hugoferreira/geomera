@@ -18,7 +18,7 @@ macro_rules! spellings {
                 }
             }
 
-            const fn spelling(self) -> &'static str {
+            pub(super) const fn spelling(self) -> &'static str {
                 match self {
                     $(Self::$variant => $text,)+
                 }

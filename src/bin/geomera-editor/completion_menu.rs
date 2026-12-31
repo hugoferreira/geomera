@@ -1,16 +1,19 @@
-use super::keyword_help;
+use super::{constraint_help, icons::Icon, keyword_help};
 use eframe::egui::{self, Key, Modifiers, Rect, Ui, Vec2};
+use egui_pop_core::theme::Tokens;
 use egui_pop_editors::{
     EditorState, Signal,
     assist::{CompletionItem, ItemKind, Request, Trigger, prefix_at},
-    buffer::{Change, Pos},
+    buffer::{Change, Pos, Span, byte_at},
     history::EditKind,
     model::Why,
     selection::Selection,
 };
+use geomera::{ConstraintKind, PointCompletionContext, PointSuggestionKind};
 
 const PAGE_ROWS: usize = 8;
-const ROW_HEIGHT: f32 = 25.0;
+const ROW_HEIGHT: f32 = 20.0;
+const ICON_SIZE: f32 = 16.0;
 const INSET: i8 = 4;
 const CARET_GAP: f32 = 3.0;
 
@@ -19,6 +22,7 @@ struct Menu {
     at: Pos,
     version: u64,
     items: Vec<CompletionItem>,
+    context: Option<PointCompletionContext>,
     selected: usize,
     reveal: bool,
     rect: Rect,
@@ -28,6 +32,58 @@ struct Menu {
 }
 
 impl Menu {
+    fn new(source: &EditorState, trigger: Trigger) -> Option<Self> {
+        let at = source.selection().head;
+        if source.selection() != Selection::caret(at) {
+            return None;
+        }
+        let version = source.version();
+        let line = source.lines(at.line, at.line + 1);
+        let byte = byte_at(&line, at.col);
+        let point = line[..byte]
+            .contains('=')
+            .then(|| geomera::complete_point_constraint(&source.text(), at.line, byte))
+            .flatten();
+        let (items, context) = if let Some(point) = point {
+            let items = point_items(
+                &line,
+                at.line,
+                byte,
+                point.replace,
+                point.context,
+                point.items,
+            );
+            (items, Some(point.context))
+        } else {
+            if matches!(trigger, Trigger::Character('=' | '(' | ',' | ' ')) {
+                return None;
+            }
+            (
+                keyword_help::completions(&Request {
+                    id: Default::default(),
+                    editor: source.id(),
+                    version,
+                    state: source.clone(),
+                    at,
+                    trigger,
+                }),
+                None,
+            )
+        };
+        (!items.is_empty()).then_some(Self {
+            at,
+            version,
+            items,
+            context,
+            selected: 0,
+            reveal: true,
+            rect: Rect::NOTHING,
+            anchor: None,
+            scroll_offset: 0.0,
+            visible_rows: 0,
+        })
+    }
+
     fn matches(&self, source: &EditorState) -> bool {
         self.version == source.version() && source.selection() == Selection::caret(self.at)
     }
@@ -65,7 +121,11 @@ pub(super) fn show(
         .then(|| {
             ctx.input(|input| {
                 input.events.iter().find_map(|event| match event {
-                    egui::Event::Text(text) if text.ends_with('.') => Some(Trigger::Character('.')),
+                    egui::Event::Text(text)
+                        if let Some(ch @ ('.' | '=' | '(' | ',' | ' ')) = text.chars().last() =>
+                    {
+                        Some(Trigger::Character(ch))
+                    }
                     egui::Event::Text(text)
                         if text
                             .chars()
@@ -117,27 +177,7 @@ pub(super) fn show(
                 .iter()
                 .any(|signal| matches!(signal, Signal::Changed { .. })))
     {
-        let at = source.selection().head;
-        let version = source.version();
-        let items = keyword_help::completions(&Request {
-            id: Default::default(),
-            editor: source.id(),
-            version,
-            state: source.clone(),
-            at,
-            trigger,
-        });
-        menu = (!items.is_empty()).then_some(Menu {
-            at,
-            version,
-            items,
-            selected: 0,
-            reveal: true,
-            rect: Rect::NOTHING,
-            anchor: None,
-            scroll_offset: 0.0,
-            visible_rows: 0,
-        });
+        menu = Menu::new(source, trigger);
     }
     let caret = ctx.output(|output| output.ime.map(|ime| ime.cursor_rect));
     if menu.as_ref().is_some_and(|menu| !menu.matches(source)) {
@@ -163,15 +203,73 @@ pub(super) fn show(
             menu = None;
         }
     }
-    ctx.data_mut(|data| data.insert_temp(id, menu));
-    if let Some(signal) = accepted {
+    if let Some((signal, follow)) = accepted {
         output.signals.push(signal);
+        if follow {
+            menu = Menu::new(source, Trigger::Character('('));
+        }
         ctx.request_repaint();
     }
+    ctx.data_mut(|data| data.insert_temp(id, menu));
     output
 }
 
-fn accept(source: &EditorState, menu: &Menu, index: usize) -> Option<Signal> {
+fn point_items(
+    line: &str,
+    row: usize,
+    byte: usize,
+    replace: std::ops::Range<usize>,
+    context: PointCompletionContext,
+    suggestions: Vec<(String, PointSuggestionKind)>,
+) -> Vec<CompletionItem> {
+    use PointCompletionContext as Context;
+    use PointSuggestionKind as Kind;
+
+    let suffix = line[replace.end..].trim_start();
+    let span = Span::new(
+        Pos::new(row, line[..replace.start].chars().count()),
+        Pos::new(row, line[..replace.end].chars().count()),
+    );
+    suggestions
+        .into_iter()
+        .filter_map(|(name, kind)| {
+            let (item_kind, label) = match kind {
+                Kind::Midpoint => (ItemKind::Function, "midpoint(…)".into()),
+                Kind::Point => (ItemKind::Variable, name.clone()),
+                Kind::Property => (ItemKind::Field, name.clone()),
+                Kind::Arc => (ItemKind::Type, name.clone()),
+                Kind::Origin => (ItemKind::Module, name.clone()),
+                Kind::Coordinates => (ItemKind::Snippet, name.clone()),
+            };
+            let mut insert = match (kind, context) {
+                (Kind::Midpoint, _) if !suffix.starts_with('(') => format!("{name}("),
+                (Kind::Coordinates, _) => "(0, 0)".into(),
+                (Kind::Arc, Context::MidpointFirst { .. }) | (_, Context::MidpointSecond)
+                    if !suffix.starts_with(')') =>
+                {
+                    format!("{name})")
+                }
+                (_, Context::MidpointFirst { .. })
+                    if !matches!(kind, Kind::Arc) && !suffix.starts_with(',') =>
+                {
+                    format!("{name}, ")
+                }
+                _ => name,
+            };
+            if insert == line[replace.clone()] && byte == replace.end {
+                return None;
+            }
+            if line[..replace.start].ends_with(['=', ',']) {
+                insert.insert(0, ' ');
+            }
+            let mut item = CompletionItem::new(label).kind(item_kind).insert(insert);
+            item.replace = Some(span);
+            Some(item)
+        })
+        .collect()
+}
+
+fn accept(source: &EditorState, menu: &Menu, index: usize) -> Option<(Signal, bool)> {
     let item = &menu.items[index];
     let span = item.replace.unwrap_or_else(|| prefix_at(source, menu.at).0);
     let text = item.text();
@@ -189,38 +287,86 @@ fn accept(source: &EditorState, menu: &Menu, index: usize) -> Option<Signal> {
         )
         .ok()?;
     source.request_focus();
-    Some(Signal::Changed {
-        version,
-        kind: "completion".into(),
-    })
+    let follow = menu.context.is_some() && (text.ends_with('(') || text.ends_with(", "));
+    Some((
+        Signal::Changed {
+            version,
+            kind: "completion".into(),
+        },
+        follow,
+    ))
 }
 
 fn draw_popup(ui: &Ui, id: egui::Id, caret: Rect, menu: &mut Menu) -> Option<usize> {
     let screen = ui.ctx().content_rect();
     let frame = egui::Frame::popup(ui.style()).inner_margin(INSET);
     let chrome = frame.total_margin().sum();
+    let tokens = Tokens::of(ui.ctx());
     let gutter = (screen.width() * 0.25).min(6.0);
-    let width = 275.0_f32.min(screen.width() - 2.0 * gutter);
+    let width = 295.0_f32.min(screen.width() - 2.0 * gutter);
+    if width <= chrome.x {
+        menu.rect = Rect::NOTHING;
+        menu.visible_rows = 0;
+        return None;
+    }
+    let syntax_frame = constraint_help::inset(&tokens).inner_margin(4.0);
+    let syntax_chrome = syntax_frame.total_margin().sum();
+    let mut syntax = menu.context.and_then(|context| {
+        use PointCompletionContext::*;
+        let pair = "midpoint(<point-ref>, <point-ref>)";
+        let (source, argument) = match context {
+            Placement => return None,
+            MidpointFirst { allows_arc: true } => {
+                ("midpoint(<point-ref>, <point-ref>)\nmidpoint(<arc>)", 0)
+            }
+            MidpointFirst { allows_arc: false } => (pair, 0),
+            MidpointSecond => (pair, 1),
+        };
+        let mut job = constraint_help::syntax_layout(ui, &tokens, source);
+        job.wrap.max_width = (width - chrome.x - syntax_chrome.x).max(1.0);
+        let mut operands = job.sections.iter_mut().filter(|section| {
+            source[section.byte_range.start.0..section.byte_range.end.0].starts_with('<')
+        });
+        if let Some(section) = operands.nth(argument) {
+            section.format.underline = egui::Stroke::new(1.0, section.format.color);
+        }
+        if context == (MidpointFirst { allows_arc: true })
+            && let Some(arc) = operands.last()
+        {
+            arc.format.underline = egui::Stroke::new(1.0, arc.format.color);
+        }
+        Some(ui.fonts_mut(|fonts| fonts.layout_job(job)))
+    });
+    let syntax_gap = 3.0;
+    let mut footer_height = syntax
+        .as_ref()
+        .map_or(0.0, |galley| galley.size().y + syntax_chrome.y + syntax_gap);
     let desired_rows = menu.items.len().min(PAGE_ROWS);
-    let desired_height = ROW_HEIGHT * desired_rows as f32 + chrome.y;
+    let desired_height = ROW_HEIGHT * desired_rows as f32 + chrome.y + footer_height;
     let below = screen.bottom() - caret.bottom() - CARET_GAP - gutter;
     let above = caret.top() - screen.top() - CARET_GAP - gutter;
     let opens_above = below < desired_height && above > below;
     let room = if opens_above { above } else { below };
-    let visible_rows = (((room - chrome.y) / ROW_HEIGHT).floor() as usize).min(desired_rows);
+    if room < ROW_HEIGHT + chrome.y + footer_height {
+        syntax = None;
+        footer_height = 0.0;
+    }
+    let visible_rows =
+        (((room - chrome.y - footer_height) / ROW_HEIGHT).floor() as usize).min(desired_rows);
     menu.visible_rows = visible_rows;
-    if visible_rows == 0 || width <= chrome.x {
+    if visible_rows == 0 {
         menu.rect = Rect::NOTHING;
         menu.visible_rows = 0;
         return None;
     }
     let content_height = visible_rows as f32 * ROW_HEIGHT;
+    let height = content_height + chrome.y + footer_height;
     let x = caret.left().clamp(
         screen.left() + gutter,
         (screen.right() - width - gutter).max(screen.left() + gutter),
     );
     let y = if opens_above {
-        caret.top() - CARET_GAP - content_height - chrome.y
+        caret.top() - CARET_GAP - height
     } else {
         caret.bottom() + CARET_GAP
     };
@@ -232,7 +378,7 @@ fn draw_popup(ui: &Ui, id: egui::Id, caret: Rect, menu: &mut Menu) -> Option<usi
     let mut clicked = None;
     let popup = egui::Area::new(id.with("popup"))
         .order(egui::Order::Foreground)
-        .default_size(Vec2::new(width, content_height + chrome.y))
+        .default_size(Vec2::new(width, height))
         // Placement already accounts for this frame's size. The area otherwise
         // clamps against its previous size when the list or viewport changes.
         .constrain(false)
@@ -262,12 +408,19 @@ fn draw_popup(ui: &Ui, id: egui::Id, caret: Rect, menu: &mut Menu) -> Option<usi
                 }
                 let scrolled = scroll.show_rows(ui, ROW_HEIGHT, menu.items.len(), |ui, rows| {
                     for index in rows {
-                        if suggestion_row(ui, &menu.items[index], index == menu.selected) {
+                        if suggestion_row(ui, &tokens, &menu.items[index], index == menu.selected) {
                             clicked = Some(index);
                         }
                     }
                 });
                 menu.scroll_offset = scrolled.state.clamped_offset().y;
+                if let Some(galley) = syntax {
+                    ui.add_space(syntax_gap);
+                    syntax_frame.show(ui, |ui| {
+                        ui.set_min_width(width - chrome.x - syntax_chrome.x);
+                        ui.add(egui::Label::new(galley).selectable(false));
+                    });
+                }
             });
         });
     menu.rect = popup.response.rect;
@@ -275,7 +428,7 @@ fn draw_popup(ui: &Ui, id: egui::Id, caret: Rect, menu: &mut Menu) -> Option<usi
     clicked
 }
 
-fn suggestion_row(ui: &mut Ui, item: &CompletionItem, selected: bool) -> bool {
+fn suggestion_row(ui: &mut Ui, tokens: &Tokens, item: &CompletionItem, selected: bool) -> bool {
     let (rect, response) = ui.allocate_exact_size(
         Vec2::new(ui.available_width(), ROW_HEIGHT),
         egui::Sense::click(),
@@ -286,25 +439,48 @@ fn suggestion_row(ui: &mut Ui, item: &CompletionItem, selected: bool) -> bool {
     if !ui.is_visible() || !ui.clip_rect().intersect(rect).is_positive() {
         return false;
     }
-    let visuals = ui.style().interact_selectable(&response, selected);
     let painter = ui.painter().with_clip_rect(rect);
-    if selected || response.hovered() || response.has_focus() {
-        painter.rect(
-            rect,
-            visuals.corner_radius,
-            visuals.weak_bg_fill,
-            visuals.bg_stroke,
-            egui::StrokeKind::Inside,
+    if selected {
+        painter.rect_filled(rect, 0.0, tokens.selection);
+    } else if response.hovered() || response.has_focus() {
+        painter.vline(
+            rect.left(),
+            rect.y_range(),
+            egui::Stroke::new(1.0, tokens.text.muted),
         );
     }
-    let kind = match item.kind {
-        ItemKind::Keyword => "Keyword",
-        ItemKind::Field => "Property",
-        ItemKind::Constant => "Unit",
-        _ => "Sketch word",
+    let (kind, icon) = match item.kind {
+        ItemKind::Function => ("Relation", Some(Icon::Constraint(ConstraintKind::Midpoint))),
+        ItemKind::Variable => ("Point", Some(Icon::Point)),
+        ItemKind::Field => ("Property", Some(Icon::PointProperty)),
+        ItemKind::Type => ("Arc · single argument", Some(Icon::Arc)),
+        ItemKind::Module => ("Built-in", Some(Icon::Origin)),
+        ItemKind::Snippet => (
+            "Coordinates",
+            Some(Icon::Constraint(ConstraintKind::Coordinate)),
+        ),
+        ItemKind::Keyword => ("Keyword", None),
+        ItemKind::Constant => ("Unit", None),
+        _ => ("Sketch word", None),
     };
     let inset = rect.shrink2(Vec2::new(8.0, 0.0));
-    let mut label_width = inset.width();
+    let mut label_left = inset.left();
+    if let Some(icon) = icon {
+        icon.paint(
+            &painter,
+            Rect::from_min_size(
+                egui::pos2(label_left, inset.center().y - ICON_SIZE / 2.0),
+                Vec2::splat(ICON_SIZE),
+            ),
+            if selected {
+                tokens.accent.default
+            } else {
+                tokens.text.muted
+            },
+        );
+        label_left += ICON_SIZE + 6.0;
+    }
+    let mut label_width = inset.right() - label_left;
     let kind = painter.layout_no_wrap(
         kind.into(),
         egui::TextStyle::Small.resolve(ui.style()),
@@ -329,7 +505,7 @@ fn suggestion_row(ui: &mut Ui, item: &CompletionItem, selected: bool) -> bool {
         egui::TextStyle::Monospace,
     );
     painter.galley(
-        egui::pos2(inset.left(), inset.center().y - label.size().y / 2.0),
+        egui::pos2(label_left, inset.center().y - label.size().y / 2.0),
         label,
         ui.visuals().text_color(),
     );
@@ -339,6 +515,77 @@ fn suggestion_row(ui: &mut Ui, item: &CompletionItem, selected: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn editor_chains_midpoint_completions_and_paints_the_current_signature() {
+        let ctx = egui::Context::default();
+        ctx.set_theme(egui::Theme::Dark);
+        egui_pop_core::theme::install(&ctx, &egui_pop_core::theme::ThemeSpec::new("one-dark-pro"));
+        let text = "sketch demo\n    point A, C, O\n    arc Cap = A -- C around O\n    circle H\n    constrain\n        H.center ";
+        let source = crate::source_editor::document(text, &ctx);
+        source.set_selection(Selection::caret(Pos::new(5, 17)));
+        source.request_focus();
+        let time = std::cell::Cell::new(0.0);
+        let frame = |events| {
+            time.set(time.get() + 0.2);
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    time: Some(time.get()),
+                    screen_rect: Some(Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        Vec2::new(600.0, 430.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    crate::source_editor::show(ui, &source, true, None);
+                },
+            );
+            output.textures_delta.clear();
+            output.shapes
+        };
+        let key = |key| {
+            frame(vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }]);
+        };
+        let painted = |shapes: &[egui::epaint::ClippedShape], label: &str| {
+            shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == label))
+        };
+        frame(vec![]);
+        frame(vec![egui::Event::Text("=".into())]);
+        let shapes = frame(vec![]);
+        assert!(painted(&shapes, "midpoint(…)"));
+        assert!(shapes.iter().any(|shape| matches!(
+            &shape.shape,
+            egui::Shape::Rect(rect) if rect.fill == Tokens::of(&ctx).selection
+                && (rect.rect.height() - ROW_HEIGHT).abs() < 0.1
+        )));
+
+        key(Key::Tab);
+        assert!(source.text().ends_with("H.center = midpoint("));
+        let shapes = frame(vec![]);
+        assert!(painted(&shapes, "Cap"));
+        assert!(painted(
+            &shapes,
+            "midpoint(<point-ref>, <point-ref>)\nmidpoint(<arc>)"
+        ));
+
+        key(Key::Tab);
+        assert!(source.text().ends_with("H.center = midpoint(A, "));
+        let shapes = frame(vec![]);
+        assert!(!painted(&shapes, "Cap"));
+        assert!(painted(&shapes, "midpoint(<point-ref>, <point-ref>)"));
+        key(Key::ArrowDown);
+        key(Key::Tab);
+        assert!(source.text().ends_with("H.center = midpoint(A, C)"));
+        assert!(geomera::parse(&source.text()).is_ok());
+    }
 
     #[test]
     fn clicking_the_right_side_of_a_visible_unit_suggestion_edits_the_source() {
@@ -417,6 +664,7 @@ mod tests {
             items: (0..35)
                 .map(|index| CompletionItem::new(format!("item_{index}_with_a_very_long_name")))
                 .collect(),
+            context: None,
             selected: 0,
             reveal: true,
             rect: Rect::NOTHING,
@@ -444,7 +692,7 @@ mod tests {
         let shapes = frame(&mut menu, vec![]);
         assert!(screen.contains_rect(menu.rect));
         assert!(menu.rect.bottom() <= caret.top());
-        assert_eq!(menu.visible_rows, 3);
+        assert_eq!(menu.visible_rows, 4);
         let labels: Vec<_> = shapes
             .iter()
             .filter_map(|shape| match &shape.shape {

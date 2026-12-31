@@ -33,7 +33,10 @@ pub use export::{
     render_svg_with_diagnostics,
 };
 pub use grid::{Grid, GridShape, GridSite};
-pub use parser::{parse, parse_with_source_map};
+pub use parser::{
+    PointCompletion, PointCompletionContext, PointSuggestionKind, complete_point_constraint, parse,
+    parse_with_source_map,
+};
 pub use presentation::{
     isolated_point_mask, point_marker_mask, view_bounds, visible_isolated_point,
 };

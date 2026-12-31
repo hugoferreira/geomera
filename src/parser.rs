@@ -1,4 +1,5 @@
 use super::*;
+mod completion;
 mod curves;
 mod parameters;
 mod relations;
@@ -10,6 +11,10 @@ use std::collections::HashMap;
 use syntax::{
     Keyword as K, Symbol as S, Token,
     Token::{Punct, Word},
+};
+
+pub use completion::{
+    PointCompletion, PointCompletionContext, PointSuggestionKind, complete_point_constraint,
 };
 
 const MAX_SOURCE_BYTES: usize = 64 * 1024;
@@ -941,6 +946,13 @@ fn constraint_disabled<'a, 't>(tokens: &'t [Token<'a>]) -> (bool, &'t [Token<'a>
             (true, rest)
         }
         _ => (false, tokens),
+    }
+}
+
+fn midpoint_call<'a, 't>(tokens: &'t [Token<'a>]) -> Option<&'t [Token<'a>]> {
+    match tokens {
+        [Word(K::Midpoint), Punct(S::Open), arguments @ ..] => Some(arguments),
+        _ => None,
     }
 }
 

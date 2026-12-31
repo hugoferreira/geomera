@@ -13,6 +13,18 @@ use geomera::ConstraintSource;
 
 const WIDTH: f32 = 406.0;
 
+pub(super) fn syntax_layout(ui: &Ui, tokens: &Tokens, source: &str) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    syntax::append(
+        &mut job,
+        source,
+        ui.style(),
+        &EditorTokens::of(ui.ctx()),
+        tokens.text.default,
+    );
+    job
+}
+
 pub(super) fn width(ctx: &Context) -> f32 {
     WIDTH.min((ctx.content_rect().width() - 32.0).max(1.0))
 }
@@ -56,14 +68,7 @@ pub(super) fn show(ui: &mut Ui, tokens: &Tokens, source: &ConstraintSource) {
     ui.add(egui::Label::new(card.description).wrap());
     inset(tokens).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        let mut syntax = LayoutJob::default();
-        syntax::append(
-            &mut syntax,
-            card.syntax,
-            ui.style(),
-            &editor_colors,
-            tokens.text.default,
-        );
+        let syntax = syntax_layout(ui, tokens, card.syntax);
         ui.add(egui::Label::new(syntax).wrap());
     });
     let mut example = LayoutJob::default();
@@ -87,7 +92,7 @@ pub(super) fn show(ui: &mut Ui, tokens: &Tokens, source: &ConstraintSource) {
     sketch::show(ui, tokens, source.kind);
 }
 
-fn inset(tokens: &Tokens) -> Frame {
+pub(super) fn inset(tokens: &Tokens) -> Frame {
     Frame::new()
         .fill(tokens.surface.sunken)
         .stroke(Stroke::new(1.0, tokens.border.default))

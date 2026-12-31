@@ -15,6 +15,10 @@ pub(super) enum Icon {
     GridPoints,
     GridOff,
     Constraints,
+    Point,
+    PointProperty,
+    Arc,
+    Origin,
     Constraint(Kind),
 }
 
@@ -168,6 +172,29 @@ impl Icon {
                 path(&[(5.0, 17.0), (19.0, 17.0)]);
                 dot(9.0, 7.0);
                 dot(15.0, 17.0);
+            }
+            Self::Point => circle(12.0, 12.0, 3.0),
+            Self::PointProperty => {
+                path(&[(5.0, 7.0), (5.0, 17.0), (19.0, 17.0)]);
+                dot(5.0, 17.0);
+            }
+            Self::Arc => {
+                path(&[
+                    (4.0, 16.0),
+                    (4.6, 12.9),
+                    (6.3, 10.3),
+                    (8.9, 8.6),
+                    (12.0, 8.0),
+                    (15.1, 8.6),
+                    (17.7, 10.3),
+                    (19.4, 12.9),
+                    (20.0, 16.0),
+                ]);
+            }
+            Self::Origin => {
+                path(&[(4.0, 12.0), (20.0, 12.0)]);
+                path(&[(12.0, 4.0), (12.0, 20.0)]);
+                dot(12.0, 12.0);
             }
             Self::Constraint(kind) => match kind {
                 Kind::Snap => {
