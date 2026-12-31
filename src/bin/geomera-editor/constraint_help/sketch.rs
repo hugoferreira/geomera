@@ -5,7 +5,7 @@ use egui_pop_core::theme::Tokens;
 use geomera::ConstraintKind as Kind;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-type Point = (f32, f32);
+pub(crate) type Point = (f32, f32);
 
 pub(super) fn show(ui: &mut Ui, tokens: &Tokens, kind: Kind) {
     super::inset(tokens).inner_margin(0.0).show(ui, |ui| {
@@ -50,24 +50,18 @@ pub(super) fn show(ui: &mut Ui, tokens: &Tokens, kind: Kind) {
                 FontId::proportional(11.0),
                 tokens.text.muted,
             );
-            let sketch = Sketch {
-                painter: painter.with_clip_rect(panel),
-                origin: center - vec2(60.0, 24.0) * scale,
-                scale,
-                ink: if after {
-                    tokens.accent.default
-                } else {
-                    tokens.text.default
-                },
-                guide: tokens.text.muted.gamma_multiply(0.68),
-                text: tokens.text.strong,
+            let ink = if after {
+                tokens.accent.default
+            } else {
+                tokens.text.default
             };
+            let sketch = Sketch::new(painter.with_clip_rect(panel), center, scale, ink, tokens);
             sketch.example(kind, after);
         }
     });
 }
 
-struct Sketch {
+pub(crate) struct Sketch {
     painter: Painter,
     origin: Pos2,
     scale: f32,
@@ -77,16 +71,40 @@ struct Sketch {
 }
 
 impl Sketch {
+    pub(crate) fn new(
+        painter: Painter,
+        center: Pos2,
+        scale: f32,
+        ink: Color32,
+        tokens: &Tokens,
+    ) -> Self {
+        Self {
+            painter,
+            origin: center - vec2(60.0, 24.0) * scale,
+            scale,
+            ink,
+            guide: tokens.text.muted.gamma_multiply(0.68),
+            text: tokens.text.strong,
+        }
+    }
+
+    pub(crate) fn outline(&self, points: impl IntoIterator<Item = Point>) {
+        self.painter.add(egui::Shape::line(
+            points.into_iter().map(|point| self.pos(point)).collect(),
+            Stroke::new(1.8, self.ink),
+        ));
+    }
+
     fn pos(&self, (x, y): Point) -> Pos2 {
         self.origin + vec2(x, y) * self.scale
     }
 
-    fn line(&self, a: Point, b: Point) {
+    pub(crate) fn line(&self, a: Point, b: Point) {
         self.painter
             .line_segment([self.pos(a), self.pos(b)], Stroke::new(1.8, self.ink));
     }
 
-    fn guide(&self, a: Point, b: Point) {
+    pub(crate) fn guide(&self, a: Point, b: Point) {
         let [a, b] = [self.pos(a), self.pos(b)];
         self.painter.extend(egui::Shape::dashed_line(
             &[a, b],
@@ -96,11 +114,11 @@ impl Sketch {
         ));
     }
 
-    fn dot(&self, point: Point) {
+    pub(crate) fn dot(&self, point: Point) {
         self.painter.circle_filled(self.pos(point), 2.8, self.ink);
     }
 
-    fn point(&self, point: Point, name: &str, align: Align2) {
+    pub(crate) fn point(&self, point: Point, name: &str, align: Align2) {
         self.dot(point);
         self.label(
             (
@@ -117,7 +135,7 @@ impl Sketch {
         );
     }
 
-    fn label(&self, position: Point, text: &str, align: Align2) {
+    pub(crate) fn label(&self, position: Point, text: &str, align: Align2) {
         self.painter.text(
             self.pos(position),
             align,
@@ -127,7 +145,7 @@ impl Sketch {
         );
     }
 
-    fn circle(&self, center: Point, radius: f32) {
+    pub(crate) fn circle(&self, center: Point, radius: f32) {
         self.painter.circle_stroke(
             self.pos(center),
             radius * self.scale,
@@ -135,21 +153,13 @@ impl Sketch {
         );
     }
 
-    fn arc(&self, center: Point, radius: f32, start: f32, sweep: f32) {
-        let points = (0..=20)
-            .map(|step| {
-                self.pos(arc_point(
-                    center,
-                    radius,
-                    start + sweep * step as f32 / 20.0,
-                ))
-            })
-            .collect();
-        self.painter
-            .add(egui::Shape::line(points, Stroke::new(1.8, self.ink)));
+    pub(crate) fn arc(&self, center: Point, radius: f32, start: f32, sweep: f32) {
+        self.outline(
+            (0..=20).map(|step| arc_point(center, radius, start + sweep * step as f32 / 20.0)),
+        );
     }
 
-    fn spline(&self, points: [Point; 4]) {
+    pub(crate) fn spline(&self, points: [Point; 4]) {
         self.painter
             .add(egui::epaint::CubicBezierShape::from_points_stroke(
                 points.map(|point| self.pos(point)),

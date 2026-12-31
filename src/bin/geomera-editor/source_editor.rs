@@ -38,7 +38,7 @@ pub(super) fn show(
             .show(ui, source)
     });
     if editing {
-        super::keyword_help::show_constraint_hover(&output.response, source, map);
+        super::keyword_help::show_source_hover(&output.response, source, map);
     }
     output
 }

@@ -12,6 +12,17 @@ pub(super) fn append(
     colors: &EditorTokens,
     text_color: Color32,
 ) {
+    append_with_entities(job, source, style, colors, text_color, |_| None);
+}
+
+pub(super) fn append_with_entities(
+    job: &mut LayoutJob,
+    source: &str,
+    style: &Style,
+    colors: &EditorTokens,
+    text_color: Color32,
+    entity: impl Fn(&str) -> Option<SourceEntityKind>,
+) {
     let font_id = TextStyle::Monospace.resolve(style);
     let format = |color| TextFormat::simple(font_id.clone(), color);
     let plain = format(text_color);
@@ -22,7 +33,9 @@ pub(super) fn append(
         }
         let sketch_line = mask_placeholders(line);
         let runs = crate::highlight::source_runs(&sketch_line, |name| {
-            name.starts_with('_').then_some(SourceEntityKind::Path)
+            name.starts_with('_')
+                .then_some(SourceEntityKind::Path)
+                .or_else(|| entity(name))
         });
         let mut start = 0;
         for run in runs {

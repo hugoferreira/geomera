@@ -2,6 +2,7 @@ mod canvas;
 mod completion_menu;
 mod constraint_help;
 mod constraint_overlay;
+mod declaration_help;
 mod feedback;
 mod highlight;
 mod icon_study;
@@ -857,7 +858,9 @@ mod tests {
 
     #[rstest::rstest]
     #[case("    constrain", "constrain", &["Start a block of relationships"])]
-    #[case("    line AB = A -- B", "line", &["Declare a finite segment between two named points."])]
+    #[case("    line AB = A -- B", "line", &["Line", "Path declaration", "line Edge = A -- B", "A", "B"])]
+    #[case("    circle H", "circle", &["Circle", "Path declaration", "circle H, J", "H.center", "H.radius"])]
+    #[case("    point A, B, C, D", "point", &["Point declaration", "point A, B", "A", "B"])]
     #[case("        horizontal AB", "horizontal", &["Horizontal", "horizontal <segment>",
         "horizontal <point-ref> <point-ref>", "Before", "After"])]
     #[case("        H.center = midpoint(A, C)", "center", &["Use the center of a circle, arc, ellipse, or hyperbola as a point.", "H.center = A"])]

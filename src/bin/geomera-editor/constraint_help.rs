@@ -1,5 +1,5 @@
 mod cards;
-mod sketch;
+pub(super) mod sketch;
 mod syntax;
 
 use crate::icons::Icon;
@@ -14,19 +14,52 @@ use geomera::ConstraintSource;
 const WIDTH: f32 = 406.0;
 
 pub(super) fn syntax_layout(ui: &Ui, tokens: &Tokens, source: &str) -> LayoutJob {
+    syntax_layout_with_entities(ui, tokens, source, |_| None)
+}
+
+pub(super) fn syntax_layout_with_entities(
+    ui: &Ui,
+    tokens: &Tokens,
+    source: &str,
+    entity: impl Fn(&str) -> Option<geomera::SourceEntityKind>,
+) -> LayoutJob {
     let mut job = LayoutJob::default();
-    syntax::append(
+    syntax::append_with_entities(
         &mut job,
         source,
         ui.style(),
         &EditorTokens::of(ui.ctx()),
         tokens.text.default,
+        entity,
     );
     job
 }
 
 pub(super) fn width(ctx: &Context) -> f32 {
     WIDTH.min((ctx.content_rect().width() - 32.0).max(1.0))
+}
+
+pub(super) fn header(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    title: &str,
+    subtitle: &str,
+    glyph: impl FnOnce(&egui::Painter, egui::Rect, egui::Color32),
+) {
+    ui.horizontal(|ui| {
+        let (response, painter) = ui.allocate_painter(Vec2::splat(48.0), Sense::hover());
+        painter.rect_filled(response.rect, tokens.radius.widget, tokens.accent.subtle);
+        glyph(&painter, response.rect.shrink(4.0), tokens.accent.default);
+        ui.vertical(|ui| {
+            ui.label(
+                RichText::new(title)
+                    .size(21.0)
+                    .strong()
+                    .color(tokens.text.strong),
+            );
+            ui.weak(subtitle);
+        });
+    });
 }
 
 struct Card {
@@ -41,30 +74,21 @@ pub(super) fn show(ui: &mut Ui, tokens: &Tokens, source: &ConstraintSource) {
     ui.set_width(width(ui.ctx()));
     ui.spacing_mut().item_spacing.y = 7.0;
 
-    ui.horizontal(|ui| {
-        let (response, painter) = ui.allocate_painter(Vec2::splat(48.0), Sense::hover());
-        painter.rect_filled(response.rect, tokens.radius.widget, tokens.accent.subtle);
-        Icon::Constraint(source.kind).paint(
-            &painter,
-            response.rect.shrink(4.0),
-            tokens.accent.default,
-        );
-        ui.vertical(|ui| {
-            ui.label(
-                RichText::new(source.kind.label())
-                    .size(21.0)
-                    .strong()
-                    .color(tokens.text.strong),
-            );
-            let status = match (source.disabled, source.soft) {
-                (true, true) => "Disabled soft constraint",
-                (true, false) => "Disabled hard constraint",
-                (false, true) => "Soft constraint",
-                (false, false) => "Hard constraint",
-            };
-            ui.weak(status);
-        });
-    });
+    let status = match (source.disabled, source.soft) {
+        (true, true) => "Disabled soft constraint",
+        (true, false) => "Disabled hard constraint",
+        (false, true) => "Soft constraint",
+        (false, false) => "Hard constraint",
+    };
+    header(
+        ui,
+        tokens,
+        source.kind.label(),
+        status,
+        |painter, rect, ink| {
+            Icon::Constraint(source.kind).paint(painter, rect, ink);
+        },
+    );
     ui.add(egui::Label::new(card.description).wrap());
     inset(tokens).show(ui, |ui| {
         ui.set_width(ui.available_width());

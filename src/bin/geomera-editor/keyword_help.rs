@@ -1,3 +1,4 @@
+use crate::declaration_help::Declaration;
 use eframe::egui::{self, Context, Id, Rect, Response};
 use egui_pop_core::theme::Tokens;
 use egui_pop_editors::assist::{
@@ -23,9 +24,15 @@ struct PendingHover {
 type HoverRequest = Arc<Mutex<Option<PendingHover>>>;
 
 #[derive(Clone, Copy)]
-struct ConstraintHover {
-    at: Pos,
+struct IllustratedHover {
+    help: IllustratedHelp,
     version: u64,
+}
+
+#[derive(Clone, Copy)]
+enum IllustratedHelp {
+    Declaration(Declaration),
+    Constraint(Pos),
 }
 
 fn hover_id(editor: &str) -> Id {
@@ -67,38 +74,37 @@ impl AssistProvider for KeywordHelp {
     }
 }
 
-pub(super) fn show_constraint_hover(
+pub(super) fn show_source_hover(
     response: &Response,
     source: &egui_pop_editors::EditorState,
     map: Option<&SourceMap>,
 ) {
     let ctx = &response.ctx;
     let id = hover_id(&source.id());
-    let anchor_id = id.with("constraint");
+    let anchor_id = id.with("illustrated-help");
     let pointer = response.hover_pos();
-    let lookup = |at: Pos| {
-        let line = source.lines(at.line, at.line + 1);
-        let constraint = map.and_then(|map| constraint_at(map, &line, at));
-        (line, constraint)
-    };
     let pending = ctx.data_mut(|data| data.remove_temp::<Option<HoverRequest>>(id).flatten());
     if let Some(request) = pending.and_then(|request| request.lock().unwrap().take()) {
         let mut anchor = None;
         let mut plain = None;
         if source.version() == request.version && pointer.is_some() {
-            let (line, constraint) = lookup(request.at);
-            plain = hover_at(&line, request.at);
-            if constraint.is_some_and(|constraint| {
-                !plain
-                    .as_ref()
-                    .is_some_and(|help| operand_property_help(&line, help, constraint.kind))
-            }) {
-                anchor = Some(ConstraintHover {
-                    at: request.at,
-                    version: request.version,
+            let at = request.at;
+            let line = source.lines(at.line, at.line + 1);
+            let hover = hover_at(&line, at);
+            let illustrated = Declaration::at(&line, byte_at(&line, at.col))
+                .map(IllustratedHelp::Declaration)
+                .or_else(|| {
+                    let constraint = constraint_at(map?, &line, at)?;
+                    (!hover
+                        .as_ref()
+                        .is_some_and(|help| operand_property_help(&line, help, constraint.kind)))
+                    .then_some(IllustratedHelp::Constraint(at))
                 });
-                plain = None;
-            }
+            anchor = illustrated.map(|help| IllustratedHover {
+                help,
+                version: request.version,
+            });
+            plain = if anchor.is_none() { hover } else { None };
         }
         ctx.data_mut(|data| data.insert_temp(anchor_id, anchor));
         if plain.is_some() {
@@ -109,7 +115,7 @@ pub(super) fn show_constraint_hover(
     }
 
     let Some(anchor) = ctx.data(|data| {
-        data.get_temp::<Option<ConstraintHover>>(anchor_id)
+        data.get_temp::<Option<IllustratedHover>>(anchor_id)
             .flatten()
     }) else {
         return;
@@ -118,7 +124,7 @@ pub(super) fn show_constraint_hover(
         || pointer.is_none()
         || ctx.input(|input| input.key_pressed(egui::Key::Escape))
     {
-        ctx.data_mut(|data| data.remove::<Option<ConstraintHover>>(anchor_id));
+        ctx.data_mut(|data| data.remove::<Option<IllustratedHover>>(anchor_id));
         return;
     }
     if ctx.input(|input| {
@@ -128,7 +134,7 @@ pub(super) fn show_constraint_hover(
     }) {
         return;
     }
-    if let (Some(pointer), Some(constraint)) = (pointer, lookup(anchor.at).1) {
+    if let Some(pointer) = pointer {
         egui::Tooltip::always_open(
             ctx.clone(),
             response.layer_id,
@@ -136,7 +142,18 @@ pub(super) fn show_constraint_hover(
             Rect::from_center_size(pointer, egui::vec2(10.0, 18.0)),
         )
         .width(super::constraint_help::width(ctx))
-        .show(|ui| super::constraint_help::show(ui, &Tokens::of(ctx), constraint));
+        .show(|ui| {
+            let tokens = Tokens::of(ctx);
+            match anchor.help {
+                IllustratedHelp::Declaration(kind) => kind.show(ui, &tokens),
+                IllustratedHelp::Constraint(at) => {
+                    let line = source.lines(at.line, at.line + 1);
+                    if let Some(constraint) = map.and_then(|map| constraint_at(map, &line, at)) {
+                        super::constraint_help::show(ui, &tokens, constraint);
+                    }
+                }
+            }
+        });
     }
 }
 
