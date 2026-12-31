@@ -45,7 +45,7 @@ struct ReleasedDrag {
     revision: u64,
     point: usize,
     target: Position,
-    drawing: Option<Arc<Geometry>>,
+    drawing: Option<PreviewDrawing>,
 }
 
 struct Editor {
@@ -193,7 +193,7 @@ impl Editor {
                     if let Some(released) = &mut self.released_drag
                         && released.revision == revision
                     {
-                        released.drawing = Some(drawing);
+                        released.drawing = Some(PreviewDrawing::Continued(drawing));
                         self.pending = true;
                     }
                 }
@@ -493,10 +493,7 @@ impl Editor {
                         revision: committed,
                         point,
                         target,
-                        drawing: match drag.drawing {
-                            Some(PreviewDrawing::Continued(drawing)) => Some(drawing),
-                            _ => None,
-                        },
+                        drawing: drag.drawing,
                     });
                 }
                 self.source.request_focus();
@@ -619,7 +616,7 @@ impl Editor {
             .filter(|released| released.revision == self.source.version());
         let released_point = released.map(|released| (released.point, released.target));
         let geometry = released
-            .and_then(|released| released.drawing.as_deref())
+            .and_then(|released| released.drawing.as_ref()?.geometry())
             .or(geometry);
         let pick = self
             .view
@@ -1191,6 +1188,8 @@ mod tests {
             (released.revision, released.point, released.target),
             (revision, 0, newest)
         );
+        let retained = released.drawing.as_ref().unwrap().geometry().unwrap();
+        assert_eq!(retained.points[0].position, Position { x: 6.0, y: 5.0 });
         let (result, solver) = worker.result.recv_timeout(Duration::from_secs(2)).unwrap();
         editor.preview_solver = solver;
         editor.accept_output(worker.request, result.unwrap());

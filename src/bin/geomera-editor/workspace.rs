@@ -333,35 +333,29 @@ impl Editor {
 
     fn preview_diagnostics(&self) -> Vec<&Diagnostic> {
         match self.status_preview() {
-            Some(Ok((report, _))) => report
-                .diagnostics_for_branch(self.status_branch().min(report.alternatives.len()))
+            Some((Ok((report, _)), branch)) => report
+                .diagnostics_for_branch(branch)
                 .filter(|item| !matches!(item.code, "underdetermined" | "branch_selection"))
                 .collect(),
-            Some(Err(problem)) => vec![problem],
+            Some((Err(problem), _)) => vec![problem],
             None => Vec::new(),
         }
     }
 
-    fn status_preview(&self) -> Option<&super::Preview> {
-        if self.pending || self.worker.is_some() {
+    fn preview_pending(&self) -> bool {
+        self.pending || self.worker.is_some() || self.drag.as_ref().is_some_and(|drag| drag.pending)
+    }
+
+    fn status_preview(&self) -> Option<(&super::Preview, usize)> {
+        if self.preview_pending() {
             return None;
         }
         if let Some(drag) = &self.drag {
-            if drag.pending {
-                return None;
-            }
-            if let Some((_, preview)) = &drag.preview {
-                return Some(preview);
-            }
+            let (revision, preview) = drag.preview.as_ref()?;
+            return (*revision == drag.edit.draft.version()).then_some((preview, drag.branch));
         }
-        self.preview.as_ref().map(|(_, preview)| preview)
-    }
-
-    fn status_branch(&self) -> usize {
-        self.drag
-            .as_ref()
-            .filter(|drag| drag.preview.is_some())
-            .map_or(self.branch, |drag| drag.branch)
+        let (revision, preview) = self.preview.as_ref()?;
+        (*revision == self.source.version()).then_some((preview, self.branch))
     }
 
     fn workspace_status(&mut self, ui: &mut Ui, tokens: &Tokens) {
@@ -392,11 +386,11 @@ impl Editor {
     }
 
     fn free_motion(&self) -> Option<(usize, &geomera::Geometry, &geomera::SourceMap)> {
-        let Some(Ok((report, map))) = self.status_preview() else {
+        let Some((Ok((report, map)), branch)) = self.status_preview() else {
             return None;
         };
         let count = report.degrees_of_freedom.filter(|&count| count > 0)?;
-        Some((count, report.geometry.as_ref()?, map))
+        Some((count, report.branch_geometry(branch)?, map))
     }
 
     fn solve_status(&mut self, ui: &mut Ui, tokens: &Tokens) {
@@ -404,15 +398,19 @@ impl Editor {
         let showing_last =
             self.drag.is_none() && self.geometry().is_some() && self.current_geometry().is_none();
         if preview.is_none() && self.busy() {
-            ui.label("Solving…");
+            ui.label(if self.preview_pending() {
+                "Solving…"
+            } else {
+                "Dragging…"
+            });
             if showing_last {
                 ui.weak("Last solved drawing");
             }
             return;
         }
-        let report = match preview {
-            Some(Ok((report, _))) => report,
-            Some(Err(diagnostic)) => {
+        let (report, branch) = match preview {
+            Some((Ok((report, _)), branch)) => (report, branch),
+            Some((Err(diagnostic), _)) => {
                 ui.label(RichText::new("Source error").color(tokens.status.danger))
                     .on_hover_text(diagnostic.to_string());
                 if showing_last {
@@ -444,12 +442,7 @@ impl Editor {
                     ui.weak("Click to see what can move.");
                 }).clicked()
         });
-        let displayed = if showing_last {
-            self.branch
-        } else {
-            self.status_branch()
-        };
-        if let Some(geometry) = report.branch_geometry(displayed.min(report.alternatives.len())) {
+        if let Some(geometry) = report.branch_geometry(branch) {
             let profiles = geometry.profiles.len();
             let holes: usize = geometry
                 .profiles
@@ -496,10 +489,10 @@ impl Editor {
                 if let Some(error) = &self.file_error {
                     ui.colored_label(tokens.status.danger, error);
                 }
-                let color = if self
-                    .current_report()
-                    .is_some_and(|r| r.status.is_feasible())
-                {
+                let color = if matches!(
+                    self.status_preview(),
+                    Some((Ok((report, _)), _)) if report.status.is_feasible()
+                ) {
                     tokens.status.warning
                 } else {
                     tokens.status.danger
@@ -578,6 +571,64 @@ fn pane_frame(tokens: &Tokens, pane: Pane, split: bool) -> Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drawing_only_drag_draft_does_not_show_an_older_diagnostic() {
+        use crate::point_drag::Precision;
+        use crate::preview::PreviewOutput;
+        use geomera::Position;
+        use std::sync::Arc;
+
+        let ctx = egui::Context::default();
+        let text = "sketch drag\n    point A\n    constrain\n        A = (4, 5)\n";
+        let mut editor = Editor::new(text.into(), None, &ctx);
+        let (sketch, map) = geomera::parse_with_source_map(text).unwrap();
+        editor.publish_preview(
+            editor.source.version(),
+            Ok((geomera::solve(&sketch).into(), map)),
+        );
+        editor.pending = false;
+        let start = Position { x: 4.0, y: 5.0 };
+        let precision = Precision::Pointer(2);
+        editor.drag_point(
+            &ctx,
+            0,
+            start,
+            Position { x: 6.0, y: 5.0 },
+            precision,
+            false,
+        );
+        let drag = editor.drag.as_mut().unwrap();
+        drag.pending = false;
+        let request = drag.request();
+        editor.accept_output(
+            request,
+            PreviewOutput::report(Err(Diagnostic {
+                code: "invalid_source",
+                line: Some(4),
+                message: "Earlier draft failed to parse".into(),
+            })),
+        );
+        assert_eq!(editor.preview_diagnostics().len(), 1);
+
+        editor.drag_point(
+            &ctx,
+            0,
+            start,
+            Position { x: 7.0, y: 5.0 },
+            precision,
+            false,
+        );
+        let drag = editor.drag.as_mut().unwrap();
+        drag.pending = false;
+        let request = drag.request();
+        let draft = geomera::parse(&drag.edit.draft.text()).unwrap();
+        let drawing = Arc::new(geomera::solve(&draft).geometry.unwrap());
+        editor.accept_output(request, PreviewOutput::Drawing(drawing));
+        assert!(!editor.preview_pending());
+        assert!(editor.preview_diagnostics().is_empty());
+        assert!(editor.status_preview().is_none());
+    }
 
     #[test]
     fn waiting_for_a_solve_does_not_animate_the_status_bar() {
