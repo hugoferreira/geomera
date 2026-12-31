@@ -12,25 +12,22 @@ pub(super) enum Builtin {
 }
 
 impl Builtin {
-    pub(super) fn at(line: &str, byte: usize) -> Option<Self> {
-        let code = line.split('#').next()?;
+    pub(super) fn from_highlight(line: &str, highlight: &SourceHighlight) -> Option<Self> {
+        let kind = match highlight {
+            SourceHighlight::XAxis(_) => Self::XAxis,
+            SourceHighlight::YAxis(_) => Self::YAxis,
+            SourceHighlight::Origin(_) => return Some(Self::Origin),
+            _ => return None,
+        };
         // Skip axis help on an invalid sketch name.
-        let mut words = code.split_whitespace();
+        let mut words = line.split('#').next()?.split_whitespace();
         if matches!(
             (words.next(), words.next()),
             (Some("sketch"), Some("X" | "Y"))
         ) {
             return None;
         }
-        geomera::source_highlights(code).find_map(|highlight| {
-            let (kind, span) = match highlight {
-                SourceHighlight::XAxis(span) => (Self::XAxis, span),
-                SourceHighlight::YAxis(span) => (Self::YAxis, span),
-                SourceHighlight::Origin(span) => (Self::Origin, span),
-                _ => return None,
-            };
-            (span.contains(&byte) || span.end == byte).then_some(kind)
-        })
+        Some(kind)
     }
 
     pub(super) fn card(self) -> Card {
@@ -138,6 +135,13 @@ mod tests {
     #[test]
     fn built_in_help_uses_the_hovered_reference() {
         use Builtin::*;
+        let at = |source, byte| {
+            geomera::source_highlights(source)
+                .filter(|highlight| {
+                    highlight.bytes().contains(&byte) || highlight.bytes().end == byte
+                })
+                .find_map(|highlight| Builtin::from_highlight(source, &highlight))
+        };
         for (source, token, expected) in [
             ("    A = origin", "origin", Some(Origin)),
             ("    on origin Edge", "origin", Some(Origin)),
@@ -159,12 +163,8 @@ mod tests {
             ("    A = B # X", "X", None),
         ] {
             let byte = source.find(token).unwrap();
-            assert_eq!(Builtin::at(source, byte), expected, "{source}");
-            assert_eq!(
-                Builtin::at(source, byte + token.len()),
-                expected,
-                "{source}"
-            );
+            assert_eq!(at(source, byte), expected, "{source}");
+            assert_eq!(at(source, byte + token.len()), expected, "{source}");
         }
     }
 }

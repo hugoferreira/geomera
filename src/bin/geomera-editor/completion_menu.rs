@@ -489,7 +489,8 @@ fn draw_popup(ui: &Ui, id: egui::Id, caret: Rect, menu: &mut Menu) -> Option<usi
 
 fn operand_appearance(operand: OperandSuggestionKind) -> (&'static str, Option<Icon>) {
     use OperandSuggestionKind as Kind;
-    let declaration = |kind: Declaration| (kind.label(), Some(Icon::Declaration(kind)));
+    let declaration =
+        |kind: Declaration| (help::declaration_label(kind), Some(Icon::Declaration(kind)));
     match operand {
         Kind::Line => declaration(Declaration::Line),
         Kind::Circle => declaration(Declaration::Circle),

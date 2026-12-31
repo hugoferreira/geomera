@@ -8,8 +8,10 @@
 | Solve component | A connected set of scalar parameters and relations that can be solved independently. Proposed. | [ADR 0012](adr/0012-incremental-solving.md) |
 | Invalidation scope | The cached solver or derived results that an edit makes stale. Proposed. | [ADR 0012](adr/0012-incremental-solving.md) |
 | Entity | A declared point or path. | [Sketch language](language.md#entities) |
+| Declaration keyword | The word that introduces a point or path declaration, such as `point`, `line`, or `circle`. | `SourceHighlight::DeclarationKeyword` in [source syntax](../src/syntax.rs) |
 | Path | A declared line, circle, arc, conic, or spline. | [Sketch language](language.md#entities), `SourceEntityKind::Path` in [source syntax](../src/syntax.rs) |
 | Path reference | A use of a declared path name, such as `H` in `H.center`. | `SourceHighlight::Path` in [source syntax](../src/syntax.rs) |
+| Property | A dot suffix that identifies a feature, coordinate, or measurement, such as `.center`, `.x`, or `.radius`. | `SourceProperty` in [the library](../src/lib.rs) |
 | Line | The finite segment between two named points. | [Sketch language](language.md#entities) |
 | Curve | A curved path, such as a circle, arc, conic, or spline. The typed IR stores conics and splines in its `curves` collection. | [Curve geometry](../src/curve_geometry.rs) |
 | Circular arc | A bounded portion of a circle between named endpoints, with a named center and a chosen direction. | [Sketch language](language.md#entities) |

@@ -205,7 +205,9 @@ pub(super) fn source_runs<'a>(
 ) -> impl Iterator<Item = Run> {
     geomera::source_highlights_with_entity_kinds(line, entity).map(|span| {
         let (bytes, kind) = match span {
-            SourceHighlight::Keyword(bytes) => (bytes, Kind::Keyword),
+            SourceHighlight::Keyword(bytes) | SourceHighlight::DeclarationKeyword(bytes, _) => {
+                (bytes, Kind::Keyword)
+            }
             SourceHighlight::XAxis(bytes) | SourceHighlight::XCoordinate(bytes) => {
                 (bytes, X_AXIS_KIND)
             }
@@ -220,7 +222,9 @@ pub(super) fn source_runs<'a>(
             | SourceHighlight::PointDeclaration(bytes)
             | SourceHighlight::Origin(bytes) => (bytes, Kind::Constant),
             SourceHighlight::Number(bytes) => (bytes, Kind::Number),
-            SourceHighlight::Property(bytes) => (bytes, Kind::Function),
+            SourceHighlight::Center(bytes) | SourceHighlight::Property(bytes, _) => {
+                (bytes, Kind::Function)
+            }
             SourceHighlight::Operator(bytes) => (bytes, Kind::Operator),
         };
         Run { bytes, kind }

@@ -19,7 +19,7 @@ use geomera::{ConstraintKind, ConstraintSource};
 use property::Property;
 
 pub(super) use constraint::operand_syntax;
-pub(super) use declaration::Declaration;
+pub(super) use declaration::{Declaration, label as declaration_label};
 pub(super) use hover::SourceHover;
 
 const WIDTH: f32 = 406.0;
@@ -104,7 +104,7 @@ impl Topic {
                 };
                 constraint::card(kind, status)
             }
-            Self::Declaration(kind) => kind.card(),
+            Self::Declaration(kind) => declaration::card(kind),
             Self::Builtin(kind) => kind.card(),
             Self::Property(property) => property.card(),
         }

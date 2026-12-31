@@ -1,4 +1,4 @@
-use super::{Builtin, Declaration, Property, Topic};
+use super::{Builtin, Property, Topic};
 use eframe::egui::{self, Rect, Response};
 use egui_pop_core::theme::Tokens;
 use egui_pop_editors::{
@@ -6,7 +6,7 @@ use egui_pop_editors::{
     assist::{AssistProvider, Hover, Reply, Request},
     buffer::{Pos, Span, byte_at},
 };
-use geomera::{SourceKeywordHelp, SourceMap};
+use geomera::{SourceHighlight, SourceKeywordHelp, SourceMap};
 use std::sync::mpsc::{self, Receiver, Sender};
 
 struct PendingHover {
@@ -133,20 +133,16 @@ impl SourceHover {
 }
 
 fn resolve(line: &str, byte: usize, row: usize, map: Option<&SourceMap>) -> Option<HelpAt> {
-    let keyword = keyword_at(line, byte);
-    if let Some(declaration) = keyword.as_ref().and_then(|help| declaration_at(line, help)) {
-        return Some(HelpAt::Card(Topic::Declaration(declaration)));
-    }
-    if let Some(builtin) = Builtin::at(line, byte) {
-        return Some(HelpAt::Card(Topic::Builtin(builtin)));
-    }
-    if let Some(help) = &keyword
-        && line[..help.bytes.start].ends_with('.')
-    {
-        if let Some(property) = Property::named(&line[help.bytes.clone()]) {
+    if let Some(highlight) = highlight_at(line, byte) {
+        if let SourceHighlight::DeclarationKeyword(_, kind) = highlight {
+            return Some(HelpAt::Card(Topic::Declaration(kind)));
+        }
+        if let Some(builtin) = Builtin::from_highlight(line, &highlight) {
+            return Some(HelpAt::Card(Topic::Builtin(builtin)));
+        }
+        if let Some(property) = highlight.property().and_then(Property::for_kind) {
             return Some(HelpAt::Card(Topic::Property(property)));
         }
-        return keyword.map(HelpAt::Keyword);
     }
     let code = line.split('#').next()?.trim_end();
     let start = code.len() - code.trim_start().len();
@@ -155,29 +151,43 @@ fn resolve(line: &str, byte: usize, row: usize, map: Option<&SourceMap>) -> Opti
     {
         return Some(HelpAt::Card(Topic::from(constraint)));
     }
-    keyword.map(HelpAt::Keyword)
+    keyword_at(line, byte).map(HelpAt::Keyword)
 }
 
-fn declaration_at(line: &str, help: &SourceKeywordHelp) -> Option<Declaration> {
-    if !matches!(line[..help.bytes.start].trim(), "" | "construction") {
-        return None;
+fn highlight_at(line: &str, byte: usize) -> Option<SourceHighlight> {
+    let mut preceding_property = None;
+    for highlight in geomera::source_highlights(line) {
+        let span = highlight.bytes();
+        if (span.contains(&byte) || span.end == byte)
+            && matches!(
+                highlight,
+                SourceHighlight::DeclarationKeyword(_, _)
+                    | SourceHighlight::XAxis(_)
+                    | SourceHighlight::YAxis(_)
+                    | SourceHighlight::Origin(_)
+            )
+        {
+            return Some(highlight);
+        }
+        if highlight.property().is_some() {
+            // Include the dot, and let the next property own its own dot in H.center.x.
+            if (span.start.saturating_sub(1)..span.end).contains(&byte) {
+                return Some(highlight);
+            }
+            if span.end == byte {
+                preceding_property = Some(highlight);
+            }
+        }
     }
-    Declaration::from_keyword(&line[help.bytes.clone()])
+    preceding_property
 }
 
 fn keyword_at(line: &str, byte: usize) -> Option<SourceKeywordHelp> {
-    geomera::source_keyword_help(line, byte)
-        .or_else(|| {
-            // The dot belongs to the property for hover purposes.
-            (line.as_bytes().get(byte) == Some(&b'.')).then_some(())?;
-            let suffix = byte + 1;
-            geomera::source_keyword_help(line, suffix).filter(|help| help.bytes.start == suffix)
-        })
-        .or_else(|| {
-            // The widget reports a caret column, which can round to the end of a word.
-            geomera::source_keyword_help(line, byte.checked_sub(1)?)
-                .filter(|help| help.bytes.end == byte)
-        })
+    geomera::source_keyword_help(line, byte).or_else(|| {
+        // The widget reports a caret column, which can round to the end of a word.
+        geomera::source_keyword_help(line, byte.checked_sub(1)?)
+            .filter(|help| help.bytes.end == byte)
+    })
 }
 
 fn plain_hover(line: &str, row: usize, help: SourceKeywordHelp) -> Hover {
@@ -195,6 +205,7 @@ fn plain_hover(line: &str, row: usize, help: SourceKeywordHelp) -> Hover {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::help::Declaration;
 
     #[test]
     fn property_hover_covers_the_dot_and_suffix() {
@@ -215,6 +226,17 @@ mod tests {
             assert!(resolve(&row, row.rfind(suffix).unwrap(), 0, None).is_none());
         }
         assert!(resolve("point center", 7, 0, None).is_none());
+    }
+
+    #[test]
+    fn chained_properties_get_separate_hover_cards() {
+        let line = "H.center.x = 5";
+        for (byte, title) in [(1, ".center"), (6, ".center"), (8, ".x"), (9, ".x")] {
+            assert!(matches!(
+                resolve(line, byte, 0, None),
+                Some(HelpAt::Card(Topic::Property(property))) if property.title == title
+            ));
+        }
     }
 
     #[test]
