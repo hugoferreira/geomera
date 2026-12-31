@@ -1,4 +1,8 @@
-use super::{constraint_help, declaration_help::Declaration, icons::Icon, keyword_help};
+use super::{
+    help::{self, Declaration},
+    icons::Icon,
+    keyword_completion,
+};
 use eframe::egui::{self, Key, Modifiers, Rect, Ui, Vec2};
 use egui_pop_core::theme::Tokens;
 use egui_pop_editors::{
@@ -91,7 +95,7 @@ impl Menu {
                 return None;
             }
             (
-                keyword_help::completions(&Request {
+                keyword_completion::completions(&Request {
                     id: Default::default(),
                     editor: source.id(),
                     version,
@@ -373,33 +377,23 @@ fn draw_popup(ui: &Ui, id: egui::Id, caret: Rect, menu: &mut Menu) -> Option<usi
         menu.visible_rows = 0;
         return None;
     }
-    let syntax_frame = constraint_help::inset(&tokens).inner_margin(4.0);
+    let syntax_frame = help::inset(&tokens).inner_margin(4.0);
     let syntax_chrome = syntax_frame.total_margin().sum();
     let mut syntax = menu.context.and_then(|context| {
         use PointCompletionContext::*;
         let pair = "midpoint(<point-ref>, <point-ref>)";
-        let (source, argument, arc_overload) = match context {
+        let (source, active): (_, &[usize]) = match context {
             MenuContext::Point(Placement) => return None,
             MenuContext::Point(MidpointFirst { allows_arc: true }) => (
                 "midpoint(<point-ref>, <point-ref>)\nmidpoint(<arc>)",
-                Some(0),
-                true,
+                &[0, 2],
             ),
-            MenuContext::Point(MidpointFirst { allows_arc: false }) => (pair, Some(0), false),
-            MenuContext::Point(MidpointSecond) => (pair, Some(1), false),
-            MenuContext::Operand(kind) => (constraint_help::operand_syntax(kind), None, false),
+            MenuContext::Point(MidpointFirst { allows_arc: false }) => (pair, &[0]),
+            MenuContext::Point(MidpointSecond) => (pair, &[1]),
+            MenuContext::Operand(kind) => (help::operand_syntax(kind), &[]),
         };
-        let mut job = constraint_help::syntax_layout(ui, &tokens, source);
+        let mut job = help::syntax_layout(ui, &tokens, source, active);
         job.wrap.max_width = (width - chrome.x - syntax_chrome.x).max(1.0);
-        let mut operands = job.sections.iter_mut().filter(|section| {
-            source[section.byte_range.start.0..section.byte_range.end.0].starts_with('<')
-        });
-        if let Some(section) = argument.and_then(|index| operands.nth(index)) {
-            section.format.underline = egui::Stroke::new(1.0, section.format.color);
-        }
-        if arc_overload && let Some(arc) = operands.last() {
-            arc.format.underline = egui::Stroke::new(1.0, arc.format.color);
-        }
         Some(ui.fonts_mut(|fonts| fonts.layout_job(job)))
     });
     let syntax_gap = 3.0;
@@ -493,40 +487,26 @@ fn draw_popup(ui: &Ui, id: egui::Id, caret: Rect, menu: &mut Menu) -> Option<usi
     clicked
 }
 
-enum RowGlyph {
-    Icon(Icon),
-    Declaration(Declaration),
-}
-
-impl RowGlyph {
-    fn paint(self, painter: &egui::Painter, rect: Rect, ink: egui::Color32) {
-        match self {
-            Self::Icon(icon) => icon.paint(painter, rect, ink),
-            Self::Declaration(kind) => kind.paint_icon(painter, rect, ink),
-        }
-    }
-}
-
-fn operand_appearance(operand: OperandSuggestionKind) -> (&'static str, Option<RowGlyph>) {
+fn operand_appearance(operand: OperandSuggestionKind) -> (&'static str, Option<Icon>) {
     use OperandSuggestionKind as Kind;
-    use RowGlyph::{Declaration as Glyph, Icon as Marker};
+    let declaration = |kind: Declaration| (kind.label(), Some(Icon::Declaration(kind)));
     match operand {
-        Kind::Line => ("Line", Some(Glyph(Declaration::Line))),
-        Kind::Circle => ("Circle", Some(Glyph(Declaration::Circle))),
-        Kind::Arc => ("Circular arc", Some(Glyph(Declaration::Arc))),
-        Kind::Ellipse => ("Ellipse", Some(Glyph(Declaration::Ellipse))),
-        Kind::Parabola => ("Parabola", Some(Glyph(Declaration::Parabola))),
-        Kind::Hyperbola => ("Hyperbola", Some(Glyph(Declaration::Hyperbola))),
-        Kind::Spline => ("Spline", Some(Glyph(Declaration::Spline))),
-        Kind::Axis => ("Sketch axis", Some(Marker(Icon::Origin))),
-        Kind::Point => ("Point", Some(Marker(Icon::Point))),
-        Kind::PointProperty => ("Property", Some(Marker(Icon::PointProperty))),
-        Kind::Support => ("Supporting path", Some(Marker(Icon::PointProperty))),
-        Kind::Origin => ("Built-in", Some(Marker(Icon::Origin))),
+        Kind::Line => declaration(Declaration::Line),
+        Kind::Circle => declaration(Declaration::Circle),
+        Kind::Arc => declaration(Declaration::Arc),
+        Kind::Ellipse => declaration(Declaration::Ellipse),
+        Kind::Parabola => declaration(Declaration::Parabola),
+        Kind::Hyperbola => declaration(Declaration::Hyperbola),
+        Kind::Spline => declaration(Declaration::Spline),
+        Kind::Axis => ("Sketch axis", Some(Icon::Origin)),
+        Kind::Point => ("Point", Some(Icon::Point)),
+        Kind::PointProperty => ("Property", Some(Icon::PointProperty)),
+        Kind::Support => ("Supporting path", Some(Icon::PointProperty)),
+        Kind::Origin => ("Built-in", Some(Icon::Origin)),
         Kind::Parameter => ("Parameter", None),
         Kind::FixedPose => (
             "Coordinates",
-            Some(Marker(Icon::Constraint(ConstraintKind::Coordinate))),
+            Some(Icon::Constraint(ConstraintKind::Coordinate)),
         ),
         Kind::Keyword => ("Keyword", None),
     }
@@ -558,7 +538,10 @@ fn suggestion_row(ui: &mut Ui, tokens: &Tokens, row: &Row, selected: bool) -> bo
         ItemKind::Function => ("Relation", Some(Icon::Constraint(ConstraintKind::Midpoint))),
         ItemKind::Variable => ("Point", Some(Icon::Point)),
         ItemKind::Field => ("Property", Some(Icon::PointProperty)),
-        ItemKind::Type => ("Arc · single argument", Some(Icon::Arc)),
+        ItemKind::Type => (
+            "Arc · single argument",
+            Some(Icon::Declaration(Declaration::Arc)),
+        ),
         ItemKind::Module => ("Built-in", Some(Icon::Origin)),
         ItemKind::Snippet => (
             "Coordinates",
@@ -568,9 +551,7 @@ fn suggestion_row(ui: &mut Ui, tokens: &Tokens, row: &Row, selected: bool) -> bo
         ItemKind::Constant => ("Unit", None),
         _ => ("Sketch word", None),
     };
-    let (kind, icon) = row
-        .operand
-        .map_or((kind, icon.map(RowGlyph::Icon)), operand_appearance);
+    let (kind, icon) = row.operand.map_or((kind, icon), operand_appearance);
     let inset = rect.shrink2(Vec2::new(8.0, 0.0));
     let mut label_left = inset.left();
     if let Some(icon) = icon {
@@ -649,7 +630,7 @@ mod tests {
         ] {
             let ctx = egui::Context::default();
             let row = format!("        {prefix}");
-            let source = crate::source_editor::document(&format!("{SOURCE}{row}"), &ctx);
+            let (source, _hover) = crate::source_editor::document(&format!("{SOURCE}{row}"));
             source.set_selection(Selection::caret(Pos::new(5, row.len())));
             source.request_focus();
             let frame = |events| {
@@ -659,7 +640,7 @@ mod tests {
                         ..Default::default()
                     },
                     |ui| {
-                        crate::source_editor::show(ui, &source, true, None);
+                        crate::source_editor::show(ui, &source, true);
                     },
                 );
                 output.textures_delta.clear();
@@ -690,7 +671,7 @@ mod tests {
         ctx.set_theme(egui::Theme::Dark);
         egui_pop_core::theme::install(&ctx, &egui_pop_core::theme::ThemeSpec::new("one-dark-pro"));
         let text = "sketch demo\n    point A, C, O\n    arc Cap = A -- C around O\n    circle H\n    constrain\n        H.center ";
-        let source = crate::source_editor::document(text, &ctx);
+        let (source, _hover) = crate::source_editor::document(text);
         source.set_selection(Selection::caret(Pos::new(5, 17)));
         source.request_focus();
         let time = std::cell::Cell::new(0.0);
@@ -707,7 +688,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    crate::source_editor::show(ui, &source, true, None);
+                    crate::source_editor::show(ui, &source, true);
                 },
             );
             output.textures_delta.clear();
@@ -759,7 +740,7 @@ mod tests {
     fn clicking_the_right_side_of_a_visible_unit_suggestion_edits_the_source() {
         let ctx = egui::Context::default();
         egui_pop_core::theme::install(&ctx, &egui_pop_core::theme::ThemeSpec::new("one-dark-pro"));
-        let source = crate::source_editor::document("sketch test\n    units ", &ctx);
+        let (source, _hover) = crate::source_editor::document("sketch test\n    units ");
         source.set_selection(Selection::caret(Pos::new(1, 10)));
         source.request_focus();
         let frame = |events| {
@@ -773,7 +754,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    crate::source_editor::show(ui, &source, true, None);
+                    crate::source_editor::show(ui, &source, true);
                 },
             );
             output.textures_delta.clear();

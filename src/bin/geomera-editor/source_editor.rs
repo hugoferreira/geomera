@@ -1,5 +1,4 @@
-use super::{highlight::SketchHighlighter, keyword_help::KeywordHelp};
-use eframe::egui;
+use super::{help::SourceHover, highlight::SketchHighlighter};
 use egui_pop_editors::{CodeEditor, EditorOutput, EditorState};
 
 fn source_buffer(id: impl Into<String>, text: &str) -> EditorState {
@@ -8,8 +7,8 @@ fn source_buffer(id: impl Into<String>, text: &str) -> EditorState {
         .highlighter(Box::new(SketchHighlighter::default()))
 }
 
-pub(super) fn document(text: &str, ctx: &egui::Context) -> EditorState {
-    source_buffer("sketch-source", text).assist(Box::new(KeywordHelp::new(ctx)))
+pub(super) fn document(text: &str) -> (EditorState, SourceHover) {
+    SourceHover::attach(source_buffer("sketch-source", text))
 }
 
 pub(super) fn draft(source: &EditorState) -> EditorState {
@@ -21,13 +20,8 @@ pub(super) fn draft(source: &EditorState) -> EditorState {
     draft
 }
 
-pub(super) fn show(
-    ui: &mut egui::Ui,
-    source: &EditorState,
-    editing: bool,
-    map: Option<&geomera::SourceMap>,
-) -> EditorOutput {
-    let output = super::completion_menu::show(ui, source, editing, |ui| {
+pub(super) fn show(ui: &mut eframe::egui::Ui, source: &EditorState, editing: bool) -> EditorOutput {
+    super::completion_menu::show(ui, source, editing, |ui| {
         // CodeEditor uses the available height as its minimum scroll viewport height.
         // Let scrollbars overlay the text area so they cannot grow the pane.
         ui.spacing_mut().scroll.floating_allocated_width = 0.0;
@@ -36,24 +30,20 @@ pub(super) fn show(
             .status(false)
             .assist(false)
             .show(ui, source)
-    });
-    if editing {
-        super::keyword_help::show_source_hover(&output.response, source, map);
-    }
-    output
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eframe::egui;
     use egui_pop_editors::{buffer::Pos, selection::Selection};
 
     #[test]
     fn typing_and_accepting_a_keyword_in_the_standalone_editor() {
         let ctx = egui::Context::default();
-        let source = document(
+        let (source, _hover) = document(
             "sketch test\n    point A, B, C, D\n    line AB = A -- B\n    line CD = C -- D\n    constrain\n         AB CD",
-            &ctx,
         );
         source.set_selection(Selection::caret(Pos::new(5, 8)));
         source.request_focus();
@@ -64,7 +54,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    show(ui, &source, true, None);
+                    show(ui, &source, true);
                 },
             );
             output.textures_delta.clear();

@@ -1,8 +1,18 @@
-use super::Card;
+mod drawing;
+
+use super::{Card, Footnote, Snippet};
+
+pub(super) use drawing::preview;
 use geomera::ConstraintKind as Kind;
 
 // Angle brackets identify replaceable operands in syntax templates.
-pub(super) fn get(kind: Kind) -> Card {
+struct Content {
+    description: &'static str,
+    syntax: &'static str,
+    example: &'static str,
+}
+
+fn content(kind: Kind) -> Content {
     let (description, syntax, example) = match kind {
         Kind::Fixed => (
             "Fix a point's position or the defining geometry of a line, circle or arc.",
@@ -140,10 +150,33 @@ pub(super) fn get(kind: Kind) -> Card {
             "refract AB CD at B across EF ratio 2",
         ),
     };
-    Card {
+    Content {
         description,
         syntax,
         example,
+    }
+}
+
+pub(super) fn card(kind: Kind, status: &'static str) -> Card {
+    let Content {
+        description,
+        syntax,
+        example,
+    } = content(kind);
+    Card {
+        title: kind.label(),
+        subtitle: status,
+        description,
+        syntax: Snippet::new(syntax),
+        footnote: Footnote::Example(example),
+    }
+}
+
+pub(crate) fn operand_syntax(kind: Kind) -> &'static str {
+    let syntax = content(kind).syntax;
+    match kind {
+        Kind::Horizontal | Kind::Vertical | Kind::Collinear => syntax,
+        _ => syntax.lines().next().unwrap_or_default(),
     }
 }
 
@@ -165,23 +198,22 @@ mod tests {
     spline Next = controls D, E, F, O
 ";
         for &kind in Kind::ALL {
-            let card = get(kind);
+            let example = content(kind).example;
             let source = if kind == Kind::Extended {
-                format!("{sketch}    {}\n", card.example)
+                format!("{sketch}    {}\n", example)
             } else {
-                let rows: String = card
-                    .example
+                let rows: String = example
                     .lines()
                     .map(|row| format!("        {row}\n"))
                     .collect();
                 format!("{sketch}    constrain\n{rows}")
             };
             let (_, map) = geomera::parse_with_source_map(&source)
-                .unwrap_or_else(|error| panic!("{}: {error}", card.example));
+                .unwrap_or_else(|error| panic!("{}: {error}", example));
             assert!(
                 map.constraints().iter().any(|source| source.kind == kind),
                 "expected {kind:?} for {:?}",
-                card.example,
+                example,
             );
         }
     }

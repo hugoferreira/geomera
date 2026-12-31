@@ -1,198 +1,10 @@
-use crate::{builtin_help::Builtin, declaration_help::Declaration};
-use eframe::egui::{self, Context, Id, Rect, Response};
-use egui_pop_core::theme::Tokens;
-use egui_pop_editors::assist::{
-    AssistProvider, CompletionItem, Hover, ItemKind, Reply, Request, Trigger,
-};
-use egui_pop_editors::buffer::{Pos, Span, byte_at};
-use geomera::{
-    ConstraintKind, ConstraintSource, GridShape, SourceMap, Units, source_keywords,
-    source_properties,
-};
+use egui_pop_editors::assist::{CompletionItem, ItemKind, Request, Trigger};
+use egui_pop_editors::buffer::byte_at;
+use geomera::{GridShape, Units, source_keywords, source_properties};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
 
 const WORD_REACH: usize = 5000;
 const WORD_LIMIT: usize = 50;
-
-struct PendingHover {
-    at: Pos,
-    version: u64,
-    reply: Reply<Option<Hover>>,
-}
-
-type HoverRequest = Arc<Mutex<Option<PendingHover>>>;
-
-#[derive(Clone, Copy)]
-struct IllustratedHover {
-    help: IllustratedHelp,
-    version: u64,
-}
-
-#[derive(Clone, Copy)]
-enum IllustratedHelp {
-    Declaration(Declaration),
-    Builtin(Builtin),
-    Constraint(Pos),
-}
-
-fn hover_id(editor: &str) -> Id {
-    Id::unique(("geomera-source-hover", editor))
-}
-
-pub(super) struct KeywordHelp {
-    ctx: Context,
-}
-
-impl KeywordHelp {
-    pub fn new(ctx: &Context) -> Self {
-        Self { ctx: ctx.clone() }
-    }
-}
-
-impl AssistProvider for KeywordHelp {
-    fn name(&self) -> String {
-        "Geomera source assist".into()
-    }
-
-    fn complete_while_typing(&self) -> bool {
-        false
-    }
-
-    fn hover(&mut self, request: &Request, reply: Reply<Option<Hover>>) {
-        // CodeEditor owns pointer-to-source hit testing. Handle its hover request
-        // after it draws, when we can consult this revision's source map.
-        self.ctx.data_mut(|data| {
-            data.insert_temp(
-                hover_id(&request.editor),
-                Some(Arc::new(Mutex::new(Some(PendingHover {
-                    at: request.at,
-                    version: request.version,
-                    reply,
-                })))),
-            );
-        });
-    }
-}
-
-pub(super) fn show_source_hover(
-    response: &Response,
-    source: &egui_pop_editors::EditorState,
-    map: Option<&SourceMap>,
-) {
-    let ctx = &response.ctx;
-    let id = hover_id(&source.id());
-    let anchor_id = id.with("illustrated-help");
-    let pointer = response.hover_pos();
-    let pending = ctx.data_mut(|data| data.remove_temp::<Option<HoverRequest>>(id).flatten());
-    if let Some(request) = pending.and_then(|request| request.lock().unwrap().take()) {
-        let mut anchor = None;
-        let mut plain = None;
-        if source.version() == request.version && pointer.is_some() {
-            let at = request.at;
-            let line = source.lines(at.line, at.line + 1);
-            let hover = hover_at(&line, at);
-            let byte = byte_at(&line, at.col);
-            let illustrated = Declaration::at(&line, byte)
-                .map(IllustratedHelp::Declaration)
-                .or_else(|| Builtin::at(&line, byte).map(IllustratedHelp::Builtin))
-                .or_else(|| {
-                    let constraint = constraint_at(map?, &line, at)?;
-                    (!hover
-                        .as_ref()
-                        .is_some_and(|help| operand_property_help(&line, help, constraint.kind)))
-                    .then_some(IllustratedHelp::Constraint(at))
-                });
-            anchor = illustrated.map(|help| IllustratedHover {
-                help,
-                version: request.version,
-            });
-            plain = if anchor.is_none() { hover } else { None };
-        }
-        ctx.data_mut(|data| data.insert_temp(anchor_id, anchor));
-        if plain.is_some() {
-            // The standalone widget polls replies on the next frame.
-            ctx.request_repaint();
-        }
-        request.reply.deliver(plain);
-    }
-
-    let Some(anchor) = ctx.data(|data| {
-        data.get_temp::<Option<IllustratedHover>>(anchor_id)
-            .flatten()
-    }) else {
-        return;
-    };
-    if anchor.version != source.version()
-        || pointer.is_none()
-        || ctx.input(|input| input.key_pressed(egui::Key::Escape))
-    {
-        ctx.data_mut(|data| data.remove::<Option<IllustratedHover>>(anchor_id));
-        return;
-    }
-    if ctx.input(|input| {
-        input.is_scrolling()
-            || input.pointer.any_down()
-            || input.pointer.time_since_last_movement() <= 0.5
-    }) {
-        return;
-    }
-    if let Some(pointer) = pointer {
-        egui::Tooltip::always_open(
-            ctx.clone(),
-            response.layer_id,
-            response.id,
-            Rect::from_center_size(pointer, egui::vec2(10.0, 18.0)),
-        )
-        .width(super::constraint_help::width(ctx))
-        .show(|ui| {
-            let tokens = Tokens::of(ctx);
-            match anchor.help {
-                IllustratedHelp::Declaration(kind) => kind.show(ui, &tokens),
-                IllustratedHelp::Builtin(kind) => kind.show(ui, &tokens),
-                IllustratedHelp::Constraint(at) => {
-                    let line = source.lines(at.line, at.line + 1);
-                    if let Some(constraint) = map.and_then(|map| constraint_at(map, &line, at)) {
-                        super::constraint_help::show(ui, &tokens, constraint);
-                    }
-                }
-            }
-        });
-    }
-}
-
-fn operand_property_help(line: &str, help: &Hover, kind: ConstraintKind) -> bool {
-    let Some(span) = help.span else { return false };
-    let start = byte_at(line, span.start.col);
-    let end = byte_at(line, span.end.col);
-    if !line[..start].ends_with('.') {
-        return false;
-    }
-    // Keep the constraint card on properties that the row directly drives.
-    // Other properties, such as H.center in a midpoint row, name an operand.
-    let drives_constraint = line[end..].trim_start().starts_with(['=', '<', '>'])
-        && matches!(
-            (kind, &line[start..end]),
-            (ConstraintKind::Coordinate, "x" | "y")
-                | (
-                    ConstraintKind::Radius,
-                    "radius" | "major" | "minor" | "focal" | "transverse" | "conjugate"
-                )
-                | (ConstraintKind::Diameter, "diameter")
-                | (ConstraintKind::Sweep, "sweep")
-        );
-    !drives_constraint
-}
-
-fn constraint_at<'a>(map: &'a SourceMap, line: &str, at: Pos) -> Option<&'a ConstraintSource> {
-    let byte = byte_at(line, at.col);
-    let code = line.split('#').next()?.trim_end();
-    if byte <= code.len() && byte >= code.len() - code.trim_start().len() {
-        map.constraint_at(at.line, byte..byte)
-    } else {
-        None
-    }
-}
 
 pub(super) fn completions(request: &Request) -> Vec<CompletionItem> {
     if request.version != request.state.version() {
@@ -369,26 +181,10 @@ fn language_items(
         .collect()
 }
 
-fn hover_at(line: &str, at: Pos) -> Option<Hover> {
-    let byte = byte_at(line, at.col);
-    let help = geomera::source_keyword_help(line, byte).or_else(|| {
-        // The widget reports a caret column, which can round to the end of a word.
-        geomera::source_keyword_help(line, byte.checked_sub(1)?)
-            .filter(|help| help.bytes.end == byte)
-    })?;
-    let start = Pos::new(at.line, line[..help.bytes.start].chars().count());
-    let end = Pos::new(at.line, line[..help.bytes.end].chars().count());
-    Some(Hover {
-        text: help.description.into(),
-        code: Some(help.example.into()),
-        span: Some(Span::new(start, end)),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui_pop_editors::EditorState;
+    use egui_pop_editors::{EditorState, buffer::Pos};
 
     fn complete(source: &str, trigger: Trigger) -> Vec<CompletionItem> {
         let (line, text) = source.lines().enumerate().last().unwrap();
@@ -486,7 +282,7 @@ mod tests {
     }
 
     #[test]
-    fn completes_and_explains_intersection_in_a_point_declaration() {
+    fn completes_intersection_in_a_point_declaration() {
         let items = complete("sketch demo\n    construction point P=int", Trigger::Typing);
         assert_eq!(
             items,
@@ -494,14 +290,6 @@ mod tests {
         );
         let items = complete("sketch demo\n    point int", Trigger::Typing);
         assert!(items.iter().all(|item| item.label != "intersection"));
-        let line = "    point P = intersection(Edge, Arc.support)";
-        let start = line.find("intersection").unwrap();
-        assert!(
-            hover_at(line, Pos::new(0, start))
-                .unwrap()
-                .text
-                .contains("both operands")
-        );
     }
 
     #[test]
@@ -539,23 +327,5 @@ mod tests {
         );
         let explicit = complete("sketch demo\n    grid 2.5 ", Trigger::Explicit);
         assert_eq!(explicit.len(), GridShape::ALL.len());
-    }
-
-    #[test]
-    fn hover_resolves_the_editor_caret_on_either_edge_of_a_keyword() {
-        let line = "    tangent Wall Hole left at P # λ left";
-        let start = line.find("left").unwrap();
-        let end = start + "left".len();
-        for col in [start, start + 1, end] {
-            let hover = hover_at(line, Pos::new(8, col)).unwrap();
-            assert_eq!(
-                hover.span,
-                Some(Span::new(Pos::new(8, start), Pos::new(8, end)))
-            );
-            assert!(hover.text.contains("left side"));
-        }
-        let comment_col = line[..line.rfind("left").unwrap()].chars().count();
-        assert!(hover_at(line, Pos::new(8, comment_col)).is_none());
-        assert!(hover_at("    circle tangent", Pos::new(3, 13)).is_none());
     }
 }

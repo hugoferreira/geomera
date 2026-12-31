@@ -1,4 +1,4 @@
-use crate::icons::Icon;
+use crate::{help, icons::Icon};
 use eframe::egui::{self, Painter, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 use egui_pop_core::theme::Tokens;
 use geomera::{ConstraintKind, ConstraintSource, Geometry, Position, SourceEntity};
@@ -336,8 +336,8 @@ pub(super) fn paint(
             picked = Some(line);
         }
         egui::Tooltip::for_enabled(&response)
-            .width(crate::constraint_help::width(ui.ctx()))
-            .show(|ui| crate::constraint_help::show(ui, tokens, source));
+            .width(help::width(ui.ctx()))
+            .show(|ui| help::show_constraint(ui, tokens, source));
     }
     picked
 }

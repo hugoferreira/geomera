@@ -1,7 +1,8 @@
-use crate::{constraint_help, icons::Icon};
-use eframe::egui::{Align2, FontId, Label, Painter, Rect, Sense, Stroke, Ui, pos2, vec2};
+use super::{Card, Footnote, Snippet};
+use crate::icons::Icon;
+use eframe::egui::{Align2, Color32, FontId, Painter, Rect, Stroke, pos2, vec2};
 use egui_pop_core::theme::Tokens;
-use geomera::{SourceEntityKind, SourceHighlight};
+use geomera::SourceHighlight;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Builtin {
@@ -37,7 +38,7 @@ impl Builtin {
         })
     }
 
-    pub(super) fn show(self, ui: &mut Ui, tokens: &Tokens) {
+    pub(super) fn card(self) -> Card {
         let (title, subtitle, description, syntax) = match self {
             Self::Origin => (
                 "Origin",
@@ -58,24 +59,21 @@ impl Builtin {
                 "on P Y\ndistance A B along Y = 10\nsymmetric A B about Y",
             ),
         };
-        ui.set_width(constraint_help::width(ui.ctx()));
-        ui.spacing_mut().item_spacing.y = 7.0;
-        constraint_help::header(ui, tokens, title, subtitle, |painter, rect, ink| {
-            if self == Self::Origin {
-                Icon::Origin.paint(painter, rect, ink);
-            } else {
-                self.axes(painter, rect.shrink(6.0), tokens);
-            }
-        });
-        ui.add(Label::new(description).wrap());
-        constraint_help::inset(tokens).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let code = constraint_help::syntax_layout_with_entities(ui, tokens, syntax, |name| {
-                matches!(name, "A" | "B" | "P").then_some(SourceEntityKind::Point)
-            });
-            ui.add(Label::new(code).wrap());
-        });
-        self.sketch(ui, tokens);
+        Card {
+            title,
+            subtitle,
+            description,
+            syntax: Snippet::new(syntax).with_entities(&["A", "B", "P"], &[]),
+            footnote: Footnote::None,
+        }
+    }
+
+    pub(super) fn icon(self, painter: &Painter, rect: Rect, ink: Color32, tokens: &Tokens) {
+        if self == Self::Origin {
+            Icon::Origin.paint(painter, rect, ink);
+        } else {
+            self.axes(painter, rect.shrink(6.0), tokens);
+        }
     }
 
     fn axes(self, painter: &Painter, rect: Rect, tokens: &Tokens) {
@@ -109,38 +107,32 @@ impl Builtin {
         painter.circle_filled(center, 3.0, tokens.accent.default);
     }
 
-    fn sketch(self, ui: &mut Ui, tokens: &Tokens) {
-        constraint_help::inset(tokens)
-            .inner_margin(0.0)
-            .show(ui, |ui| {
-                let (response, painter) =
-                    ui.allocate_painter(vec2(ui.available_width(), 88.0), Sense::hover());
-                let rect = response.rect.shrink2(vec2(12.0, 8.0));
-                let origin = rect.center();
-                self.axes(&painter, rect, tokens);
-                let font = FontId::monospace(11.0);
-                painter.text(
-                    pos2(rect.right() - 6.0, origin.y - 4.0),
-                    Align2::RIGHT_BOTTOM,
-                    "X",
-                    font.clone(),
-                    tokens.status.danger,
-                );
-                painter.text(
-                    pos2(origin.x + 8.0, rect.top()),
-                    Align2::LEFT_TOP,
-                    "Y",
-                    font.clone(),
-                    tokens.status.success,
-                );
-                painter.text(
-                    origin + vec2(7.0, 7.0),
-                    Align2::LEFT_TOP,
-                    "(0, 0)",
-                    font,
-                    tokens.text.strong,
-                );
-            });
+    pub(super) fn preview(self, painter: &Painter, rect: Rect, tokens: &Tokens) {
+        let rect = rect.shrink2(vec2(12.0, 8.0));
+        let origin = rect.center();
+        self.axes(painter, rect, tokens);
+        let font = FontId::monospace(11.0);
+        painter.text(
+            pos2(rect.right() - 6.0, origin.y - 4.0),
+            Align2::RIGHT_BOTTOM,
+            "X",
+            font.clone(),
+            tokens.status.danger,
+        );
+        painter.text(
+            pos2(origin.x + 8.0, rect.top()),
+            Align2::LEFT_TOP,
+            "Y",
+            font.clone(),
+            tokens.status.success,
+        );
+        painter.text(
+            origin + vec2(7.0, 7.0),
+            Align2::LEFT_TOP,
+            "(0, 0)",
+            font,
+            tokens.text.strong,
+        );
     }
 }
 

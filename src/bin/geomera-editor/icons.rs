@@ -1,3 +1,4 @@
+use crate::help::Declaration;
 use eframe::egui::{self, Color32, Painter, Rect, Response, Stroke, Ui, Vec2, pos2};
 use egui_pop_core::theme::Tokens;
 use geomera::ConstraintKind as Kind;
@@ -17,9 +18,9 @@ pub(super) enum Icon {
     Constraints,
     Point,
     PointProperty,
-    Arc,
     Origin,
     Constraint(Kind),
+    Declaration(Declaration),
 }
 
 impl Icon {
@@ -178,24 +179,74 @@ impl Icon {
                 path(&[(5.0, 7.0), (5.0, 17.0), (19.0, 17.0)]);
                 dot(5.0, 17.0);
             }
-            Self::Arc => {
-                path(&[
-                    (4.0, 16.0),
-                    (4.6, 12.9),
-                    (6.3, 10.3),
-                    (8.9, 8.6),
-                    (12.0, 8.0),
-                    (15.1, 8.6),
-                    (17.7, 10.3),
-                    (19.4, 12.9),
-                    (20.0, 16.0),
-                ]);
-            }
             Self::Origin => {
                 path(&[(4.0, 12.0), (20.0, 12.0)]);
                 path(&[(12.0, 4.0), (12.0, 20.0)]);
                 dot(12.0, 12.0);
             }
+            Self::Declaration(kind) => match kind {
+                Declaration::Point => dot(12.0, 12.0),
+                Declaration::Line => {
+                    path(&[(4.0, 18.0), (20.0, 6.0)]);
+                    dot(4.0, 18.0);
+                    dot(20.0, 6.0);
+                }
+                Declaration::Arc => {
+                    path(&[
+                        (5.0, 19.0),
+                        (6.1, 13.6),
+                        (9.1, 9.1),
+                        (13.6, 6.1),
+                        (19.0, 5.0),
+                    ]);
+                    dot(5.0, 19.0);
+                    dot(19.0, 5.0);
+                }
+                Declaration::Circle => {
+                    circle(12.0, 12.0, 7.4);
+                    dot(12.0, 12.0);
+                }
+                Declaration::Ellipse => {
+                    painter.add(egui::epaint::EllipseShape::stroke(
+                        rect.center(),
+                        Vec2::new(9.0, 5.9) * unit,
+                        stroke,
+                    ));
+                    dot(12.0, 12.0);
+                }
+                Declaration::Parabola => {
+                    path(&[
+                        (18.0, 4.0),
+                        (11.5, 7.0),
+                        (8.0, 10.0),
+                        (7.2, 12.0),
+                        (8.0, 14.0),
+                        (11.5, 17.0),
+                        (18.0, 20.0),
+                    ]);
+                    dot(12.0, 12.0);
+                }
+                Declaration::Hyperbola => {
+                    path(&[
+                        (20.5, 4.0),
+                        (16.1, 8.0),
+                        (14.4, 12.0),
+                        (16.1, 16.0),
+                        (20.5, 20.0),
+                    ]);
+                    dot(7.0, 12.0);
+                }
+                Declaration::Spline => {
+                    painter.add(egui::epaint::CubicBezierShape::from_points_stroke(
+                        [(4.0, 18.0), (8.0, 2.0), (15.0, 21.0), (20.0, 6.0)].map(point),
+                        false,
+                        Color32::TRANSPARENT,
+                        stroke,
+                    ));
+                    dot(4.0, 18.0);
+                    dot(20.0, 6.0);
+                }
+            },
             Self::Constraint(kind) => match kind {
                 Kind::Snap => {
                     for x in [7.0, 17.0] {

@@ -1,14 +1,12 @@
-mod builtin_help;
 mod canvas;
 mod completion_menu;
-mod constraint_help;
 mod constraint_overlay;
-mod declaration_help;
 mod feedback;
+mod help;
 mod highlight;
 mod icon_study;
 mod icons;
-mod keyword_help;
+mod keyword_completion;
 mod links;
 mod point_drag;
 mod preview;
@@ -53,6 +51,7 @@ struct ReleasedDrag {
 
 struct Editor {
     source: EditorState,
+    source_hover: help::SourceHover,
     path: Option<PathBuf>,
     disk_source: String,
     file_error: Option<String>,
@@ -89,11 +88,12 @@ impl Editor {
     fn new(source: String, path: Option<PathBuf>, ctx: &egui::Context) -> Self {
         ctx.set_theme(egui::Theme::Dark);
         theme::install(ctx, &editor_theme());
-        let editor = source_editor::document(&source, ctx);
+        let (editor, source_hover) = source_editor::document(&source);
         Self {
             saved_revision: editor.version(),
             disk_source: source,
             source: editor,
+            source_hover,
             path,
             file_error: None,
             preview: None,
@@ -549,14 +549,19 @@ impl Editor {
             .drag
             .as_ref()
             .map_or(&self.source, |drag| &drag.edit.draft);
-        // Source help also applies to parsed constraints in an inconsistent sketch.
-        let map = self
-            .preview
-            .as_ref()
-            .filter(|(revision, _)| *revision == source.version())
-            .and_then(|(_, preview)| preview.as_ref().ok())
-            .map(|(_, map)| map);
-        let output = source_editor::show(ui, source, self.drag.is_none(), map);
+        let output = source_editor::show(ui, source, self.drag.is_none());
+        if self.drag.is_none() {
+            // Source help also applies to parsed constraints in an inconsistent sketch.
+            let map = self
+                .preview
+                .as_ref()
+                .filter(|(revision, _)| *revision == source.version())
+                .and_then(|(_, preview)| preview.as_ref().ok())
+                .map(|(_, map)| map);
+            self.source_hover.show(&output.response, source, map);
+        } else {
+            self.source_hover.clear();
+        }
         for signal in output.signals {
             match signal {
                 Signal::Changed { .. } if self.drag.is_none() => {
