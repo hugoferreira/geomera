@@ -13,7 +13,12 @@ Copy the drawing you see as SVG or DXF.
 hole-diameter edits took 3.8 ms total, about 48× faster than solving each edit
 from scratch. [Benchmark details](docs/editor-performance.md#independent-circle-size-edits)
 
-![Geomera editor showing sketch source beside a dimensioned, hatched flange with circular holes and a rounded slot](docs/editor-preview.png)
+![Dragging a point on a slotted flange in Geomera updates the curved outline, hatching, dimensions, and sketch source](docs/slotted-flange-drag.gif)
+
+The slotted flange drag is shown at recorded speed.
+[Canvas close-up](docs/slotted-flange-drag-detail.gif) ·
+[Flange screenshot](docs/editor-preview.png) ·
+[Hatched spline screenshot](docs/editor-spline-preview.png)
 
 [Slotted flange source](examples/slotted-flange.geom) ·
 [Sketch gallery](examples/README.md) ·
