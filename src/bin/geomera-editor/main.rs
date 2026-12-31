@@ -1,5 +1,6 @@
 mod canvas;
 mod completion_menu;
+mod constraint_help;
 mod constraint_overlay;
 mod feedback;
 mod highlight;
@@ -546,7 +547,14 @@ impl Editor {
             .drag
             .as_ref()
             .map_or(&self.source, |drag| &drag.edit.draft);
-        let output = source_editor::show(ui, source, self.drag.is_none());
+        // Source help also applies to parsed constraints in an inconsistent sketch.
+        let map = self
+            .preview
+            .as_ref()
+            .filter(|(revision, _)| *revision == source.version())
+            .and_then(|(_, preview)| preview.as_ref().ok())
+            .map(|(_, map)| map);
+        let output = source_editor::show(ui, source, self.drag.is_none(), map);
         for signal in output.signals {
             match signal {
                 Signal::Changed { .. } if self.drag.is_none() => {
@@ -847,10 +855,18 @@ mod tests {
         assert!(compact.iter().any(|label| label == "Preview"));
     }
 
-    #[test]
-    fn resting_over_a_keyword_shows_help_in_the_standalone_source_pane() {
+    #[rstest::rstest]
+    #[case("    constrain", &["Start a block of relationships"])]
+    #[case("        horizontal AB", &["Horizontal", "horizontal <segment>",
+        "horizontal <point-ref> <point-ref>", "Before", "After"])]
+    fn resting_over_source_shows_the_expected_help(#[case] row: &str, #[case] expected: &[&str]) {
         let ctx = egui::Context::default();
         let mut editor = Editor::new(geomera::BRACKET.into(), None, &ctx);
+        let (sketch, map) = geomera::parse_with_source_map(geomera::BRACKET).unwrap();
+        editor.publish_preview(
+            editor.source.version(),
+            Ok((geomera::solve(&sketch).into(), map)),
+        );
         let mut frame = |time, events| {
             let mut output = ctx.run_ui(
                 egui::RawInput {
@@ -875,13 +891,13 @@ mod tests {
                 let egui::Shape::Text(text) = &clipped.shape else {
                     return None;
                 };
-                if text.galley.text() != "    constrain" {
+                if text.galley.text() != row {
                     return None;
                 }
-                let cursor = egui::text::CCursor::new(7);
+                let cursor = egui::text::CCursor::new(row.len() - row.trim_start().len() + 3);
                 Some(text.pos + text.galley.pos_from_cursor(cursor).center().to_vec2())
             })
-            .expect("constrain row is painted");
+            .expect("source row is painted");
         let press = |pressed| egui::Event::PointerButton {
             pos: pointer,
             button: egui::PointerButton::Primary,
@@ -905,12 +921,17 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert!(
-            painted_text
-                .iter()
-                .any(|text| text.contains("Start a block of relationships")),
-            "{painted_text:?}"
-        );
+        for expected in expected {
+            assert!(
+                painted_text.iter().any(|text| text.contains(expected)),
+                "{painted_text:?}"
+            );
+        }
+        let moved = frame(1.0, vec![egui::Event::PointerGone]);
+        assert!(!moved.shapes.iter().any(|shape| match &shape.shape {
+            egui::Shape::Text(text) => text.galley.text().contains(expected[0]),
+            _ => false,
+        }));
     }
 
     #[test]

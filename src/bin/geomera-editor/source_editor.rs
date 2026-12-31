@@ -21,8 +21,13 @@ pub(super) fn draft(source: &EditorState) -> EditorState {
     draft
 }
 
-pub(super) fn show(ui: &mut egui::Ui, source: &EditorState, editing: bool) -> EditorOutput {
-    super::completion_menu::show(ui, source, editing, |ui| {
+pub(super) fn show(
+    ui: &mut egui::Ui,
+    source: &EditorState,
+    editing: bool,
+    map: Option<&geomera::SourceMap>,
+) -> EditorOutput {
+    let output = super::completion_menu::show(ui, source, editing, |ui| {
         // CodeEditor uses the available height as its minimum scroll viewport height.
         // Let scrollbars overlay the text area so they cannot grow the pane.
         ui.spacing_mut().scroll.floating_allocated_width = 0.0;
@@ -31,7 +36,11 @@ pub(super) fn show(ui: &mut egui::Ui, source: &EditorState, editing: bool) -> Ed
             .status(false)
             .assist(false)
             .show(ui, source)
-    })
+    });
+    if editing {
+        super::keyword_help::show_constraint_hover(&output.response, source, map);
+    }
+    output
 }
 
 #[cfg(test)]
@@ -55,7 +64,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    show(ui, &source, true);
+                    show(ui, &source, true, None);
                 },
             );
             output.textures_delta.clear();

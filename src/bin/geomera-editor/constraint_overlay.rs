@@ -335,17 +335,9 @@ pub(super) fn paint(
         if response.clicked() {
             picked = Some(line);
         }
-        response.on_hover_ui(|ui| {
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new(prefix)
-                        .monospace()
-                        .color(tokens.accent.default),
-                );
-                ui.label(name);
-            });
-            ui.weak(format!("{strength} constraint"));
-        });
+        egui::Tooltip::for_enabled(&response)
+            .width(crate::constraint_help::width(ui.ctx()))
+            .show(|ui| crate::constraint_help::show(ui, tokens, source));
     }
     picked
 }
@@ -394,7 +386,21 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(text, ["04:", "Fixed geometry", "Hard constraint"]);
+        for expected in [
+            "04:",
+            "Fixed geometry",
+            "Hard constraint",
+            "Example",
+            "A = origin",
+            "Before",
+            "After",
+        ] {
+            assert!(text.contains(&expected), "{text:?}");
+        }
+        assert!(
+            text.iter()
+                .any(|text| text.contains("<point-ref> = origin"))
+        );
     }
 
     #[test]

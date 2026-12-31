@@ -358,7 +358,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    crate::source_editor::show(ui, &source, true);
+                    crate::source_editor::show(ui, &source, true, None);
                 },
             );
             output.textures_delta.clear();

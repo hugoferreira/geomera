@@ -1,13 +1,33 @@
-use eframe::egui::Context;
+use eframe::egui::{self, Context, Id, Rect, Response};
+use egui_pop_core::theme::Tokens;
 use egui_pop_editors::assist::{
     AssistProvider, CompletionItem, Hover, ItemKind, Reply, Request, Trigger,
 };
 use egui_pop_editors::buffer::{Pos, Span, byte_at};
-use geomera::{GridShape, Units, source_keywords, source_properties};
+use geomera::{ConstraintSource, GridShape, SourceMap, Units, source_keywords, source_properties};
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 const WORD_REACH: usize = 5000;
 const WORD_LIMIT: usize = 50;
+
+struct PendingHover {
+    at: Pos,
+    version: u64,
+    reply: Reply<Option<Hover>>,
+}
+
+type HoverRequest = Arc<Mutex<Option<PendingHover>>>;
+
+#[derive(Clone, Copy)]
+struct ConstraintHover {
+    at: Pos,
+    version: u64,
+}
+
+fn hover_id(editor: &str) -> Id {
+    Id::unique(("geomera-source-hover", editor))
+}
 
 pub(super) struct KeywordHelp {
     ctx: Context,
@@ -29,18 +49,97 @@ impl AssistProvider for KeywordHelp {
     }
 
     fn hover(&mut self, request: &Request, reply: Reply<Option<Hover>>) {
-        let response = (request.version == request.state.version())
-            .then(|| {
-                let line = request.state.lines(request.at.line, request.at.line + 1);
-                hover_at(&line, request.at)
-            })
-            .flatten();
-        let has_help = response.is_some();
-        reply.deliver(response);
-        if has_help {
-            // The standalone widget polls replies on the next frame.
-            self.ctx.request_repaint();
+        // CodeEditor owns pointer-to-source hit testing. Handle its hover request
+        // after it draws, when we can consult this revision's source map.
+        self.ctx.data_mut(|data| {
+            data.insert_temp(
+                hover_id(&request.editor),
+                Some(Arc::new(Mutex::new(Some(PendingHover {
+                    at: request.at,
+                    version: request.version,
+                    reply,
+                })))),
+            );
+        });
+    }
+}
+
+pub(super) fn show_constraint_hover(
+    response: &Response,
+    source: &egui_pop_editors::EditorState,
+    map: Option<&SourceMap>,
+) {
+    let ctx = &response.ctx;
+    let id = hover_id(&source.id());
+    let anchor_id = id.with("constraint");
+    let pointer = response.hover_pos();
+    let lookup = |at: Pos| {
+        let line = source.lines(at.line, at.line + 1);
+        let constraint = map.and_then(|map| constraint_at(map, &line, at));
+        (line, constraint)
+    };
+    let pending = ctx.data_mut(|data| data.remove_temp::<Option<HoverRequest>>(id).flatten());
+    if let Some(request) = pending.and_then(|request| request.lock().unwrap().take()) {
+        let mut anchor = None;
+        let mut plain = None;
+        if source.version() == request.version && pointer.is_some() {
+            let (line, constraint) = lookup(request.at);
+            if constraint.is_some() {
+                anchor = Some(ConstraintHover {
+                    at: request.at,
+                    version: request.version,
+                });
+            } else {
+                plain = hover_at(&line, request.at);
+            }
         }
+        ctx.data_mut(|data| data.insert_temp(anchor_id, anchor));
+        if plain.is_some() {
+            // The standalone widget polls replies on the next frame.
+            ctx.request_repaint();
+        }
+        request.reply.deliver(plain);
+    }
+
+    let Some(anchor) = ctx.data(|data| {
+        data.get_temp::<Option<ConstraintHover>>(anchor_id)
+            .flatten()
+    }) else {
+        return;
+    };
+    if anchor.version != source.version()
+        || pointer.is_none()
+        || ctx.input(|input| input.key_pressed(egui::Key::Escape))
+    {
+        ctx.data_mut(|data| data.remove::<Option<ConstraintHover>>(anchor_id));
+        return;
+    }
+    if ctx.input(|input| {
+        input.is_scrolling()
+            || input.pointer.any_down()
+            || input.pointer.time_since_last_movement() <= 0.5
+    }) {
+        return;
+    }
+    if let (Some(pointer), Some(constraint)) = (pointer, lookup(anchor.at).1) {
+        egui::Tooltip::always_open(
+            ctx.clone(),
+            response.layer_id,
+            response.id,
+            Rect::from_center_size(pointer, egui::vec2(10.0, 18.0)),
+        )
+        .width(super::constraint_help::width(ctx))
+        .show(|ui| super::constraint_help::show(ui, &Tokens::of(ctx), constraint));
+    }
+}
+
+fn constraint_at<'a>(map: &'a SourceMap, line: &str, at: Pos) -> Option<&'a ConstraintSource> {
+    let byte = byte_at(line, at.col);
+    let code = line.split('#').next()?.trim_end();
+    if byte <= code.len() && byte >= code.len() - code.trim_start().len() {
+        map.constraint_at(at.line, byte..byte)
+    } else {
+        None
     }
 }
 
