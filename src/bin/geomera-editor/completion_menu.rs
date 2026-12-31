@@ -14,7 +14,7 @@ use egui_pop_editors::{
     selection::Selection,
 };
 use geomera::{
-    ConstraintKind, ConstraintOperandCompletion, ConstraintOperandSite, OperandSuggestionKind,
+    ConstraintKind, ConstraintOperandSite, DeclarationOperandSite, OperandSuggestionKind,
     PointCompletionContext, PointSuggestionKind,
 };
 
@@ -42,6 +42,7 @@ struct Menu {
 enum MenuContext {
     Point(PointCompletionContext),
     Operand(ConstraintKind),
+    Declaration(&'static str, &'static [usize]),
 }
 
 #[derive(Clone)]
@@ -68,11 +69,25 @@ impl Menu {
         let version = source.version();
         let line = source.lines(at.line, at.line + 1);
         let byte = byte_at(&line, at.col);
-        let point = line[..byte]
-            .contains('=')
+        let declaration = DeclarationOperandSite::at(&line, byte)
+            .and_then(|site| site.complete(&source.text(), at.line));
+        let point = (declaration.is_none() && line[..byte].contains('='))
             .then(|| geomera::complete_point_constraint(&source.text(), at.line, byte))
             .flatten();
-        let (items, context) = if let Some(point) = point {
+        let (items, context) = if let Some(declaration) = declaration {
+            let context = MenuContext::Declaration(declaration.syntax, declaration.active_operands);
+            (
+                operand_items(
+                    &line,
+                    at.line,
+                    byte,
+                    declaration.replace,
+                    declaration.items,
+                    true,
+                ),
+                Some(context),
+            )
+        } else if let Some(point) = point {
             let items = point_items(
                 &line,
                 at.line,
@@ -89,9 +104,12 @@ impl Menu {
             .and_then(|site| site.complete(&source.text(), at.line))
         {
             let context = MenuContext::Operand(operand.constraint);
-            (operand_items(&line, at.line, byte, operand), Some(context))
+            (
+                operand_items(&line, at.line, byte, operand.replace, operand.items, false),
+                Some(context),
+            )
         } else {
-            if matches!(trigger, Trigger::Character('=' | '(' | ',' | ' ')) {
+            if matches!(trigger, Trigger::Character('=' | '(' | ',' | ' ' | '-')) {
                 return None;
             }
             (
@@ -161,7 +179,8 @@ pub(super) fn show(
             ctx.input(|input| {
                 input.events.iter().find_map(|event| match event {
                     egui::Event::Text(text)
-                        if let Some(ch @ ('.' | '=' | '(' | ',' | ' ')) = text.chars().last() =>
+                        if let Some(ch @ ('.' | '=' | '(' | ',' | ' ' | '-')) =
+                            text.chars().last() =>
                     {
                         Some(Trigger::Character(ch))
                     }
@@ -312,21 +331,42 @@ fn operand_items(
     line: &str,
     row: usize,
     byte: usize,
-    completion: ConstraintOperandCompletion,
+    range: std::ops::Range<usize>,
+    items: Vec<(String, OperandSuggestionKind)>,
+    declaration: bool,
 ) -> Vec<Row> {
-    let range = completion.replace;
     let span = Span::new(
         Pos::new(row, line[..range.start].chars().count()),
         Pos::new(row, line[..range.end].chars().count()),
     );
-    completion
-        .items
+    items
         .into_iter()
         .filter_map(|(name, kind)| {
             if byte == range.end && name == line[range.clone()] {
                 return None;
             }
             let mut item = CompletionItem::new(name);
+            if declaration {
+                let mut insertion = item.label.clone();
+                let before = &line[..range.start];
+                if before.ends_with(['=', ',', '-'])
+                    || (insertion.starts_with('-') && !before.ends_with(char::is_whitespace))
+                    || (range.is_empty() && before.ends_with(char::is_alphanumeric))
+                {
+                    insertion.insert(0, ' ');
+                }
+                let suffix = line[range.end..].trim_start();
+                if kind == OperandSuggestionKind::Keyword
+                    && (suffix.is_empty() || suffix.starts_with('#'))
+                {
+                    if matches!(item.label.as_str(), "intersection" | "extended") {
+                        insertion.push('(');
+                    } else {
+                        insertion.push(' ');
+                    }
+                }
+                item = item.insert(insertion);
+            }
             item.replace = Some(span);
             Some(Row {
                 item,
@@ -354,8 +394,11 @@ fn accept(source: &EditorState, menu: &Menu, index: usize) -> Option<(Signal, bo
         )
         .ok()?;
     source.request_focus();
-    let follow = matches!(menu.context, Some(MenuContext::Point(_)))
-        && (text.ends_with('(') || text.ends_with(", "));
+    let follow = match menu.context {
+        Some(MenuContext::Point(_)) => text.ends_with('(') || text.ends_with(", "),
+        Some(MenuContext::Declaration(..)) => text.ends_with(['(', ' ']),
+        _ => false,
+    };
     Some((
         Signal::Changed {
             version,
@@ -391,6 +434,7 @@ fn draw_popup(ui: &Ui, id: egui::Id, caret: Rect, menu: &mut Menu) -> Option<usi
             MenuContext::Point(MidpointFirst { allows_arc: false }) => (pair, &[0]),
             MenuContext::Point(MidpointSecond) => (pair, &[1]),
             MenuContext::Operand(kind) => (help::operand_syntax(kind), &[]),
+            MenuContext::Declaration(syntax, active) => (syntax, active),
         };
         let mut job = help::syntax_layout(ui, &tokens, source, active);
         job.wrap.max_width = (width - chrome.x - syntax_chrome.x).max(1.0);
@@ -505,6 +549,7 @@ fn operand_appearance(operand: OperandSuggestionKind) -> (&'static str, Option<I
         Kind::Support => ("Supporting path", Some(Icon::PointProperty)),
         Kind::Origin => ("Built-in", Some(Icon::Origin)),
         Kind::Parameter => ("Parameter", None),
+        Kind::Number => ("Value", None),
         Kind::FixedPose => (
             "Coordinates",
             Some(Icon::Constraint(ConstraintKind::Coordinate)),
@@ -605,6 +650,67 @@ fn suggestion_row(ui: &mut Ui, tokens: &Tokens, row: &Row, selected: bool) -> bo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typing_geometry_declarations_completes_distinct_points() {
+        const SOURCE: &str = "sketch demo\n    point A, B, O\n    circle Hole\n";
+        for (prefix, input, expected, text) in [
+            ("line AB ", "=", &["A", "B", "O"][..], "line AB = A"),
+            ("line AB = A -", "-", &["B", "O"], "line AB = A -- B"),
+            (
+                "arc Cap = A -- B around",
+                " ",
+                &["O"],
+                "arc Cap = A -- B around O",
+            ),
+            (
+                "arc Cap = A -- B aroun",
+                "d",
+                &["O"],
+                "arc Cap = A -- B around O",
+            ),
+        ] {
+            let ctx = egui::Context::default();
+            let row = format!("    {prefix}");
+            let (source, _hover) = crate::source_editor::document(&format!("{SOURCE}{row}"));
+            source.set_selection(Selection::caret(Pos::new(3, row.len())));
+            source.request_focus();
+            let frame = |events| {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        crate::source_editor::show(ui, &source, true);
+                    },
+                );
+                output.textures_delta.clear();
+            };
+            frame(vec![]);
+            frame(vec![egui::Event::Text(input.into())]);
+            let id = egui::Id::unique(("geomera-completion", source.id()));
+            let menu = ctx
+                .data(|data| data.get_temp::<Option<Menu>>(id))
+                .flatten()
+                .unwrap();
+            let labels: Vec<_> = menu
+                .items
+                .iter()
+                .map(|row| row.item.label.as_str())
+                .collect();
+            assert_eq!(labels, expected);
+            assert!(matches!(menu.context, Some(MenuContext::Declaration(..))));
+            frame(vec![egui::Event::Key {
+                key: Key::Tab,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }]);
+            assert!(source.text().ends_with(text), "{}", source.text());
+        }
+    }
 
     #[test]
     fn typing_constraint_operands_uses_the_grammar_and_replaces_dotted_prefixes() {

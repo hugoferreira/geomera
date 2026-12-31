@@ -118,6 +118,10 @@ to find text in **Source**, which also supports replace, undo, and folding by
 indentation. Type a keyword prefix for suggestions or press Ctrl+Space
 to open the completion list. Use the wheel or scrollbar to browse, the
 arrow keys or Page Up and Page Down to select, and Tab or Enter to accept.
+In geometry declarations, `line AB =` offers named points. After
+`arc Cap = A -- B around`, the list offers named points distinct from
+both endpoints. Conic and spline declarations offer the appropriate
+points, guide paths, and keywords as you enter each operand.
 After a point reference and `=`, the list offers point placement syntax and
 references from the sketch. In `midpoint(`, choose a point reference to start
 the two-point form or a circular arc for the single-argument form. After the

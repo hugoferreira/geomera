@@ -3,7 +3,10 @@ use super::*;
 use crate::syntax::Property;
 use std::ops::Range;
 
+mod declarations;
 mod forms;
+
+pub use declarations::{DeclarationCompletion, DeclarationOperandSite};
 
 /// The operand currently being entered in a point constraint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +52,7 @@ pub enum OperandSuggestionKind {
     Support,
     Origin,
     Parameter,
+    Number,
     FixedPose,
     Keyword,
 }
@@ -382,6 +386,7 @@ pub fn complete_point_constraint(source: &str, row: usize, byte: usize) -> Optio
 struct DeclarationKind {
     declaration: K,
     ellipse_trim: bool,
+    trim_guide: bool,
 }
 
 impl DeclarationKind {
@@ -499,9 +504,16 @@ fn completion_declarations(source: &str, row: usize) -> Option<Declarations<'_>>
                 }
             }
             _ => {
+                let first = tokens.nth(2);
+                let second = tokens.next();
                 let kind = DeclarationKind {
                     declaration,
-                    ellipse_trim: declaration == K::Ellipse && tokens.nth(3) == Some(Word(K::From)),
+                    ellipse_trim: declaration == K::Ellipse && second == Some(Word(K::From)),
+                    trim_guide: matches!(
+                        (declaration, first, second),
+                        (K::Ellipse, Some(_), Some(Word(K::Axes)))
+                            | (K::Spline, Some(Word(K::Controls)), _)
+                    ),
                 };
                 for (name, _) in source_entity_names(line).filter(|(name, _)| identifier(name)) {
                     entities.entry(name).or_insert(kind);

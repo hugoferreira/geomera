@@ -15,8 +15,9 @@ use syntax::{
 };
 
 pub use completion::{
-    ConstraintOperandCompletion, ConstraintOperandSite, OperandSuggestionKind, PointCompletion,
-    PointCompletionContext, PointSuggestionKind, complete_point_constraint,
+    ConstraintOperandCompletion, ConstraintOperandSite, DeclarationCompletion,
+    DeclarationOperandSite, OperandSuggestionKind, PointCompletion, PointCompletionContext,
+    PointSuggestionKind, complete_point_constraint,
 };
 
 const MAX_SOURCE_BYTES: usize = 64 * 1024;
