@@ -1808,7 +1808,7 @@ mod tests {
     }
 
     #[test]
-    fn a_driven_ellipse_drag_paints_the_curve_and_hatches_in_the_input_frame() {
+    fn a_driven_ellipse_drag_paints_the_curve_and_hatches_after_the_worker_reply() {
         let source = include_str!("../../../examples/elliptic-trim.geom");
         let (sketch, mut map) = geomera::parse_with_source_map(source).unwrap();
         let ctx = egui::Context::default();
@@ -1861,8 +1861,20 @@ mod tests {
             &mut editor,
             vec![egui::Event::PointerMoved(from), press(from, true)],
         );
-        let output = frame(&mut editor, vec![egui::Event::PointerMoved(to)]);
+        frame(&mut editor, vec![egui::Event::PointerMoved(to)]);
         assert!(editor.worker.is_none());
+        let drag = editor.drag.as_ref().unwrap();
+        assert!(drag.pending);
+        assert!(drag.drawable.is_none());
+        editor.start_preview(&ctx);
+        let worker = editor.worker.take().unwrap();
+        let (result, solver) = worker
+            .result
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap();
+        editor.preview_solver = solver;
+        editor.accept_output(worker.request, result.unwrap());
+        let output = frame(&mut editor, Vec::new());
         let drag = editor.drag.as_ref().unwrap();
         assert!(!drag.pending);
         let (report, branch) = drag.drawable.as_ref().unwrap();

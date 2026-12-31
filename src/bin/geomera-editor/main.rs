@@ -17,7 +17,7 @@ use egui_pop_core::theme::{self, ThemeSpec};
 use egui_pop_editors::markers::{Diagnostic as SourceDiagnostic, Severity};
 use egui_pop_editors::{EditorState, Signal};
 use geomera::{Diagnostic, Geometry, PreviewSolver, SolveReport, SourceEntity, SourceMap};
-use preview::{Preview, PreviewJob, PreviewRequest};
+use preview::{DragSolve, DrawingHint, Preview, PreviewJob, PreviewOutput, PreviewRequest};
 use std::path::PathBuf;
 use std::sync::{Arc, mpsc::TryRecvError};
 
@@ -25,7 +25,7 @@ struct DragPreview {
     edit: point_drag::PointDrag,
     preview: Option<(u64, Preview)>,
     drawable: Option<(Arc<SolveReport>, usize)>,
-    continued: Option<Geometry>,
+    continued: Option<Arc<Geometry>>,
     pending: bool,
     point: usize,
     branch: usize,
@@ -44,7 +44,7 @@ struct Editor {
     preview_solver: PreviewSolver,
     drag: Option<DragPreview>,
     released_point: Option<(u64, usize, geomera::Position)>,
-    released_drawing: Option<Geometry>,
+    released_drawing: Option<Arc<Geometry>>,
     last_drag_id: u64,
     branch: usize,
     branch_chosen: bool,
@@ -104,7 +104,7 @@ impl Editor {
                     self.worker = None;
                     self.preview_solver = solver;
                     if let Some(result) = result {
-                        self.accept_preview(request, result);
+                        self.accept_output(request, result);
                     }
                 }
                 Err(TryRecvError::Empty) => {}
@@ -124,18 +124,38 @@ impl Editor {
         self.start_preview(ctx);
     }
 
+    fn accept_output(&mut self, request: PreviewRequest, output: PreviewOutput) {
+        match output {
+            PreviewOutput::Report(result) => self.accept_preview(request, *result),
+            PreviewOutput::Drawing(drawing) => self.accept_drag_drawing(request, drawing),
+        }
+    }
+
     fn start_preview(&mut self, ctx: &egui::Context) {
         if self.worker.is_some() {
             return;
         }
         let next = if let Some(drag) = &mut self.drag {
             std::mem::take(&mut drag.pending).then(|| {
+                let hint = if let Some(geometry) = &drag.continued {
+                    Some(DrawingHint::Continued(Arc::clone(geometry)))
+                } else if let Some((report, branch)) = &drag.drawable {
+                    Some(DrawingHint::Report(Arc::clone(report), *branch))
+                } else {
+                    self.last_solved
+                        .as_ref()
+                        .map(|report| DrawingHint::Report(Arc::clone(report), self.branch))
+                };
                 (
                     PreviewRequest::Drag {
                         id: drag.edit.id,
                         revision: drag.edit.draft.version(),
                     },
                     drag.edit.draft.text(),
+                    Some(DragSolve {
+                        point: drag.point,
+                        hint,
+                    }),
                 )
             })
         } else {
@@ -143,16 +163,37 @@ impl Editor {
                 (
                     PreviewRequest::Source(self.source.version()),
                     self.source.text(),
+                    None,
                 )
             })
         };
-        if let Some((request, source)) = next {
+        if let Some((request, source, drag)) = next {
             self.worker = Some(PreviewJob::start(
                 request,
                 source,
+                drag,
                 std::mem::take(&mut self.preview_solver),
                 ctx.clone(),
             ));
+        }
+    }
+
+    fn accept_drag_drawing(&mut self, request: PreviewRequest, drawing: Arc<Geometry>) {
+        match request {
+            PreviewRequest::Drag { id, .. } => {
+                if let Some(drag) = &mut self.drag
+                    && drag.edit.source_revision == self.source.version()
+                    && drag.edit.id == id
+                {
+                    drag.continued = Some(drawing);
+                }
+            }
+            PreviewRequest::Source(revision) if revision == self.source.version() => {
+                // Release committed the draft while its drawing was being refined.
+                self.released_drawing = Some(drawing);
+                self.pending = true;
+            }
+            _ => {}
         }
     }
 
@@ -416,8 +457,8 @@ impl Editor {
             return;
         }
         if drag.edit.update(target) {
-            let now = std::time::Instant::now();
-            self.update_drag_preview(|| now.elapsed() >= std::time::Duration::from_millis(5));
+            drag.pending = true;
+            let _ = drag.edit.draft.set_diagnostics(None, Vec::new());
         }
         if finished {
             let drag = self.drag.take().unwrap();
@@ -457,39 +498,6 @@ impl Editor {
                 self.cancel_preview_job(ctx);
             }
         }
-    }
-
-    fn update_drag_preview(&mut self, over_budget: impl Fn() -> bool) {
-        let drag = self.drag.as_mut().unwrap();
-        if self.worker.is_none()
-            && self.preview_solver.can_solve_drag_in_frame()
-            && let Ok((sketch, mut map)) = geomera::parse_with_source_map(&drag.edit.draft.text())
-        {
-            if let Some(report) = self.preview_solver.try_solve_direct_drag(&sketch) {
-                self.preview_solver.populate_source_mobility(&mut map);
-                drag.pending = false;
-                let request = PreviewRequest::Drag {
-                    id: drag.edit.id,
-                    revision: drag.edit.draft.version(),
-                };
-                self.accept_preview(request, Ok((report, map)));
-                return;
-            }
-            let hint = Self::canvas_geometry(Some(drag), self.last_solved.as_deref(), self.branch);
-            if let Some(hint) = hint
-                && let Some(geometry) =
-                    self.preview_solver
-                        .try_refine_drag(&sketch, hint, drag.point, over_budget)
-            {
-                drag.continued = Some(geometry);
-                drag.preview = None;
-                drag.pending = false;
-                let _ = drag.edit.draft.set_diagnostics(None, Vec::new());
-                return;
-            }
-        }
-        drag.pending = true;
-        let _ = drag.edit.draft.set_diagnostics(None, Vec::new());
     }
 
     fn save(&mut self) {
@@ -553,7 +561,7 @@ impl Editor {
         branch: usize,
     ) -> Option<&'a Geometry> {
         drag.and_then(|drag| {
-            drag.continued.as_ref().or_else(|| {
+            drag.continued.as_deref().or_else(|| {
                 let (report, branch) = drag.drawable.as_ref()?;
                 drawable_geometry(report, *branch)
             })
@@ -609,7 +617,7 @@ impl Editor {
             .filter(|(revision, _, _)| *revision == self.source.version())
             .map(|(_, point, target)| (point, target));
         let geometry = if released_point.is_some() {
-            self.released_drawing.as_ref().or(geometry)
+            self.released_drawing.as_deref().or(geometry)
         } else {
             geometry
         };
@@ -919,7 +927,10 @@ mod tests {
         let (send, receive) = mpsc::channel();
         let (sketch, map) = geomera::parse_with_source_map(geomera::BRACKET).unwrap();
         send.send((
-            Some(Ok((geomera::solve(&sketch).into(), map))),
+            Some(PreviewOutput::Report(Box::new(Ok((
+                geomera::solve(&sketch).into(),
+                map,
+            ))))),
             PreviewSolver::default(),
         ))
         .unwrap();
@@ -1021,7 +1032,10 @@ mod tests {
         let worker = editor.worker.take().unwrap();
         let (result, solver) = worker.result.recv_timeout(Duration::from_secs(2)).unwrap();
         editor.preview_solver = solver;
-        let result = result.unwrap();
+        let PreviewOutput::Report(result) = result.unwrap() else {
+            panic!("expected a full preview");
+        };
+        let result = *result;
         let expected = Arc::clone(&result.as_ref().unwrap().0);
         editor.accept_preview(worker.request, result);
         editor.drag_point(&ctx, 0, start, end, point_drag::Precision::Pointer(2), true);
@@ -1044,7 +1058,7 @@ mod tests {
     }
 
     #[test]
-    fn a_continued_drag_keeps_its_drawing_until_the_committed_solve() {
+    fn releasing_during_refinement_keeps_the_drawing_and_queues_a_full_solve() {
         let ctx = egui::Context::default();
         let source = include_str!("../../../tests/fixtures/drag/coupled_arc.geom");
         let mut editor = Editor::new(source.into(), None, &ctx);
@@ -1057,25 +1071,57 @@ mod tests {
         let target = geomera::Position { x: 0.0, y: -1.5 };
         let precision = point_drag::Precision::Pointer(3);
         editor.drag_point(&ctx, 2, start, target, precision, false);
-        // State assertions should not depend on the test runner's scheduling.
-        editor.update_drag_preview(|| false);
-        let drag = editor.drag.as_ref().unwrap();
-        assert!(drag.preview.is_none());
-        let drawing = drag.continued.as_ref().unwrap();
+        // Hold the worker reply until after release so the ordering is deterministic.
+        let drag = editor.drag.as_mut().unwrap();
+        let request = PreviewRequest::Drag {
+            id: drag.edit.id,
+            revision: drag.edit.draft.version(),
+        };
+        let sketch = geomera::parse(&drag.edit.draft.text()).unwrap();
+        let drawing = editor
+            .preview_solver
+            .try_refine_drag(
+                &sketch,
+                editor
+                    .last_solved
+                    .as_ref()
+                    .unwrap()
+                    .geometry
+                    .as_ref()
+                    .unwrap(),
+                2,
+                || false,
+            )
+            .unwrap();
         assert!((drawing.points[2].position.y - target.y).abs() < 1e-8);
-        assert!(!geomera::hatch_strokes(drawing, 0.0).is_empty());
-        assert!(!drag.pending);
+        assert!(!geomera::hatch_strokes(&drawing, 0.0).is_empty());
         assert_eq!(editor.source.text(), source);
+        let (send, receive) = mpsc::channel();
+        drag.pending = false;
+        editor.worker = Some(PreviewJob {
+            result: receive,
+            obsolete: Arc::new(AtomicBool::new(false)),
+            request,
+        });
         editor.drag_point(&ctx, 2, start, target, precision, true);
         assert!(editor.drag.is_none());
-        assert!(editor.pending);
-        assert!(editor.released_drawing.is_some());
+        assert!(!editor.pending);
+        assert_eq!(
+            editor.worker.as_ref().unwrap().request,
+            PreviewRequest::Source(editor.source.version())
+        );
 
+        send.send((
+            Some(PreviewOutput::Drawing(Arc::new(drawing))),
+            std::mem::take(&mut editor.preview_solver),
+        ))
+        .unwrap();
         editor.poll_preview(&ctx);
+        assert!(editor.released_drawing.is_some());
         let worker = editor.worker.take().unwrap();
         let (result, solver) = worker.result.recv_timeout(Duration::from_secs(2)).unwrap();
         editor.preview_solver = solver;
-        editor.accept_preview(worker.request, result.unwrap());
+        editor.accept_output(worker.request, result.unwrap());
         assert!(editor.released_drawing.is_none());
         assert!((editor.current_geometry().unwrap().points[2].position.y - target.y).abs() < 1e-8);
     }
@@ -1083,7 +1129,7 @@ mod tests {
     #[test]
     fn drag_keeps_a_completed_frame_while_coalescing_to_the_newest_request() {
         let ctx = egui::Context::default();
-        let source = "sketch drag\n    grid 5\n    point A, Site\n    constrain\n        A = (4, 5)\n        Site = (30, 0)\n        snap Site\n";
+        let source = "sketch drag\n    point A\n    constrain\n        A = (4, 5)\n";
         let mut editor = Editor::new(source.into(), None, &ctx);
         let (sketch, map) = geomera::parse_with_source_map(source).unwrap();
         editor.publish_preview(
@@ -1116,7 +1162,7 @@ mod tests {
         assert!(!worker.obsolete.load(std::sync::atomic::Ordering::Relaxed));
         let (result, solver) = worker.result.recv_timeout(Duration::from_secs(2)).unwrap();
         editor.preview_solver = solver;
-        editor.accept_preview(request, result.unwrap());
+        editor.accept_output(request, result.unwrap());
         let drag = editor.drag.as_ref().unwrap();
         assert!(drag.preview.is_none(), "older ranges cannot mark the draft");
         let (report, branch) = drag.drawable.as_ref().unwrap();
@@ -1144,7 +1190,7 @@ mod tests {
         assert_eq!(editor.released_point, Some((revision, 0, newest)));
         let (result, solver) = worker.result.recv_timeout(Duration::from_secs(2)).unwrap();
         editor.preview_solver = solver;
-        editor.accept_preview(worker.request, result.unwrap());
+        editor.accept_output(worker.request, result.unwrap());
         assert!(editor.released_point.is_none());
         let settled = editor.current_geometry().unwrap().points[0].position;
         assert!((settled.x - newest.x).hypot(settled.y - newest.y) < 1e-8);

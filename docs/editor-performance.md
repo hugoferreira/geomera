@@ -454,3 +454,14 @@ included parsing, solving, and JSON output.
 The final build matched the baseline's status, degrees of freedom,
 diagnostics, five profiles, and two exact lattice sites. It also matched
 all 27 SVG hatch strokes within 2.4 × 10⁻¹² sketch units.
+
+## Editor solve scheduling
+
+The editor sends initial solves, source edits, and drag drafts to a
+background worker. Direct drag validation and bounded refinement run
+there too. While the worker runs, the canvas keeps the most recent
+geometry and draws the dragged point at the pointer target. Completion
+wakes the UI and applies the result to the matching source revision or
+active drag. The editor coalesces pointer updates to the latest pending
+draft. Releasing a refined draft queues a full solve for its diagnostics
+and solution choices.
