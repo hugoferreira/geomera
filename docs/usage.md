@@ -126,6 +126,12 @@ After a constraint keyword and a space, suggestions can narrow by operand.
 `parallel` and `perpendicular` offer lines, while `on A` offers paths, applicable
 `.support` references, and the sketch axes. Operand suggestions are also
 available for `horizontal`, `vertical`, `collinear`, `before`, and `length`.
+For `tangent AB`, the list offers circles, arcs, and curves that can use an
+explicit contact point. It also suggests qualifiers such as `left`, `external`,
+or `at` where they apply. Other forms include `gap`, `along`, `continue`,
+`symmetric`, `smooth`, `refract`, `snap`, distance and angle operands, fixed
+geometry, rigid groups, and derived points. Value positions offer named
+parameters where the grammar accepts them.
 Type a dot after an entity name for property completions. Hover over a
 keyword or property for an example. Open **Diagnostics** in the status
 bar for explanations and links to affected source lines. Click the

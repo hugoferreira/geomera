@@ -1,5 +1,6 @@
 use super::*;
 mod completion;
+mod contact_syntax;
 mod curves;
 mod parameters;
 mod relations;

@@ -1,4 +1,5 @@
 //! Resolve constraint operands and lower source forms into the typed IR.
+use super::contact_syntax::{ContactForm, ContactPath};
 use super::parameters::{self, QuantityKind};
 use super::{Entity, midpoint_call, syntax};
 use crate::curve_geometry::CurveDefinition;
@@ -594,6 +595,7 @@ impl OperandReader<'_> {
             return Err(self.error("expected two lines, circles or arcs"));
         };
         let (a, b) = (self.locus(a.text())?, self.locus(b.text())?);
+        let form = ContactPath::of(a).pair(ContactPath::of(b), tangent, false);
         let line = |locus| match locus {
             Locus::Line(index) => Some((index, false)),
             Locus::Segment(index) => Some((index, !legacy_support)),
@@ -616,6 +618,7 @@ impl OperandReader<'_> {
         }
         if let Some(((line, bounded), curve)) =
             line(a).zip(round(b)).or_else(|| line(b).zip(round(a)))
+            && form == Some(ContactForm::Side)
         {
             let side = match modifiers {
                 [] => Side::Either,
@@ -645,6 +648,7 @@ impl OperandReader<'_> {
         }
         if let Some((first, second)) = round(a).zip(round(b))
             && first.supporting() != second.supporting()
+            && form == Some(ContactForm::Branch)
         {
             let branch = match modifiers {
                 [Word(K::External)] => CircleBranch::External,

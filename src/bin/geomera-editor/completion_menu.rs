@@ -523,6 +523,11 @@ fn operand_appearance(operand: OperandSuggestionKind) -> (&'static str, Option<R
         Kind::PointProperty => ("Property", Some(Marker(Icon::PointProperty))),
         Kind::Support => ("Supporting path", Some(Marker(Icon::PointProperty))),
         Kind::Origin => ("Built-in", Some(Marker(Icon::Origin))),
+        Kind::Parameter => ("Parameter", None),
+        Kind::FixedPose => (
+            "Coordinates",
+            Some(Marker(Icon::Constraint(ConstraintKind::Coordinate))),
+        ),
         Kind::Keyword => ("Keyword", None),
     }
 }
@@ -625,6 +630,14 @@ mod tests {
             "sketch demo\n    point A, B\n    line Edge = A -- B\n    circle Hole\n    constrain\n";
         for (prefix, input, found, excluded, accepted) in [
             ("parallel", " ", "Edge", "Hole", "parallel Edge"),
+            ("tangent Edge", " ", "Hole", "Edge", "tangent Edge Hole"),
+            (
+                "tangent Edge Hole",
+                " ",
+                "at",
+                "Edge",
+                "tangent Edge Hole at",
+            ),
             ("on A", " ", "X", "B", "on A Edge"),
             (
                 "on A Edge",

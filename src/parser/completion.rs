@@ -1,6 +1,9 @@
+use super::contact_syntax::{ContactForm, ContactPath};
 use super::*;
 use crate::syntax::Property;
 use std::ops::Range;
+
+mod forms;
 
 /// The operand currently being entered in a point constraint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,19 +48,30 @@ pub enum OperandSuggestionKind {
     PointProperty,
     Support,
     Origin,
+    Parameter,
+    FixedPose,
     Keyword,
 }
 
 /// The position of a partially typed operand in a constraint statement.
 pub struct ConstraintOperandSite<'a> {
-    operation: K,
+    operation: Operation<'a>,
     arguments: Vec<Token<'a>>,
+    following: Vec<Token<'a>>,
     prefix: &'a str,
     replace: Range<usize>,
-    followed_by_at: bool,
+    soft: bool,
 }
 
-/// Suggestions for an operand in a directional, incidence, or length constraint.
+#[derive(Clone, Copy)]
+enum Operation<'a> {
+    Keyword(K),
+    Assignment(&'a str, S),
+    Derived(K, &'a str),
+    RigidMember,
+}
+
+/// Suggestions for an operand in a constraint.
 pub struct ConstraintOperandCompletion {
     pub constraint: ConstraintKind,
     /// Byte range in the current line, including any suffix of the operand.
@@ -75,8 +89,42 @@ enum OperandSlot {
     SupportingLoci,
     SplineLoci,
     Arcs,
-    OnKeyword,
+    Directions,
+    PointsOrDirections,
+    LinesArcsOrPoints,
+    ExtendedTarget,
+    Splines,
+    Interface,
+    RigidMembers,
+    Contact(ContactSlot),
+    Keywords(&'static [K]),
+    Parameters,
+    MeasureTarget { angles: bool },
+    FixedPose(K),
     None,
+}
+
+#[derive(Clone, Copy)]
+struct ContactSlot {
+    tangent: bool,
+    legacy: bool,
+    first: Option<ContactPath>,
+    suffix: Option<ContactForm>,
+    has_curve: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    Sketch,
+    Constraint,
+    Rigid,
+}
+
+struct Declarations<'a> {
+    entities: HashMap<&'a str, DeclarationKind>,
+    parameters: Vec<&'a str>,
+    grid: bool,
+    scope: Scope,
 }
 
 impl ConstraintOperandSite<'_> {
@@ -84,33 +132,30 @@ impl ConstraintOperandSite<'_> {
     pub fn at(line: &str, byte: usize) -> Option<ConstraintOperandSite<'_>> {
         let replace = operand_range(line, byte)?;
         let tokens = statement_tokens(&line[..replace.start]);
-        let [Word(operation), arguments @ ..] = constraint_body(&tokens) else {
-            return None;
+        let body = constraint_body(&tokens);
+        let soft = constraint_disabled(&tokens).1.len() != body.len();
+        let (operation, arguments) = match body {
+            [Word(K::Construction), rest @ ..] => forms::derived(rest)?,
+            [Word(K::Point), _, Punct(S::Equal), ..] => forms::derived(body)?,
+            [
+                target,
+                Punct(operator @ (S::Equal | S::AtLeast | S::AtMost)),
+                rest @ ..,
+            ] => (Operation::Assignment(target.text(), *operator), rest),
+            [Word(keyword), rest @ ..] if forms::supports(*keyword) => {
+                (Operation::Keyword(*keyword), rest)
+            }
+            [] => (Operation::RigidMember, body),
+            _ => return None,
         };
-        if !matches!(
-            operation,
-            K::Parallel
-                | K::Perpendicular
-                | K::Horizontal
-                | K::Vertical
-                | K::Collinear
-                | K::On
-                | K::Before
-                | K::Length
-        ) || arguments.iter().any(|token| matches!(token, Punct(_)))
-        {
-            return None;
-        }
-        let followed_by_at = matches!(
-            syntax::tokens(line[replace.end..].split('#').next().unwrap_or_default()).next(),
-            Some((Word(K::At), _))
-        );
+        let following = statement_tokens(line[replace.end..].split('#').next().unwrap_or_default());
         Some(ConstraintOperandSite {
-            operation: *operation,
+            operation,
             arguments: arguments.to_vec(),
+            following,
             prefix: &line[replace.start..byte],
             replace,
-            followed_by_at,
+            soft,
         })
     }
 
@@ -118,92 +163,25 @@ impl ConstraintOperandSite<'_> {
     pub fn complete(self, source: &str, row: usize) -> Option<ConstraintOperandCompletion> {
         use OperandSlot as Slot;
         use OperandSuggestionKind as Kind;
-        let entities = constraint_entities(source, row)?;
-        let point = |token: &Token<'_>| is_point_reference(&entities, token.text());
-        let line = |token: &Token<'_>| {
-            entities
-                .get(token.text())
-                .is_some_and(|entity| entity.declaration == K::Line)
-        };
-        let (constraint, slot) = match (self.operation, self.arguments.as_slice()) {
-            (op @ (K::Parallel | K::Perpendicular), arguments) => {
-                let slot = match arguments {
-                    [] => Slot::Lines,
-                    [first] if line(first) => Slot::Lines,
-                    _ => Slot::None,
-                };
-                let constraint = if op == K::Parallel {
-                    ConstraintKind::Parallel
-                } else {
-                    ConstraintKind::Perpendicular
-                };
-                (constraint, slot)
-            }
-            (op @ (K::Horizontal | K::Vertical), arguments) => {
-                let slot = match arguments {
-                    [] => Slot::LinesOrPoints,
-                    [first] if point(first) => Slot::Points,
-                    _ => Slot::None,
-                };
-                let constraint = if op == K::Horizontal {
-                    ConstraintKind::Horizontal
-                } else {
-                    ConstraintKind::Vertical
-                };
-                (constraint, slot)
-            }
-            (K::Collinear, arguments) => (
-                ConstraintKind::Collinear,
-                match arguments {
-                    [] => Slot::LinesOrPoints,
-                    [first] if line(first) => Slot::Lines,
-                    [first] if point(first) => Slot::Points,
-                    [first, second] if point(first) && point(second) => Slot::Points,
-                    _ => Slot::None,
-                },
-            ),
-            (K::On, arguments) => (
-                ConstraintKind::Incidence,
-                match arguments {
-                    [] => Slot::Points,
-                    [first] if point(first) && self.followed_by_at => Slot::SplineLoci,
-                    [first] if point(first) => Slot::Loci,
-                    [first, Word(K::Supporting)] if point(first) => Slot::SupportingLoci,
-                    _ => Slot::None,
-                },
-            ),
-            (K::Before, arguments) => (
-                ConstraintKind::ArcOrder,
-                match arguments {
-                    [] => Slot::Points,
-                    [first] if point(first) => Slot::Points,
-                    [first, second] if first != second && point(first) && point(second) => {
-                        Slot::OnKeyword
-                    }
-                    [first, second, Word(K::On)]
-                        if first != second && point(first) && point(second) =>
-                    {
-                        Slot::Arcs
-                    }
-                    _ => Slot::None,
-                },
-            ),
-            (K::Length, []) => (ConstraintKind::Length, Slot::LinesOrArcs),
-            (K::Length, _) => (ConstraintKind::Length, Slot::None),
-            _ => return None,
-        };
+        let declarations = completion_declarations(source, row)?;
+        let entities = &declarations.entities;
+        let (constraint, slot) = forms::resolve(&self, &declarations)?;
         let mut items = Vec::new();
         let mut push = |name: String, kind| {
-            let repeats_first = matches!(
-                (self.operation, self.arguments.as_slice()),
-                (K::Before, [first]) if first.text() == name
-            );
-            if !repeats_first && matches_prefix(&name, self.prefix) {
+            if matches_prefix(&name, self.prefix) && !forms::excluded(&self, &name) {
                 items.push((name, kind));
             }
         };
-        if matches!(slot, Slot::Points | Slot::LinesOrPoints) {
-            for (&name, &entity) in &entities {
+        if matches!(
+            slot,
+            Slot::Points
+                | Slot::LinesOrPoints
+                | Slot::PointsOrDirections
+                | Slot::LinesArcsOrPoints
+                | Slot::ExtendedTarget
+                | Slot::RigidMembers
+        ) {
+            for (&name, &entity) in entities {
                 if entity.declaration == K::Point {
                     push(name.into(), Kind::Point);
                 }
@@ -213,10 +191,20 @@ impl ConstraintOperandSite<'_> {
                         Kind::PointProperty,
                     );
                 }
+                if matches!(slot, Slot::RigidMembers) && entity.declaration == K::Circle {
+                    for property in [Property::Radius, Property::Diameter] {
+                        push(
+                            format!("{name}.{}", property.spelling()),
+                            Kind::PointProperty,
+                        );
+                    }
+                }
             }
-            push(K::Origin.spelling().into(), Kind::Origin);
+            if !matches!(slot, Slot::RigidMembers) {
+                push(K::Origin.spelling().into(), Kind::Origin);
+            }
         }
-        for (&name, &entity) in &entities {
+        for (&name, &entity) in entities {
             let kind = match entity.declaration {
                 K::Line => Kind::Line,
                 K::Circle => Kind::Circle,
@@ -227,33 +215,52 @@ impl ConstraintOperandSite<'_> {
                 K::Spline => Kind::Spline,
                 _ => continue,
             };
-            let valid = match slot {
-                Slot::Lines | Slot::LinesOrPoints => kind == Kind::Line,
-                Slot::LinesOrArcs => matches!(kind, Kind::Line | Kind::Arc),
-                Slot::Loci => true,
-                Slot::SupportingLoci => kind != Kind::Circle,
-                Slot::SplineLoci => entity.declaration == K::Spline,
-                Slot::Arcs => kind == Kind::Arc,
-                _ => false,
-            };
-            if valid {
+            if slot.accepts_path(entity.declaration, false) {
                 push(name.into(), kind);
-                if matches!(slot, Slot::Loci | Slot::SplineLoci) && kind != Kind::Circle {
+            }
+            if slot.accepts_path(entity.declaration, true) {
+                push(
+                    format!("{name}.{}", Property::Support.spelling()),
+                    Kind::Support,
+                );
+            }
+            if matches!(slot, Slot::MeasureTarget { angles: false }) {
+                for property in entity.size_properties() {
                     push(
-                        format!("{name}.{}", Property::Support.spelling()),
-                        Kind::Support,
+                        format!("{name}.{}", property.spelling()),
+                        Kind::PointProperty,
                     );
                 }
             }
         }
-        match slot {
-            Slot::Loci | Slot::SupportingLoci => {
-                for axis in [K::XAxis, K::YAxis] {
-                    push(axis.spelling().into(), Kind::Axis);
-                }
+        for axis in [K::XAxis, K::YAxis] {
+            if slot.accepts_path(axis, false) {
+                push(axis.spelling().into(), Kind::Axis);
             }
-            Slot::OnKeyword => push(K::On.spelling().into(), Kind::Keyword),
-            _ => {}
+        }
+        let keywords: &[K] = match slot {
+            Slot::Parameters => &[],
+            Slot::MeasureTarget { angles: true, .. } => &[K::Angle],
+            Slot::MeasureTarget { angles: false, .. } => &[K::Length, K::Distance],
+            Slot::Keywords(keywords) => keywords,
+            _ => &[],
+        };
+        for keyword in keywords {
+            push(keyword.spelling().into(), Kind::Keyword);
+        }
+        if matches!(slot, Slot::Parameters | Slot::MeasureTarget { .. }) {
+            for parameter in declarations.parameters {
+                push(parameter.into(), Kind::Parameter);
+            }
+        }
+        if let Slot::FixedPose(kind) = slot {
+            let pose = match kind {
+                K::Line => "(0, 0) -- (1, 0)",
+                K::Circle => "(0, 0) radius 1",
+                K::Arc => "(1, 0) -- (0, 1) around (0, 0)",
+                _ => "(0, 0)",
+            };
+            push(pose.into(), Kind::FixedPose);
         }
         items
             .sort_unstable_by(|(a, a_kind), (b, b_kind)| a_kind.cmp(b_kind).then_with(|| a.cmp(b)));
@@ -318,7 +325,11 @@ pub fn complete_point_constraint(source: &str, row: usize, byte: usize) -> Optio
         }
         _ => return None,
     };
-    let entities = constraint_entities(source, row)?;
+    let declarations = completion_declarations(source, row)?;
+    if declarations.scope != Scope::Constraint {
+        return None;
+    }
+    let entities = declarations.entities;
     let target = target.text();
     if !is_point_reference(&entities, target) {
         return None;
@@ -374,6 +385,17 @@ struct DeclarationKind {
 }
 
 impl DeclarationKind {
+    fn size_properties(self) -> &'static [Property] {
+        use Property::*;
+        match self.declaration {
+            K::Circle | K::Arc => &[Radius, Diameter],
+            K::Ellipse => &[Major, Minor],
+            K::Parabola => &[Focal],
+            K::Hyperbola => &[Transverse, Conjugate],
+            _ => &[],
+        }
+    }
+
     fn point_properties(self) -> &'static [Property] {
         use Property::{Center, End, Focus, Start, Vertex};
         match self.declaration {
@@ -401,11 +423,16 @@ fn is_point_reference(entities: &HashMap<&str, DeclarationKind>, text: &str) -> 
             .is_some_and(|entity| entity.declaration == K::Point)
 }
 
-fn constraint_entities(source: &str, row: usize) -> Option<HashMap<&str, DeclarationKind>> {
-    let mut lines = source.lines().enumerate().filter_map(|(index, line)| {
-        let line = line.split('#').next().unwrap_or_default().trim_end();
-        let content = line.trim_start_matches(' ');
-        (!content.is_empty()).then_some((index, line.len() - content.len(), content))
+fn completion_declarations(source: &str, row: usize) -> Option<Declarations<'_>> {
+    let mut lines = source.lines().enumerate().filter_map(|(index, raw)| {
+        let code = raw.split('#').next().unwrap_or_default();
+        let content = code.trim_start_matches(' ');
+        let indent = code.len() - content.len();
+        (index == row || !content.trim_end().is_empty()).then_some((
+            index,
+            indent,
+            content.trim_end(),
+        ))
     });
     let (_, 0, header) = lines.next()? else {
         return None;
@@ -417,25 +444,40 @@ fn constraint_entities(source: &str, row: usize) -> Option<HashMap<&str, Declara
     let body_indent = lines.peek()?.1;
     let mut in_constraints = false;
     let mut constraint_indent = None;
+    let mut rigid = false;
+    let mut member_indent = None;
     let mut entities = HashMap::new();
+    let mut parameters = Vec::new();
+    let mut grid = false;
+    let mut scope = None;
     for (index, indent, line) in lines {
-        if index == row
-            && (!in_constraints
-                || indent <= body_indent
-                || constraint_indent.is_some_and(|base| base != indent))
-        {
-            return None;
-        }
         if indent > body_indent {
             if in_constraints {
-                constraint_indent.get_or_insert(indent);
+                let base = *constraint_indent.get_or_insert(indent);
+                if indent == base {
+                    if index == row {
+                        scope = Some(Scope::Constraint);
+                    }
+                    rigid = matches!(constraint_body(&statement_tokens(line)), [Word(K::Rigid)]);
+                    member_indent = None;
+                } else if indent > base
+                    && rigid
+                    && indent == *member_indent.get_or_insert(indent)
+                    && index == row
+                {
+                    scope = Some(Scope::Rigid);
+                }
             }
             continue;
         }
         in_constraints = indent == body_indent && line == K::Constrain.spelling();
         constraint_indent = None;
-        if indent != body_indent || in_constraints {
+        rigid = false;
+        if indent != body_indent {
             continue;
+        }
+        if index == row {
+            scope = Some(Scope::Sketch);
         }
         let mut tokens = syntax::tokens(line).map(|(token, _)| token);
         let head = match tokens.next() {
@@ -445,15 +487,34 @@ fn constraint_entities(source: &str, row: usize) -> Option<HashMap<&str, Declara
         let Some(Word(declaration)) = head else {
             continue;
         };
-        let kind = DeclarationKind {
-            declaration,
-            ellipse_trim: declaration == K::Ellipse && tokens.nth(3) == Some(Word(K::From)),
-        };
-        for (name, _) in source_entity_names(line).filter(|(name, _)| identifier(name)) {
-            entities.entry(name).or_insert(kind);
+        match declaration {
+            K::Grid => grid = true,
+            K::Param => {
+                if let Some(name) = tokens
+                    .next()
+                    .map(Token::text)
+                    .filter(|name| identifier(name))
+                {
+                    parameters.push(name);
+                }
+            }
+            _ => {
+                let kind = DeclarationKind {
+                    declaration,
+                    ellipse_trim: declaration == K::Ellipse && tokens.nth(3) == Some(Word(K::From)),
+                };
+                for (name, _) in source_entity_names(line).filter(|(name, _)| identifier(name)) {
+                    entities.entry(name).or_insert(kind);
+                }
+            }
         }
     }
-    Some(entities)
+    Some(Declarations {
+        entities,
+        parameters,
+        grid,
+        scope: scope?,
+    })
 }
 
 #[cfg(test)]
@@ -472,6 +533,144 @@ mod tests {
             .into_iter()
             .map(|(name, _)| name)
             .collect()
+    }
+
+    const CONTACT_SOURCE: &str = "sketch contact
+    param span = 5
+    grid 1
+    point A, B, C, D, P, O
+    line AB = A -- B
+    line CD = C -- D
+    arc Cap = A -- B around O
+    circle Hole
+    circle Rim
+    ellipse Oval = O axes A B
+    spline Bend = controls A, B, C, D
+    spline Tail = controls D, C, B, A
+    constrain
+";
+
+    fn contact_operands(prefix: &str) -> Vec<String> {
+        let row = format!("        {prefix}");
+        let site = ConstraintOperandSite::at(&row, row.len()).unwrap();
+        site.complete(
+            &format!("{CONTACT_SOURCE}{row}"),
+            CONTACT_SOURCE.lines().count(),
+        )
+        .unwrap()
+        .items
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect()
+    }
+
+    #[test]
+    fn tangency_and_clearance_use_distinct_path_pairs_and_qualifiers() {
+        let paths = contact_operands("tangent AB ");
+        assert_eq!(
+            paths,
+            [
+                "Hole",
+                "Rim",
+                "Cap",
+                "Oval",
+                "Bend",
+                "Tail",
+                "Bend.support",
+                "Cap.support",
+                "Oval.support",
+                "Tail.support"
+            ]
+        );
+        for path in paths {
+            let source = format!("{CONTACT_SOURCE}        tangent AB {path} at P");
+            assert!(parse(&source).is_ok(), "tangent AB {path} at P");
+        }
+        for (prefix, expected) in [
+            ("tangent AB CD ", &[][..]),
+            ("tangent AB Hole ", &["at", "left", "right"]),
+            ("tangent AB Bend ", &["at"]),
+            ("tangent Cap Hole ", &["external", "internal"]),
+            ("tangent Cap Hole at ", &[]),
+            (
+                "gap AB ",
+                &["CD", "Hole", "Rim", "Cap", "CD.support", "Cap.support"],
+            ),
+            ("gap AB CD ", &[]),
+            ("gap AB Hole ", &["left", "right"]),
+        ] {
+            assert_eq!(contact_operands(prefix), expected, "{prefix}");
+        }
+        assert!(!contact_operands("tangent Cap ").contains(&"Cap.support".to_owned()));
+        assert!(contact_operands("tangent Cap Hole internal at ").contains(&"P".to_owned()));
+    }
+
+    #[test]
+    fn remaining_constraint_forms_suggest_the_next_operand_or_keyword() {
+        for (prefix, expected) in [
+            ("along AB ", &["CD"][..]),
+            ("continue AB ", &["CD"]),
+            ("smooth Bend ", &["Tail"]),
+            ("smooth Bend Tail ", &["curvature", "derivative", "tangent"]),
+            ("refract AB ", &["CD"]),
+            ("refract AB CD ", &["at"]),
+            ("refract AB CD at P ", &["across"]),
+            ("refract AB CD at P across ", &[]),
+            ("left P ", &["of"]),
+            ("left P of ", &["AB", "CD", "X", "Y"]),
+            ("distance A B along ", &["AB", "CD", "X", "Y"]),
+            ("symmetric AB ", &["AB", "CD"]),
+            ("symmetric A B ", &["about", "around"]),
+            ("symmetric AB CD about X ", &["reversed"]),
+            ("AB = ", &["(0, 0) -- (1, 0)"]),
+            ("Hole = (0, 0) ", &["radius"]),
+            ("Hole = (0, 0) radius ", &["span"]),
+            ("A.x = ", &["span"]),
+            ("Cap.sweep = ", &["span"]),
+            ("angle AB = ", &["span", "angle"]),
+            ("distance A = length ", &["AB", "CD", "Cap"]),
+            ("on P Bend ", &["at"]),
+        ] {
+            assert_eq!(contact_operands(prefix), expected, "{prefix}");
+        }
+        assert!(!contact_operands("snap A, ").contains(&"A".to_owned()));
+        assert!(contact_operands("snap A, ").contains(&"P".to_owned()));
+        assert!(contact_operands("prefer snap ").is_empty());
+        assert!(!contact_operands("angle AB ").contains(&"A".to_owned()));
+    }
+
+    #[test]
+    fn rigid_members_and_derived_points_use_their_own_scope() {
+        let rigid = "            Hole.";
+        let source = format!("{CONTACT_SOURCE}        rigid\n{rigid}");
+        let site = ConstraintOperandSite::at(rigid, rigid.len()).unwrap();
+        let completion = site
+            .complete(&source, CONTACT_SOURCE.lines().count() + 1)
+            .unwrap();
+        let labels: Vec<_> = completion
+            .items
+            .iter()
+            .map(|(label, _)| label.as_str())
+            .collect();
+        assert_eq!(labels, ["Hole.center", "Hole.diameter", "Hole.radius"]);
+
+        let (source, _) = CONTACT_SOURCE.rsplit_once("    constrain").unwrap();
+        let derived = "    construction point Hit = extended(AB, ";
+        let site = ConstraintOperandSite::at(derived, derived.len()).unwrap();
+        let completion = site
+            .complete(&format!("{source}{derived}"), source.lines().count())
+            .unwrap();
+        let labels: Vec<_> = completion
+            .items
+            .iter()
+            .map(|(label, _)| label.as_str())
+            .collect();
+        for name in ["CD", "Hole", "Cap", "P"] {
+            assert!(labels.contains(&name), "{name}");
+        }
+        for name in ["AB", "Cap.support", "Bend", "X", "Hit"] {
+            assert!(!labels.contains(&name), "{name}");
+        }
     }
 
     #[test]
@@ -536,7 +735,7 @@ mod tests {
         );
         assert_eq!(&row[completion.replace], "Route.sup");
         assert!(ConstraintOperandSite::at("        # on A ", 15).is_none());
-        assert!(ConstraintOperandSite::at("        length AC = 4", 21).is_none());
+        assert!(operands("length AC = 4").is_empty());
     }
 
     #[test]
