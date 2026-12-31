@@ -1,5 +1,4 @@
-use crate::declaration_help::Declaration;
-use crate::origin_help;
+use crate::{builtin_help::Builtin, declaration_help::Declaration};
 use eframe::egui::{self, Context, Id, Rect, Response};
 use egui_pop_core::theme::Tokens;
 use egui_pop_editors::assist::{
@@ -33,7 +32,7 @@ struct IllustratedHover {
 #[derive(Clone, Copy)]
 enum IllustratedHelp {
     Declaration(Declaration),
-    Origin,
+    Builtin(Builtin),
     Constraint(Pos),
 }
 
@@ -96,7 +95,7 @@ pub(super) fn show_source_hover(
             let byte = byte_at(&line, at.col);
             let illustrated = Declaration::at(&line, byte)
                 .map(IllustratedHelp::Declaration)
-                .or_else(|| origin_help::at(&line, byte).then_some(IllustratedHelp::Origin))
+                .or_else(|| Builtin::at(&line, byte).map(IllustratedHelp::Builtin))
                 .or_else(|| {
                     let constraint = constraint_at(map?, &line, at)?;
                     (!hover
@@ -150,7 +149,7 @@ pub(super) fn show_source_hover(
             let tokens = Tokens::of(ctx);
             match anchor.help {
                 IllustratedHelp::Declaration(kind) => kind.show(ui, &tokens),
-                IllustratedHelp::Origin => origin_help::show(ui, &tokens),
+                IllustratedHelp::Builtin(kind) => kind.show(ui, &tokens),
                 IllustratedHelp::Constraint(at) => {
                     let line = source.lines(at.line, at.line + 1);
                     if let Some(constraint) = map.and_then(|map| constraint_at(map, &line, at)) {

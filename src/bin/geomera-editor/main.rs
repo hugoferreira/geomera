@@ -1,3 +1,4 @@
+mod builtin_help;
 mod canvas;
 mod completion_menu;
 mod constraint_help;
@@ -9,7 +10,6 @@ mod icon_study;
 mod icons;
 mod keyword_help;
 mod links;
-mod origin_help;
 mod point_drag;
 mod preview;
 mod source_editor;
@@ -863,6 +863,8 @@ mod tests {
     #[case("    circle H", "circle", &["Circle", "Path declaration", "circle H, J", "H.center", "H.radius"])]
     #[case("    point A, B, C, D", "point", &["Point declaration", "point A, B", "A", "B"])]
     #[case("        A = origin", "origin", &["Origin", "Built-in point reference", "distance A origin = 10", "(0, 0)"])]
+    #[case("        on A X", "X", &["X axis", "Built-in sketch axis", "distance A B along X = 10", "(0, 0)"])]
+    #[case("        on A Y", "Y", &["Y axis", "Built-in sketch axis", "distance A B along Y = 10", "(0, 0)"])]
     #[case("        A = origin", "A", &["Fixed geometry", "Before", "After"])]
     #[case("        horizontal AB", "horizontal", &["Horizontal", "horizontal <segment>",
         "horizontal <point-ref> <point-ref>", "Before", "After"])]
@@ -875,8 +877,13 @@ mod tests {
         #[case] expected: &[&str],
     ) {
         let ctx = egui::Context::default();
-        let mut editor = Editor::new(geomera::BRACKET.into(), None, &ctx);
-        let (sketch, map) = geomera::parse_with_source_map(geomera::BRACKET).unwrap();
+        let source = if geomera::BRACKET.lines().any(|line| line == row) {
+            geomera::BRACKET.into()
+        } else {
+            geomera::BRACKET.replace("    render", &format!("{row}\n    render"))
+        };
+        let (sketch, map) = geomera::parse_with_source_map(&source).unwrap();
+        let mut editor = Editor::new(source, None, &ctx);
         editor.publish_preview(
             editor.source.version(),
             Ok((geomera::solve(&sketch).into(), map)),
