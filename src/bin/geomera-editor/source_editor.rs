@@ -23,6 +23,9 @@ pub(super) fn draft(source: &EditorState) -> EditorState {
 
 pub(super) fn show(ui: &mut egui::Ui, source: &EditorState, editing: bool) -> EditorOutput {
     super::completion_menu::show(ui, source, editing, |ui| {
+        // CodeEditor uses the available height as its minimum scroll viewport height.
+        // Let scrollbars overlay the text area so they cannot grow the pane.
+        ui.spacing_mut().scroll.floating_allocated_width = 0.0;
         CodeEditor::new()
             .label("Sketch source")
             .status(false)

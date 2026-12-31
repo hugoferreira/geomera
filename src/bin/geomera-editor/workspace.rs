@@ -626,26 +626,35 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn split_pane_frames_share_vertical_bounds_and_corners() {
+    #[rstest::rstest]
+    #[case(geomera::BRACKET)]
+    #[case("# A long source line that needs a horizontal scrollbar in the split pane. ".repeat(4))]
+    fn split_pane_frames_share_vertical_bounds_and_corners(#[case] text: impl Into<String>) {
         let ctx = egui::Context::default();
-        let mut editor = Editor::new(geomera::BRACKET.into(), None, &ctx);
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(1000.0, 620.0),
-                )),
-                ..Default::default()
-            },
-            |ui| {
-                editor.show_workspace(ui);
-            },
-        );
+        let mut editor = Editor::new(text.into(), None, &ctx);
+        editor.source.request_focus();
+        let mut frame = || {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1000.0, 620.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    editor.show_workspace(ui);
+                },
+            )
+        };
+        // The scroll area reserves room for a newly visible scrollbar on the next frame.
+        frame().textures_delta.clear();
+        let mut output = frame();
         output.textures_delta.clear();
         let mut frames = output.shapes.iter().filter_map(|shape| match &shape.shape {
             egui::Shape::Rect(frame)
                 if frame.stroke.width > 0.0
+                    && frame.stroke_kind == egui::StrokeKind::Inside
                     && frame.rect.width() > 200.0
                     && frame.rect.height() > 300.0 =>
             {
@@ -659,6 +668,32 @@ mod tests {
         assert_eq!(source.rect.y_range(), preview.rect.y_range());
         assert_eq!(source.corner_radius, preview.corner_radius);
         assert!(frames.next().is_none());
+
+        let divider_bottom = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::LineSegment {
+                    points: [start, end],
+                    ..
+                } if start.x == end.x
+                    && source.rect.right() < start.x
+                    && start.x < preview.rect.left() =>
+                {
+                    Some(end.y)
+                }
+                _ => None,
+            })
+            .expect("split pane divider");
+        assert_eq!(
+            divider_bottom,
+            preview.rect.bottom()
+                + f32::from(
+                    pane_frame(&Tokens::of(&ctx), Pane::Preview)
+                        .inner_margin
+                        .bottom
+                )
+        );
     }
 
     #[test]
