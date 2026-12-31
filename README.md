@@ -15,7 +15,6 @@ from scratch. [Benchmark details](docs/editor-performance.md#independent-circle-
 
 ![Dragging a point on a slotted flange in Geomera updates the curved outline, hatching, dimensions, and sketch source](docs/slotted-flange-drag.gif)
 
-The slotted flange drag is shown at recorded speed.
 [Canvas close-up](docs/slotted-flange-drag-detail.gif) ·
 [Flange screenshot](docs/editor-preview.png)
 
@@ -59,12 +58,13 @@ sketch source.
 
 ### Drag a spline control point
 
-Drag control point **B** to reshape the rational quarter circle. The curve
-and the ends of the hatch strokes follow the drag in the zoomed-in, 60 fps GIF.
+Drag control point **B** to reshape the rational quarter circle. The
+hatch strokes follow the curve as you drag.
+
 [Spline source](examples/rational-quarter-circle.geom) ·
 [Editor screenshot](docs/editor-spline-preview.png)
 
-![Zoomed-in Geomera canvas showing the rational spline and its hatching update as control point B moves](docs/hatched-spline-drag.gif)
+![The rational spline and its hatching update as control point B moves](docs/hatched-spline-drag.gif)
 
 ## Reference
 
