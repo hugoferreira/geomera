@@ -81,61 +81,27 @@ impl PreviewSolver {
         Some(report)
     }
 
-    /// Whether the last sketch fits the size bound for an in-frame direct solve.
-    pub fn can_solve_direct_drag(&self) -> bool {
-        self.cached.as_ref().is_some_and(|(sketch, report)| {
-            report.status == SolveStatus::Solved
-                && report.alternatives.is_empty()
-                && small_drag_sketch(sketch)
-        })
+    /// Whether the last sketch fits the work bounds for in-frame solving.
+    pub fn can_solve_drag_in_frame(&self) -> bool {
+        self.cached
+            .as_ref()
+            .is_some_and(|(sketch, _)| small_drag_sketch(sketch))
     }
 
     /// Build and validate a uniquely driven sketch without numerical search.
-    /// Return None for sketches that need the background solver.
-    pub fn try_solve_direct_drag(&mut self, sketch: Sketch) -> Option<Arc<SolveReport>> {
-        if !small_drag_sketch(&sketch) {
+    pub fn try_solve_direct_drag(&mut self, sketch: &Sketch) -> Option<Arc<SolveReport>> {
+        if !small_drag_sketch(sketch) {
             return None;
         }
-        let vertices = planar::coincident_vertices(&sketch);
-        if contradiction(&sketch, &vertices).is_some() {
+        let mut parameters: Vec<_> = drag_targets(sketch).into_iter().collect::<Option<_>>()?;
+        let vertices = planar::coincident_vertices(sketch);
+        if contradiction(sketch, &vertices).is_some() {
             return None;
         }
-        let graph = Graph::new(&sketch, &vertices);
-        let mut driven = vec![None; sketch.parameter_count()];
-        for constraint in sketch.active_constraints().filter(|row| !row.soft) {
-            match constraint.relation {
-                Relation::Planar(Planar::Sweep(arc, angle)) => {
-                    driven[sketch.arc_offset(arc)] = Some(angle.to_radians());
-                }
-                Relation::Planar(Planar::CurveSweep(curve, angle)) => {
-                    if let Some(slot) = sketch.curves[curve].definition.sweep_slot() {
-                        driven[sketch.curve_sweep_offset(slot)] = Some(angle.to_radians());
-                    }
-                }
-                Relation::Planar(Planar::CoordinateDifference(axis, first, second, value)) => {
-                    use planar::{Axis, PointRef};
-                    let target = match (first, second) {
-                        (PointRef::Origin, other) => other.offset(&sketch).map(|i| (i, value)),
-                        (other, PointRef::Origin) => other.offset(&sketch).map(|i| (i, -value)),
-                        _ => None,
-                    };
-                    if let Some((offset, value)) = target {
-                        driven[offset + usize::from(axis == Axis::Y)] = Some(value / graph.scale);
-                    }
-                }
-                _ => {}
-            }
-            for (circle, radius) in constraint.relation.radius_locks() {
-                driven[sketch.circle_offset(circle) + 2] = Some(radius / graph.scale);
-            }
-            for (point, target) in constraint.relation.point_locks() {
-                if let Some(offset) = point.offset(&sketch) {
-                    driven[offset] = Some(target.x / graph.scale);
-                    driven[offset + 1] = Some(target.y / graph.scale);
-                }
-            }
+        let graph = Graph::new(sketch, &vertices);
+        for value in &mut parameters[..sketch.arc_offset(0)] {
+            *value /= graph.scale;
         }
-        let parameters: Vec<_> = driven.into_iter().collect::<Option<_>>()?;
         let mut geometry = graph.geometry(&parameters, &[], None);
         let mut evaluated = Vec::new();
         let max_residual = graph.checked_geometry(&geometry, &mut evaluated)?.hard_max;
@@ -155,10 +121,73 @@ impl PreviewSolver {
         });
         self.mobility = mobility;
         self.rank = RankCache::default();
-        self.cached = Some((sketch, Arc::clone(&report)));
+        self.cached = Some((sketch.clone(), Arc::clone(&report)));
         self.failed = None;
         self.current_feasible = true;
         Some(report)
+    }
+
+    /// Follow a retained solution through a small edit, with bounded search.
+    /// The result is drawing geometry. A normal solve supplies the committed
+    /// report, diagnostics, and alternative branches.
+    pub fn try_refine_drag(
+        &self,
+        sketch: &Sketch,
+        hint: &Geometry,
+        cancelled: impl Fn() -> bool,
+    ) -> Option<Geometry> {
+        let (previous, _) = self.cached.as_ref()?;
+        if cancelled()
+            || !small_drag_sketch(sketch)
+            || !same_geometry_layout(previous, sketch)
+            || !same_entity_slots(previous, sketch)
+        {
+            return None;
+        }
+        let vertices = planar::coincident_vertices(sketch);
+        if contradiction(sketch, &vertices).is_some() || cancelled() {
+            return None;
+        }
+        let graph = Graph::new(sketch, &vertices);
+        let mut initial = Vec::new();
+        graph.write_parameters(hint, &mut initial);
+        if initial.len() != sketch.parameter_count() {
+            return None;
+        }
+        let mut free = Vec::new();
+        for (index, target) in drag_targets(sketch).into_iter().enumerate() {
+            if let Some(target) = target {
+                initial[index] = if index < sketch.arc_offset(0) {
+                    target / graph.scale
+                } else {
+                    target
+                };
+            } else {
+                free.push(index);
+            }
+        }
+        if free.len() > 20 || cancelled() {
+            return None;
+        }
+        let active = ActiveColumns::new(initial.len(), free.into_iter());
+        if violates_fixed_edge(&graph, &active.fixed_hard_edges(&graph), &initial) || cancelled() {
+            return None;
+        }
+        let mut workspace = SolverWorkspace {
+            active: Some(active),
+            ..Default::default()
+        };
+        if graph.edges.iter().any(|edge| edge.constraint.soft) {
+            initial = workspace.improve(&graph, initial, 0.02, 8, &cancelled)?;
+        }
+        let parameters = workspace.improve(&graph, initial, 0.0, 10, &cancelled)?;
+        if cancelled() {
+            return None;
+        }
+        let mut geometry = graph.geometry(&parameters, &[], None);
+        graph.checked_geometry(&geometry, &mut Vec::new())?;
+        graph.refresh_derived(&mut geometry);
+        (!cancelled()).then_some(geometry)
     }
 
     /// Attach local point mobility from the latest completed preview solve.
@@ -171,13 +200,51 @@ impl PreviewSolver {
     }
 }
 
+fn drag_targets(sketch: &Sketch) -> Vec<Option<f64>> {
+    let mut driven = vec![None; sketch.parameter_count()];
+    for constraint in sketch.active_constraints().filter(|row| !row.soft) {
+        match constraint.relation {
+            Relation::Planar(Planar::Sweep(arc, angle)) => {
+                driven[sketch.arc_offset(arc)] = Some(angle.to_radians());
+            }
+            Relation::Planar(Planar::CurveSweep(curve, angle)) => {
+                if let Some(slot) = sketch.curves[curve].definition.sweep_slot() {
+                    driven[sketch.curve_sweep_offset(slot)] = Some(angle.to_radians());
+                }
+            }
+            Relation::Planar(Planar::CoordinateDifference(axis, first, second, value)) => {
+                use planar::{Axis, PointRef};
+                let target = match (first, second) {
+                    (PointRef::Origin, other) => other.offset(sketch).map(|i| (i, value)),
+                    (other, PointRef::Origin) => other.offset(sketch).map(|i| (i, -value)),
+                    _ => None,
+                };
+                if let Some((offset, value)) = target {
+                    driven[offset + usize::from(axis == Axis::Y)] = Some(value);
+                }
+            }
+            _ => {}
+        }
+        for (circle, radius) in constraint.relation.radius_locks() {
+            driven[sketch.circle_offset(circle) + 2] = Some(radius);
+        }
+        for (point, target) in constraint.relation.point_locks() {
+            if let Some(offset) = point.offset(sketch) {
+                driven[offset] = Some(target.x);
+                driven[offset + 1] = Some(target.y);
+            }
+        }
+    }
+    driven
+}
+
 fn small_drag_sketch(sketch: &Sketch) -> bool {
     use crate::curve_geometry::CurveDefinition;
     // Bound the work done on the UI thread. Trimmed rational splines can
     // search for stationary points even during validation.
-    sketch.parameter_count() <= 32
-        && sketch.lines.len() <= 12
-        && sketch.constraints.len() <= 24
+    sketch.parameter_count() <= 48
+        && sketch.lines.len() <= 16
+        && sketch.constraints.len() <= 32
         && sketch.references.len() <= 8
         && sketch.hatch_annotations.len() <= 4
         && sketch.circles.len() + sketch.arcs.len() + sketch.curves.len() <= 6
@@ -268,6 +335,10 @@ fn same_entity_metadata(a: &Sketch, b: &Sketch) -> bool {
 }
 
 fn same_parameter_layout(a: &Sketch, b: &Sketch) -> bool {
+    same_geometry_layout(a, b) && a.constraints.len() == b.constraints.len()
+}
+
+fn same_geometry_layout(a: &Sketch, b: &Sketch) -> bool {
     // Geometry indices must retain their roles. Check relation inputs separately.
     same_entity_counts(a, b)
         && a.curves
@@ -282,7 +353,6 @@ fn same_parameter_layout(a: &Sketch, b: &Sketch) -> bool {
             .iter()
             .zip(&b.arcs)
             .all(|(a, b)| (a.start, a.end, a.center) == (b.start, b.end, b.center))
-        && a.constraints.len() == b.constraints.len()
 }
 
 fn same_entity_counts(a: &Sketch, b: &Sketch) -> bool {
@@ -643,6 +713,48 @@ mod tests {
     use super::*;
 
     #[rstest::rstest]
+    #[case(include_str!("../../tests/fixtures/drag/coupled_lines.geom"), "B = (4, 0)", "B = (4, 0.5)")]
+    #[case(include_str!("../../tests/fixtures/drag/coupled_arc.geom"), "B.y = -2", "B.y = -1.5")]
+    #[case(include_str!("../../tests/fixtures/drag/coupled_mixed.geom"), "B = (1, 4.3)", "B = (1, 4.8)")]
+    fn continued_drag_matches_fresh_geometry_without_publishing_a_report(
+        #[case] source: &str,
+        #[case] original: &str,
+        #[case] moved: &str,
+    ) {
+        let mut preview = PreviewSolver::default();
+        let sketch = parse(source).unwrap();
+        let prior = preview.solve(sketch.clone());
+        let hint = prior.geometry.as_ref().unwrap();
+        let revised = parse(&source.replace(original, moved)).unwrap();
+        assert!(preview.try_solve_direct_drag(&revised).is_none());
+        assert!(preview.try_refine_drag(&revised, hint, || true).is_none());
+        let actual = preview.try_refine_drag(&revised, hint, || false).unwrap();
+        let fresh = solve(&revised);
+        assert_eq!(fresh.status, SolveStatus::Solved, "{:?}", fresh.diagnostics);
+        let expected = fresh.geometry.as_ref().unwrap();
+        for (a, b) in actual.points.iter().zip(&expected.points) {
+            assert!(a.position.minus(b.position).norm() < 1e-7, "{a:?} {b:?}");
+        }
+        for (a, b) in actual.arcs.iter().zip(&expected.arcs) {
+            assert!((a.sweep - b.sweep).abs() < 1e-7);
+            assert!((a.radius - b.radius).abs() < 1e-7);
+        }
+        assert_eq!(actual.profiles.len(), 1);
+        assert_eq!(actual.profiles.len(), expected.profiles.len());
+        let strokes = crate::hatch_strokes(&actual, 0.0);
+        let expected_strokes = crate::hatch_strokes(expected, 0.0);
+        assert_eq!(strokes.len(), expected_strokes.len());
+        for (a, b) in strokes
+            .iter()
+            .flatten()
+            .zip(expected_strokes.iter().flatten())
+        {
+            assert!(a.minus(*b).norm() < 1e-7);
+        }
+        assert!(Arc::ptr_eq(&preview.solve(sketch), &prior));
+    }
+
+    #[rstest::rstest]
     #[case(
         "sketch line_drag
     point A, B
@@ -685,7 +797,7 @@ mod tests {
         let sketch = parse(source).unwrap();
         let fresh = solve(&sketch);
         preview.solve(sketch.clone());
-        let direct = preview.try_solve_direct_drag(sketch).unwrap();
+        let direct = preview.try_solve_direct_drag(&sketch).unwrap();
         assert_eq!(direct.status, fresh.status);
         assert_eq!(direct.degrees_of_freedom, fresh.degrees_of_freedom);
         assert!(direct.alternatives.is_empty());
@@ -709,10 +821,10 @@ mod tests {
         let source = include_str!("../../examples/elliptic-trim.geom");
         let mut preview = PreviewSolver::default();
         preview.solve(parse(source).unwrap());
-        assert!(preview.can_solve_direct_drag());
+        assert!(preview.can_solve_drag_in_frame());
         let edited = source.replace("B = (0, 2)", "B = (0, 2.8)");
         let sketch = parse(&edited).unwrap();
-        let report = preview.try_solve_direct_drag(sketch.clone()).unwrap();
+        let report = preview.try_solve_direct_drag(&sketch).unwrap();
         let fresh = solve(&sketch);
         assert_eq!(report.status, fresh.status);
         assert_eq!(report.degrees_of_freedom, fresh.degrees_of_freedom);
@@ -750,7 +862,7 @@ mod tests {
         ] {
             assert!(
                 preview
-                    .try_solve_direct_drag(parse(&draft).unwrap())
+                    .try_solve_direct_drag(&parse(&draft).unwrap())
                     .is_none()
             );
             assert!(Arc::ptr_eq(&preview.solve(sketch.clone()), &report));

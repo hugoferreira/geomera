@@ -316,3 +316,29 @@ the one-frame column.
 | Hatched lines | 16.38 ms | 8.09 ms | 59/60 |
 | Arc profile | 16.73 ms | 8.11 ms | 59/60 |
 | Rational spline | 33.88 ms | 8.43 ms | 59/60 |
+
+#### Coupled drag previews
+
+When a draft needs numerical solving, the canvas can follow the previous
+feasible configuration. It starts at the last drawn solution, pins
+the directly driven scalars, and runs a bounded refinement over the free
+columns. This path validates hard constraints and produces geometry,
+profiles, and hatching. Release runs the usual solver for the committed
+report and alternatives. Grid-constrained, larger, and expensive drafts
+use the background worker. An inline attempt that runs out of time or
+fails validation also returns to the worker.
+
+Each fixture received 20 measured native pointer moves per launch across
+three launches per build. The timing is from app input to WGPU present,
+with the updated geometry painted in the presented frame.
+
+| Coupled sketch | Constraint statements | Worker p95 | In-frame p95 | Within 16.67 ms, before → after |
+| --- | ---: | ---: | ---: | ---: |
+| [Hatched line profile](../tests/fixtures/drag/coupled_lines.geom) | 8 | 24.80 ms | 8.67 ms | 9/60 → 60/60 |
+| [Arc center, sweep bound, and incidence](../tests/fixtures/drag/coupled_arc.geom) | 8 | 32.92 ms | 8.42 ms | 2/60 → 60/60 |
+| [Arc, joined cubics, and derived points](../tests/fixtures/drag/coupled_mixed.geom) | 18 | 45.28 ms | 9.73 ms | 0/60 → 58/60 |
+
+Both slower frames in the mixed sketch still painted the changed geometry
+in the input frame. The maximum input-to-present latency was 30.35 ms.
+The regression fixtures compare positions, sweeps, profiles, and clipped
+hatch strokes against independent fresh solves.

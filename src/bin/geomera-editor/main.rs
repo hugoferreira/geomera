@@ -25,6 +25,7 @@ struct DragPreview {
     edit: point_drag::PointDrag,
     preview: Option<(u64, Preview)>,
     drawable: Option<(Arc<SolveReport>, usize)>,
+    continued: Option<Geometry>,
     pending: bool,
     point: usize,
     branch: usize,
@@ -43,6 +44,7 @@ struct Editor {
     preview_solver: PreviewSolver,
     drag: Option<DragPreview>,
     released_point: Option<(u64, usize, geomera::Position)>,
+    released_drawing: Option<Geometry>,
     last_drag_id: u64,
     branch: usize,
     branch_chosen: bool,
@@ -72,6 +74,7 @@ impl Editor {
             preview_solver: PreviewSolver::default(),
             drag: None,
             released_point: None,
+            released_drawing: None,
             last_drag_id: 0,
             branch: 0,
             branch_chosen: false,
@@ -167,6 +170,7 @@ impl Editor {
                         && drawable_geometry(report, branch).is_some()
                     {
                         drag.drawable = Some((Arc::clone(report), branch));
+                        drag.continued = None;
                     }
                     if drag.edit.draft.version() == revision {
                         Self::set_source_diagnostics(&drag.edit.draft, &result, branch);
@@ -185,6 +189,7 @@ impl Editor {
             .is_some_and(|(released, _, _)| released == revision)
         {
             self.released_point = None;
+            self.released_drawing = None;
         }
         if revision == self.source.version()
             && let Ok((report, _)) = &preview
@@ -339,6 +344,7 @@ impl Editor {
 
     fn queue_source_preview(&mut self, ctx: &egui::Context) {
         self.released_point = None;
+        self.released_drawing = None;
         let _ = self.source.set_diagnostics(None, Vec::new());
         self.pending = true;
         self.cancel_preview_job(ctx);
@@ -391,6 +397,7 @@ impl Editor {
                 edit,
                 preview: None,
                 drawable: None,
+                continued: None,
                 pending: false,
                 point,
                 branch: self.branch,
@@ -402,23 +409,9 @@ impl Editor {
             self.queue_source_preview(ctx);
             return;
         }
-        let changed = drag.edit.update(target);
-        if changed
-            && self.worker.is_none()
-            && self.preview_solver.can_solve_direct_drag()
-            && let Ok((sketch, mut map)) = geomera::parse_with_source_map(&drag.edit.draft.text())
-            && let Some(report) = self.preview_solver.try_solve_direct_drag(sketch)
-        {
-            self.preview_solver.populate_source_mobility(&mut map);
-            drag.pending = false;
-            let request = PreviewRequest::Drag {
-                id: drag.edit.id,
-                revision: drag.edit.draft.version(),
-            };
-            self.accept_preview(request, Ok((report, map)));
-        } else if changed {
-            drag.pending = true;
-            let _ = drag.edit.draft.set_diagnostics(None, Vec::new());
+        if drag.edit.update(target) {
+            let now = std::time::Instant::now();
+            self.update_drag_preview(|| now.elapsed() >= std::time::Duration::from_millis(5));
         }
         if finished {
             let drag = self.drag.take().unwrap();
@@ -451,12 +444,46 @@ impl Editor {
                         self.queue_source_preview(ctx);
                     }
                     self.released_point = Some((committed, point, target));
+                    self.released_drawing = drag.continued;
                 }
                 self.source.request_focus();
             } else {
                 self.cancel_preview_job(ctx);
             }
         }
+    }
+
+    fn update_drag_preview(&mut self, over_budget: impl Fn() -> bool) {
+        let drag = self.drag.as_mut().unwrap();
+        if self.worker.is_none()
+            && self.preview_solver.can_solve_drag_in_frame()
+            && let Ok((sketch, mut map)) = geomera::parse_with_source_map(&drag.edit.draft.text())
+        {
+            if let Some(report) = self.preview_solver.try_solve_direct_drag(&sketch) {
+                self.preview_solver.populate_source_mobility(&mut map);
+                drag.pending = false;
+                let request = PreviewRequest::Drag {
+                    id: drag.edit.id,
+                    revision: drag.edit.draft.version(),
+                };
+                self.accept_preview(request, Ok((report, map)));
+                return;
+            }
+            let hint = Self::canvas_geometry(Some(drag), self.last_solved.as_deref(), self.branch);
+            if let Some(hint) = hint
+                && let Some(geometry) =
+                    self.preview_solver
+                        .try_refine_drag(&sketch, hint, over_budget)
+            {
+                drag.continued = Some(geometry);
+                drag.preview = None;
+                drag.pending = false;
+                let _ = drag.edit.draft.set_diagnostics(None, Vec::new());
+                return;
+            }
+        }
+        drag.pending = true;
+        let _ = drag.edit.draft.set_diagnostics(None, Vec::new());
     }
 
     fn save(&mut self) {
@@ -520,8 +547,10 @@ impl Editor {
         branch: usize,
     ) -> Option<&'a Geometry> {
         drag.and_then(|drag| {
-            let (report, branch) = drag.drawable.as_ref()?;
-            drawable_geometry(report, *branch)
+            drag.continued.as_ref().or_else(|| {
+                let (report, branch) = drag.drawable.as_ref()?;
+                drawable_geometry(report, *branch)
+            })
         })
         .or_else(|| last_solved?.branch_geometry(branch))
     }
@@ -573,6 +602,11 @@ impl Editor {
             .released_point
             .filter(|(revision, _, _)| *revision == self.source.version())
             .map(|(_, point, target)| (point, target));
+        let geometry = if released_point.is_some() {
+            self.released_drawing.as_ref().or(geometry)
+        } else {
+            geometry
+        };
         let pick = self
             .view
             .paint(ui, frame, geometry, &selection, source_map, released_point);
@@ -1001,6 +1035,43 @@ mod tests {
             &editor.source.lines(span.line, span.line + 1)[span.bytes.clone()],
             "6"
         );
+    }
+
+    #[test]
+    fn a_continued_drag_keeps_its_drawing_until_the_committed_solve() {
+        let ctx = egui::Context::default();
+        let source = include_str!("../../../tests/fixtures/drag/coupled_arc.geom");
+        let mut editor = Editor::new(source.into(), None, &ctx);
+        let (sketch, mut map) = geomera::parse_with_source_map(source).unwrap();
+        let report = editor.preview_solver.solve(sketch);
+        editor.preview_solver.populate_source_mobility(&mut map);
+        editor.publish_preview(editor.source.version(), Ok((report, map)));
+        editor.pending = false;
+        let start = editor.current_geometry().unwrap().points[2].position;
+        let target = geomera::Position { x: 0.0, y: -1.5 };
+        let precision = point_drag::Precision::Pointer(3);
+        editor.drag_point(&ctx, 2, start, target, precision, false);
+        // State assertions should not depend on the test runner's scheduling.
+        editor.update_drag_preview(|| false);
+        let drag = editor.drag.as_ref().unwrap();
+        assert!(drag.preview.is_none());
+        let drawing = drag.continued.as_ref().unwrap();
+        assert!((drawing.points[2].position.y - target.y).abs() < 1e-8);
+        assert!(!geomera::hatch_strokes(drawing, 0.0).is_empty());
+        assert!(!drag.pending);
+        assert_eq!(editor.source.text(), source);
+        editor.drag_point(&ctx, 2, start, target, precision, true);
+        assert!(editor.drag.is_none());
+        assert!(editor.pending);
+        assert!(editor.released_drawing.is_some());
+
+        editor.poll_preview(&ctx);
+        let worker = editor.worker.take().unwrap();
+        let (result, solver) = worker.result.recv_timeout(Duration::from_secs(2)).unwrap();
+        editor.preview_solver = solver;
+        editor.accept_preview(worker.request, result.unwrap());
+        assert!(editor.released_drawing.is_none());
+        assert!((editor.current_geometry().unwrap().points[2].position.y - target.y).abs() < 1e-8);
     }
 
     #[test]
