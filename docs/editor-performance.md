@@ -312,9 +312,45 @@ medians were 41.2 and 41.7 ms when idle, and 46.8 and 56.4 ms with a
 solve running. In the alternating short batches alone, the busy
 medians were 62.9 and 59.4 ms. Presentation and input delivery varied
 between batches, and these runs do not establish stable native tail
-latency. A separate two-drawable trial had the same settled footprint
-as the original configuration and slower completion tails in that
-run. The editor retains its original buffering.
+latency. The earlier buffer-count trial selected eframe's existing
+low-latency surface configuration, so both sides already used two
+drawables at the settled window size.
+
+### Metal presentation during completion
+
+On the same five-panel sketch, an ARM64 macOS release probe alternated
+FIFO and immediate presentation in one native window. It recorded
+AppKit dispatch, egui input, visible row construction, Metal drawable
+acquisition, submission, and presentation. The modes each kept two
+drawables at the settled window size. The comparison included 51 FIFO
+and 48 immediate trials with the solver active at native key dispatch.
+The other 52 trials per mode were idle. Four busy attempts lacked
+solver overlap at native dispatch. Metal skipped the first dropdown
+drawable in one immediate trial.
+
+| Busy interval | FIFO median | FIFO p95 | Immediate median | Immediate p95 |
+| --- | ---: | ---: | ---: | ---: |
+| AppKit key event to presentation | 41.58 ms | 59.70 ms | 36.92 ms | 53.62 ms |
+| Acquire drawable for the dropdown frame | 0.04 ms | 7.05 ms | 0.02 ms | 4.11 ms |
+| Submit drawable to presentation | 23.50 ms | 36.06 ms | 16.70 ms | 30.37 ms |
+| Completion query and item construction | 0.017 ms | 0.045 ms | 0.014 ms | 0.032 ms |
+
+The largest busy FIFO trial took 100.13 ms, including 56.27 ms
+from native dispatch to egui input. No drawable acquisition overlapped
+that interval. The largest immediate trial took 72.92 ms. Idle median
+event-to-presentation fell from 39.99 to 33.99 ms. The busy median
+improved in three of four adjacent mode comparisons. The trace
+distinguishes input scheduling from time spent waiting for the drawable
+and its presentation.
+
+Each mode submitted zero frames during a settled 12-second idle
+sample at 0.0% CPU. RSS was 98.8 MiB with FIFO and 98.6 MiB with
+immediate presentation. Physical footprint was 71 and 70 MiB,
+respectively, including 27 MiB in IOSurfaces. The macOS editor now
+requests WGPU's automatic no-vsync mode, which selects immediate
+presentation on supported Metal surfaces and can fall back to FIFO.
+Immediate presentation can show tearing during motion. The probe
+measures presentation timing and does not assess physical scanout.
 
 ## Coupled conic and spline edits
 

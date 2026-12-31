@@ -750,10 +750,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_fullsize_content_view(true)
         .with_title_shown(false)
         .with_titlebar_shown(false);
-    let options = eframe::NativeOptions {
+    let mut options = eframe::NativeOptions {
         viewport,
         ..Default::default()
     };
+    if cfg!(target_os = "macos") {
+        // Prefer immediate Metal presentation with eframe's existing
+        // drawable budget and WGPU's FIFO fallback.
+        options.wgpu_options.surface.present_mode = eframe::wgpu::PresentMode::AutoNoVsync;
+    }
     eframe::run_native(
         "Geomera",
         options,
