@@ -176,23 +176,67 @@ impl PreviewSolver {
             world.push((!dirty).then_some(previous));
         }
         planar::curves::seed_spline_points(sketch, &mut initial, &mut known, &affected);
-        let mut parameters = refine_drag_values(&graph, initial, &known, &cancelled)?;
-        if let Some(search) = sites.search(sketch, &affected) {
-            let pins = search.nearest_pins(&graph, &parameters)?;
-            for (offset, target) in pins {
-                for (index, value) in [(offset, target.x), (offset + 1, target.y)] {
-                    known[index] = true;
-                    world[index] = Some(value);
-                    parameters[index] = value / graph.scale;
-                }
+        seed_drag_midpoints(sketch, &mut initial, &mut known);
+        let parameters = refine_drag_values(&graph, initial, &known, &cancelled)?;
+        let make_geometry = |parameters: &[f64], world: &[Option<f64>]| {
+            if cancelled() {
+                return None;
             }
-            parameters = refine_drag_values(&graph, parameters, &known, &cancelled)?;
-        }
-        if cancelled() {
-            return None;
-        }
-        let mut geometry = graph.geometry(&parameters, &[], Some((hint, &world)));
-        graph.checked_geometry(&geometry, &mut Vec::new())?;
+            let geometry =
+                graph.geometry_for_scope(parameters, &[], Some((hint, world)), Some(&affected));
+            graph.checked_geometry(&geometry, &mut Vec::new())?;
+            Some(geometry)
+        };
+        let mut geometry = if let Some(search) = sites.search(sketch, &affected) {
+            let nearest = search.nearest_pins(&graph, &parameters)?;
+            let mut pinned = known.clone();
+            let mut site_columns = vec![false; known.len()];
+            for &(offset, _) in &nearest {
+                pinned[offset..offset + 2].fill(true);
+                site_columns[offset..offset + 2].fill(true);
+            }
+            let fixed_edges: Vec<_> = graph
+                .edges
+                .iter()
+                .filter(|edge| {
+                    !edge.constraint.soft
+                        && edge.parameters.iter().all(|&i| pinned[i])
+                        && edge.parameters.iter().any(|&i| site_columns[i])
+                })
+                .collect();
+            let attempt = |pins: &[(usize, Position)]| {
+                if cancelled() {
+                    return None;
+                }
+                let mut initial = parameters.clone();
+                let mut exact = world.clone();
+                for &(offset, target) in pins {
+                    for (index, value) in [(offset, target.x), (offset + 1, target.y)] {
+                        exact[index] = Some(value);
+                        initial[index] = value / graph.scale;
+                    }
+                }
+                if violates_fixed_edge(&graph, &fixed_edges, &initial) {
+                    return None;
+                }
+                let solved = refine_drag_values(&graph, initial, &pinned, &cancelled)?;
+                make_geometry(&solved, &exact)
+            };
+            attempt(&nearest).or_else(|| {
+                if cancelled() {
+                    return None;
+                }
+                search
+                    .drag_proposals(&graph, &parameters, &known)
+                    .iter()
+                    .find_map(|assignment| {
+                        let pins: Vec<_> = search.pins(sketch, assignment).collect();
+                        (pins != nearest).then(|| attempt(&pins)).flatten()
+                    })
+            })?
+        } else {
+            make_geometry(&parameters, &world)?
+        };
         graph.refresh_derived(&mut geometry);
         (!cancelled()).then_some(geometry)
     }
@@ -203,6 +247,38 @@ impl PreviewSolver {
             map.mobility.clone_from(&self.mobility);
         } else {
             map.mobility = SketchMobility::default();
+        }
+    }
+}
+
+// A midpoint between known coordinates is itself directly driven.
+fn seed_drag_midpoints(sketch: &Sketch, values: &mut [f64], known: &mut [bool]) {
+    use planar::PointRef;
+    for row in sketch.active_constraints().filter(|row| !row.soft) {
+        let (point, a, b) = match row.relation {
+            Relation::Midpoint(circle, a, b) => (
+                PointRef::Center(circle),
+                PointRef::Point(a),
+                PointRef::Point(b),
+            ),
+            Relation::Planar(Planar::Midpoint(point, a, b)) => (point, a, b),
+            _ => continue,
+        };
+        let Some(offset) = point.offset(sketch) else {
+            continue;
+        };
+        for axis in 0..2 {
+            if known[offset + axis] {
+                continue;
+            }
+            let coordinate = |point: PointRef| match point.offset(sketch) {
+                Some(index) => known[index + axis].then_some(values[index + axis]),
+                None => Some(0.0),
+            };
+            if let Some((a, b)) = coordinate(a).zip(coordinate(b)) {
+                values[offset + axis] = a.midpoint(b);
+                known[offset + axis] = true;
+            }
         }
     }
 }
@@ -752,6 +828,71 @@ fn refresh_labels(geometry: &mut Geometry, sketch: &Sketch) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trimmed_grid_drag_retries_a_joint_site_when_the_nearest_row_fails() {
+        let source = include_str!("../../tests/fixtures/drag/trimmed_grid_retry.geom");
+        // An explicit valid starting assignment avoids the full lattice
+        // search on every test run. The edited sketch leaves both sites free.
+        let pinned = |source: &str| {
+            source
+                .replace("Gate.x = 0", "Gate = (0, 2)")
+                .replace("Mate.x = 1", "Mate = (1, 2)")
+        };
+        let prior = parse(&pinned(source)).unwrap();
+        let mut preview = PreviewSolver::default();
+        let report = preview.solve(prior.clone());
+        let original = report.geometry.as_ref().unwrap();
+        let point = original
+            .points
+            .iter()
+            .position(|point| point.name == "B")
+            .unwrap();
+        let edited = source.replace("B.y = 5.6", "B.y = 5.95");
+        let revised = parse(&edited).unwrap();
+        let moved = preview
+            .try_refine_drag(&revised, original, point, || false)
+            .unwrap();
+
+        let find = |geometry: &Geometry, name: &str| {
+            geometry
+                .points
+                .iter()
+                .find(|point| point.name == name)
+                .unwrap()
+                .position
+        };
+        let lower = find(&moved, "M0").y + 0.01;
+        let nearest = moved
+            .grid
+            .unwrap()
+            .nearest(Position::new(0.0, lower), [false, true])
+            .unwrap();
+        assert_eq!(nearest.y, 1.5);
+        assert!(nearest.y < lower);
+        assert_eq!(find(&moved, "Gate"), Position::new(0.0, 2.0));
+        assert_eq!(find(&moved, "Mate"), Position::new(1.0, 2.0));
+        assert!(lattice::matches_grid(&revised, &moved));
+
+        let fresh = solve(&parse(&pinned(&edited)).unwrap()).geometry.unwrap();
+        assert_eq!(moved.profiles.len(), 5);
+        for (old, new) in original.curves[2..].iter().zip(&moved.curves[2..]) {
+            assert_eq!(old.shape, new.shape);
+        }
+        let actual = crate::hatch_strokes(&moved, 0.0);
+        let expected = crate::hatch_strokes(&fresh, 0.0);
+        assert_eq!(actual.len(), expected.len());
+        for (actual, expected) in actual.iter().flatten().zip(expected.iter().flatten()) {
+            assert!(actual.minus(*expected).norm() < 1e-6);
+        }
+        let impossible = parse(&edited.replace("Gate.x = 0", "Gate = (0, 1.5)")).unwrap();
+        assert!(
+            preview
+                .try_refine_drag(&impossible, original, point, || false)
+                .is_none()
+        );
+        assert!(Arc::ptr_eq(&preview.solve(prior), &report));
+    }
 
     #[rstest::rstest]
     #[case(GridShape::Square, 5.0, 0.0)]

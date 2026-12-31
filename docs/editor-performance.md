@@ -367,9 +367,9 @@ center of its hole. The other four frames keep their exact sites.
 A hard snap also restricts the point's drag target when the optional
 canvas snap toggle is off.
 
-The in-frame path refines the connected component continuously, tries
-its nearest lattice assignment, and validates the assembled geometry.
-The worker owns broader site search when that assignment fails. Tests
+The in-frame path refines the connected component continuously and
+validates nearby lattice assignments, starting with the nearest. The
+worker owns broader site search when the local budget runs out. Tests
 compare the result with fresh square, triangular, and hexagonal solves
 and verify rejection when a hard coordinate falls between sites.
 
@@ -384,3 +384,33 @@ edge on a triangular grid row.
 
 One square-grid frame had no observed present call during its input
 interval and counts as a miss. The timings end at WGPU presentation.
+
+#### When the nearest lattice row fails
+
+The [mixed fixture](../tests/fixtures/drag/trimmed_grid_retry.geom)
+has 74 scalar parameters, 42 constraint statements, and five hatched
+trimmed-spline panels. The moved spline sets a clearance floor for
+two snapped points joined by a horizontal line. In the replay the
+nearest row is 1.5, below the floor. Both points must instead use row
+2.0. A fresh unpinned solve confirmed that assignment and all five
+profiles.
+
+The in-frame retry filters out sites that would change a driven
+coordinate. It rejects assignments that violate hard rows whose
+inputs are already known, then validates an assembled candidate before
+drawing it. The other four panels retain their curve shapes. If the
+retry runs out of time or returns no valid assignment, the worker
+still performs the broader search.
+
+The native replay compared 20 moves with the retry disabled and 60
+moves across three launches with it enabled. The nearest assignment
+failed on every move. These timings go from app input to WGPU present
+and exclude display scanout and sketch startup.
+
+| Path | Median | p95 | Within 16.67 ms |
+| --- | ---: | ---: | ---: |
+| Nearest only, then worker search | 3.53 s | 4.03 s | 0/20 |
+| Retry nearby assignments in-frame | 8.98 ms | 13.91 ms | 59/60 |
+
+One move in the updated trace still dispatched to the worker and took
+3.59 seconds to present.

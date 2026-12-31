@@ -381,6 +381,16 @@ impl<'a> Graph<'a> {
         pins: &[(PointRef, Position)],
         retained: Option<(&Geometry, &[Option<f64>])>,
     ) -> Geometry {
+        self.geometry_for_scope(x, pins, retained, None)
+    }
+
+    fn geometry_for_scope(
+        &self,
+        x: &[f64],
+        pins: &[(PointRef, Position)],
+        retained: Option<(&Geometry, &[Option<f64>])>,
+        affected: Option<&[bool]>,
+    ) -> Geometry {
         let sketch = self.sketch;
         let scalar = |index| {
             retained
@@ -397,9 +407,10 @@ impl<'a> Graph<'a> {
             }
             Position::new(scalar(offset), scalar(offset + 1))
         };
-        // Grid assignments may contain new exact world-space values. For
-        // continuous refinement, retained world values identify untouched inputs.
-        let reusable_curves = retained.filter(|_| !sketch.has_grid_constraints());
+        // Grid pins can provide new world-space values. Use a dependency
+        // mask to distinguish their curves from retained ones.
+        let reusable_curves =
+            retained.filter(|_| affected.is_some() || !sketch.has_grid_constraints());
         let mut geometry = Geometry {
             name: sketch.name.clone(),
             units: sketch.units,
@@ -469,7 +480,10 @@ impl<'a> Graph<'a> {
                     let reusable = reusable_curves.and_then(|(previous, world)| {
                         planar::curves::parameters(sketch, index)
                             .iter()
-                            .all(|&parameter| world[parameter].is_some())
+                            .all(|&parameter| {
+                                world[parameter].is_some()
+                                    && affected.is_none_or(|columns| !columns[parameter])
+                            })
                             .then(|| previous.curves.get(index))
                             .flatten()
                     });

@@ -139,6 +139,40 @@ impl SiteSearch<'_> {
         })
     }
 
+    pub(super) fn drag_proposals(
+        &self,
+        graph: &Graph<'_>,
+        values: &[f64],
+        known: &[bool],
+    ) -> Vec<Assignment> {
+        assignments_where(
+            self.grid,
+            self.groups.iter().copied(),
+            |point| {
+                point
+                    .offset(graph.sketch)
+                    .map_or(Position::new(0.0, 0.0), |i| {
+                        position(values, i).scaled(graph.scale)
+                    })
+            },
+            |group, site| {
+                group.points.iter().all(|point| {
+                    point.offset(graph.sketch).is_none_or(|offset| {
+                        [site.x, site.y]
+                            .into_iter()
+                            .enumerate()
+                            .all(|(axis, value)| {
+                                let index = offset + axis;
+                                !known[index]
+                                    || (values[index] * graph.scale - value).abs()
+                                        <= self.grid.spacing() * 1e-9
+                            })
+                    })
+                })
+            },
+        )
+    }
+
     pub(super) fn pins<'a>(
         &'a self,
         sketch: &'a Sketch,
@@ -403,13 +437,22 @@ fn assignments<'a>(
     groups: impl Iterator<Item = &'a SnapGroup>,
     target_position: impl Fn(PointRef) -> Position,
 ) -> Vec<Assignment> {
+    assignments_where(grid, groups, target_position, |_, _| true)
+}
+
+fn assignments_where<'a>(
+    grid: Grid,
+    groups: impl Iterator<Item = &'a SnapGroup>,
+    target_position: impl Fn(PointRef) -> Position,
+    accepts: impl Fn(&SnapGroup, Position) -> bool,
+) -> Vec<Assignment> {
     let mut options = vec![Assignment {
         positions: Vec::new(),
         distance: 0.0,
     }];
     for group in groups {
         if let Some(position) = group.fixed {
-            if !grid.contains(position) {
+            if !grid.contains(position) || !accepts(group, position) {
                 return Vec::new();
             }
             for option in &mut options {
@@ -429,6 +472,7 @@ fn assignments<'a>(
         };
         let mut sites: Vec<_> = grid
             .sites_in(bounds)
+            .filter(|&(_, site)| accepts(group, site))
             .map(|(_, candidate)| {
                 let distance = candidate.minus(target).scaled(spacing.recip()).norm();
                 (candidate, distance.powi(2))
