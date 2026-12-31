@@ -34,7 +34,8 @@ pub use export::{
 };
 pub use grid::{Grid, GridShape, GridSite};
 pub use parser::{
-    PointCompletion, PointCompletionContext, PointSuggestionKind, complete_point_constraint, parse,
+    ConstraintOperandCompletion, ConstraintOperandSite, OperandSuggestionKind, PointCompletion,
+    PointCompletionContext, PointSuggestionKind, complete_point_constraint, parse,
     parse_with_source_map,
 };
 pub use presentation::{

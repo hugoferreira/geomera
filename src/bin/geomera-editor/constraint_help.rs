@@ -13,6 +13,16 @@ use geomera::ConstraintSource;
 
 const WIDTH: f32 = 406.0;
 
+pub(super) fn operand_syntax(kind: geomera::ConstraintKind) -> &'static str {
+    use geomera::ConstraintKind as Kind;
+    let syntax = cards::get(kind).syntax;
+    if matches!(kind, Kind::Horizontal | Kind::Vertical | Kind::Collinear) {
+        syntax
+    } else {
+        syntax.lines().next().unwrap_or_default()
+    }
+}
+
 pub(super) fn syntax_layout(ui: &Ui, tokens: &Tokens, source: &str) -> LayoutJob {
     syntax_layout_with_entities(ui, tokens, source, |_| None)
 }

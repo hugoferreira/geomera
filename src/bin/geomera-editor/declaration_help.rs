@@ -1,7 +1,7 @@
 mod drawing;
 
 use crate::constraint_help;
-use eframe::egui::{Label, Ui};
+use eframe::egui::{self, Label, Ui};
 use egui_pop_core::theme::Tokens;
 use geomera::SourceEntityKind;
 
@@ -25,6 +25,10 @@ struct Card {
 }
 
 impl Declaration {
+    pub(super) fn paint_icon(self, painter: &egui::Painter, rect: egui::Rect, ink: egui::Color32) {
+        drawing::icon(self, painter, rect, ink);
+    }
+
     pub(super) fn at(line: &str, byte: usize) -> Option<Self> {
         let code = line.split('#').next()?;
         let mut head = code.trim_start();

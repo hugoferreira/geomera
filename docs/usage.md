@@ -122,6 +122,10 @@ After a point reference and `=`, the list offers point placement syntax and
 references from the sketch. In `midpoint(`, choose a point reference to start
 the two-point form or a circular arc for the single-argument form. After the
 comma, the list offers point references and shows the two-point syntax.
+After a constraint keyword and a space, suggestions can narrow by operand.
+`parallel` and `perpendicular` offer lines, while `on A` offers paths, applicable
+`.support` references, and the sketch axes. Operand suggestions are also
+available for `horizontal`, `vertical`, `collinear`, `before`, and `length`.
 Type a dot after an entity name for property completions. Hover over a
 keyword or property for an example. Open **Diagnostics** in the status
 bar for explanations and links to affected source lines. Click the

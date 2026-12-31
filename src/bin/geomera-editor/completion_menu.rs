@@ -1,4 +1,4 @@
-use super::{constraint_help, icons::Icon, keyword_help};
+use super::{constraint_help, declaration_help::Declaration, icons::Icon, keyword_help};
 use eframe::egui::{self, Key, Modifiers, Rect, Ui, Vec2};
 use egui_pop_core::theme::Tokens;
 use egui_pop_editors::{
@@ -9,7 +9,10 @@ use egui_pop_editors::{
     model::Why,
     selection::Selection,
 };
-use geomera::{ConstraintKind, PointCompletionContext, PointSuggestionKind};
+use geomera::{
+    ConstraintKind, ConstraintOperandCompletion, ConstraintOperandSite, OperandSuggestionKind,
+    PointCompletionContext, PointSuggestionKind,
+};
 
 const PAGE_ROWS: usize = 8;
 const ROW_HEIGHT: f32 = 20.0;
@@ -21,14 +24,35 @@ const CARET_GAP: f32 = 3.0;
 struct Menu {
     at: Pos,
     version: u64,
-    items: Vec<CompletionItem>,
-    context: Option<PointCompletionContext>,
+    items: Vec<Row>,
+    context: Option<MenuContext>,
     selected: usize,
     reveal: bool,
     rect: Rect,
     anchor: Option<Rect>,
     scroll_offset: f32,
     visible_rows: usize,
+}
+
+#[derive(Clone, Copy)]
+enum MenuContext {
+    Point(PointCompletionContext),
+    Operand(ConstraintKind),
+}
+
+#[derive(Clone)]
+struct Row {
+    item: CompletionItem,
+    operand: Option<OperandSuggestionKind>,
+}
+
+impl From<CompletionItem> for Row {
+    fn from(item: CompletionItem) -> Self {
+        Self {
+            item,
+            operand: None,
+        }
+    }
 }
 
 impl Menu {
@@ -53,7 +77,15 @@ impl Menu {
                 point.context,
                 point.items,
             );
-            (items, Some(point.context))
+            (
+                items.into_iter().map(Row::from).collect(),
+                Some(MenuContext::Point(point.context)),
+            )
+        } else if let Some(operand) = ConstraintOperandSite::at(&line, byte)
+            .and_then(|site| site.complete(&source.text(), at.line))
+        {
+            let context = MenuContext::Operand(operand.constraint);
+            (operand_items(&line, at.line, byte, operand), Some(context))
         } else {
             if matches!(trigger, Trigger::Character('=' | '(' | ',' | ' ')) {
                 return None;
@@ -66,7 +98,10 @@ impl Menu {
                     state: source.clone(),
                     at,
                     trigger,
-                }),
+                })
+                .into_iter()
+                .map(Row::from)
+                .collect(),
                 None,
             )
         };
@@ -269,8 +304,36 @@ fn point_items(
         .collect()
 }
 
+fn operand_items(
+    line: &str,
+    row: usize,
+    byte: usize,
+    completion: ConstraintOperandCompletion,
+) -> Vec<Row> {
+    let range = completion.replace;
+    let span = Span::new(
+        Pos::new(row, line[..range.start].chars().count()),
+        Pos::new(row, line[..range.end].chars().count()),
+    );
+    completion
+        .items
+        .into_iter()
+        .filter_map(|(name, kind)| {
+            if byte == range.end && name == line[range.clone()] {
+                return None;
+            }
+            let mut item = CompletionItem::new(name);
+            item.replace = Some(span);
+            Some(Row {
+                item,
+                operand: Some(kind),
+            })
+        })
+        .collect()
+}
+
 fn accept(source: &EditorState, menu: &Menu, index: usize) -> Option<(Signal, bool)> {
-    let item = &menu.items[index];
+    let item = &menu.items[index].item;
     let span = item.replace.unwrap_or_else(|| prefix_at(source, menu.at).0);
     let text = item.text();
     let after = Selection::caret(Pos::new(
@@ -287,7 +350,8 @@ fn accept(source: &EditorState, menu: &Menu, index: usize) -> Option<(Signal, bo
         )
         .ok()?;
     source.request_focus();
-    let follow = menu.context.is_some() && (text.ends_with('(') || text.ends_with(", "));
+    let follow = matches!(menu.context, Some(MenuContext::Point(_)))
+        && (text.ends_with('(') || text.ends_with(", "));
     Some((
         Signal::Changed {
             version,
@@ -314,25 +378,26 @@ fn draw_popup(ui: &Ui, id: egui::Id, caret: Rect, menu: &mut Menu) -> Option<usi
     let mut syntax = menu.context.and_then(|context| {
         use PointCompletionContext::*;
         let pair = "midpoint(<point-ref>, <point-ref>)";
-        let (source, argument) = match context {
-            Placement => return None,
-            MidpointFirst { allows_arc: true } => {
-                ("midpoint(<point-ref>, <point-ref>)\nmidpoint(<arc>)", 0)
-            }
-            MidpointFirst { allows_arc: false } => (pair, 0),
-            MidpointSecond => (pair, 1),
+        let (source, argument, arc_overload) = match context {
+            MenuContext::Point(Placement) => return None,
+            MenuContext::Point(MidpointFirst { allows_arc: true }) => (
+                "midpoint(<point-ref>, <point-ref>)\nmidpoint(<arc>)",
+                Some(0),
+                true,
+            ),
+            MenuContext::Point(MidpointFirst { allows_arc: false }) => (pair, Some(0), false),
+            MenuContext::Point(MidpointSecond) => (pair, Some(1), false),
+            MenuContext::Operand(kind) => (constraint_help::operand_syntax(kind), None, false),
         };
         let mut job = constraint_help::syntax_layout(ui, &tokens, source);
         job.wrap.max_width = (width - chrome.x - syntax_chrome.x).max(1.0);
         let mut operands = job.sections.iter_mut().filter(|section| {
             source[section.byte_range.start.0..section.byte_range.end.0].starts_with('<')
         });
-        if let Some(section) = operands.nth(argument) {
+        if let Some(section) = argument.and_then(|index| operands.nth(index)) {
             section.format.underline = egui::Stroke::new(1.0, section.format.color);
         }
-        if context == (MidpointFirst { allows_arc: true })
-            && let Some(arc) = operands.last()
-        {
+        if arc_overload && let Some(arc) = operands.last() {
             arc.format.underline = egui::Stroke::new(1.0, arc.format.color);
         }
         Some(ui.fonts_mut(|fonts| fonts.layout_job(job)))
@@ -428,7 +493,42 @@ fn draw_popup(ui: &Ui, id: egui::Id, caret: Rect, menu: &mut Menu) -> Option<usi
     clicked
 }
 
-fn suggestion_row(ui: &mut Ui, tokens: &Tokens, item: &CompletionItem, selected: bool) -> bool {
+enum RowGlyph {
+    Icon(Icon),
+    Declaration(Declaration),
+}
+
+impl RowGlyph {
+    fn paint(self, painter: &egui::Painter, rect: Rect, ink: egui::Color32) {
+        match self {
+            Self::Icon(icon) => icon.paint(painter, rect, ink),
+            Self::Declaration(kind) => kind.paint_icon(painter, rect, ink),
+        }
+    }
+}
+
+fn operand_appearance(operand: OperandSuggestionKind) -> (&'static str, Option<RowGlyph>) {
+    use OperandSuggestionKind as Kind;
+    use RowGlyph::{Declaration as Glyph, Icon as Marker};
+    match operand {
+        Kind::Line => ("Line", Some(Glyph(Declaration::Line))),
+        Kind::Circle => ("Circle", Some(Glyph(Declaration::Circle))),
+        Kind::Arc => ("Circular arc", Some(Glyph(Declaration::Arc))),
+        Kind::Ellipse => ("Ellipse", Some(Glyph(Declaration::Ellipse))),
+        Kind::Parabola => ("Parabola", Some(Glyph(Declaration::Parabola))),
+        Kind::Hyperbola => ("Hyperbola", Some(Glyph(Declaration::Hyperbola))),
+        Kind::Spline => ("Spline", Some(Glyph(Declaration::Spline))),
+        Kind::Axis => ("Sketch axis", Some(Marker(Icon::Origin))),
+        Kind::Point => ("Point", Some(Marker(Icon::Point))),
+        Kind::PointProperty => ("Property", Some(Marker(Icon::PointProperty))),
+        Kind::Support => ("Supporting path", Some(Marker(Icon::PointProperty))),
+        Kind::Origin => ("Built-in", Some(Marker(Icon::Origin))),
+        Kind::Keyword => ("Keyword", None),
+    }
+}
+
+fn suggestion_row(ui: &mut Ui, tokens: &Tokens, row: &Row, selected: bool) -> bool {
+    let item = &row.item;
     let (rect, response) = ui.allocate_exact_size(
         Vec2::new(ui.available_width(), ROW_HEIGHT),
         egui::Sense::click(),
@@ -463,6 +563,9 @@ fn suggestion_row(ui: &mut Ui, tokens: &Tokens, item: &CompletionItem, selected:
         ItemKind::Constant => ("Unit", None),
         _ => ("Sketch word", None),
     };
+    let (kind, icon) = row
+        .operand
+        .map_or((kind, icon.map(RowGlyph::Icon)), operand_appearance);
     let inset = rect.shrink2(Vec2::new(8.0, 0.0));
     let mut label_left = inset.left();
     if let Some(icon) = icon {
@@ -515,6 +618,58 @@ fn suggestion_row(ui: &mut Ui, tokens: &Tokens, item: &CompletionItem, selected:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typing_constraint_operands_uses_the_grammar_and_replaces_dotted_prefixes() {
+        const SOURCE: &str =
+            "sketch demo\n    point A, B\n    line Edge = A -- B\n    circle Hole\n    constrain\n";
+        for (prefix, input, found, excluded, accepted) in [
+            ("parallel", " ", "Edge", "Hole", "parallel Edge"),
+            ("on A", " ", "X", "B", "on A Edge"),
+            (
+                "on A Edge",
+                ".",
+                "Edge.support",
+                "Edge.start",
+                "on A Edge.support",
+            ),
+        ] {
+            let ctx = egui::Context::default();
+            let row = format!("        {prefix}");
+            let source = crate::source_editor::document(&format!("{SOURCE}{row}"), &ctx);
+            source.set_selection(Selection::caret(Pos::new(5, row.len())));
+            source.request_focus();
+            let frame = |events| {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        crate::source_editor::show(ui, &source, true, None);
+                    },
+                );
+                output.textures_delta.clear();
+            };
+            frame(vec![]);
+            frame(vec![egui::Event::Text(input.into())]);
+            let id = egui::Id::unique(("geomera-completion", source.id()));
+            let menu = ctx
+                .data(|data| data.get_temp::<Option<Menu>>(id))
+                .flatten()
+                .unwrap();
+            assert!(menu.items.iter().any(|row| row.item.label == found));
+            assert!(!menu.items.iter().any(|row| row.item.label == excluded));
+            frame(vec![egui::Event::Key {
+                key: Key::Tab,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }]);
+            assert!(source.text().ends_with(accepted), "{}", source.text());
+        }
+    }
 
     #[test]
     fn editor_chains_midpoint_completions_and_paints_the_current_signature() {
@@ -663,6 +818,7 @@ mod tests {
             version: 0,
             items: (0..35)
                 .map(|index| CompletionItem::new(format!("item_{index}_with_a_very_long_name")))
+                .map(Row::from)
                 .collect(),
             context: None,
             selected: 0,
