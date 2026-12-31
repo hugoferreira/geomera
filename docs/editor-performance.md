@@ -228,6 +228,10 @@ runs the probe. The measurements exclude UI scheduling and drawing.
 
 ### Dragging a conic point
 
+The native measurements in this section describe earlier scheduling
+strategies. See [editor solve scheduling](#editor-solve-scheduling)
+for the current worker behavior.
+
 The canvas paints the drag target in the same frame that handles pointer
 movement. The curve and hatching follow the most recent feasible solve for
 that gesture. The worker finishes one draft at a time and coalesces further

@@ -15,18 +15,25 @@ pub(super) enum PreviewOutput {
     Drawing(Arc<Geometry>),
 }
 
-pub(super) struct DragSolve {
-    pub point: usize,
-    pub hint: Option<DrawingHint>,
+impl PreviewOutput {
+    pub fn report(preview: Preview) -> Self {
+        Self::Report(Box::new(preview))
+    }
 }
 
-pub(super) enum DrawingHint {
+pub(super) struct DragSolve {
+    pub point: usize,
+    pub hint: Option<PreviewDrawing>,
+}
+
+#[derive(Clone)]
+pub(super) enum PreviewDrawing {
     Report(Arc<SolveReport>, usize),
     Continued(Arc<Geometry>),
 }
 
-impl DrawingHint {
-    fn geometry(&self) -> Option<&Geometry> {
+impl PreviewDrawing {
+    pub fn geometry(&self) -> Option<&Geometry> {
         match self {
             Self::Report(report, branch) => report.branch_geometry(*branch),
             Self::Continued(geometry) => Some(geometry),
@@ -90,7 +97,7 @@ fn solve(
     }
     let (sketch, mut map) = match geomera::parse_with_source_map(source) {
         Ok(parsed) => parsed,
-        Err(diagnostic) => return Some(PreviewOutput::Report(Box::new(Err(diagnostic)))),
+        Err(diagnostic) => return Some(PreviewOutput::report(Err(diagnostic))),
     };
     let direct = if let Some(drag) = drag
         && solver.can_solve_drag_in_frame()
@@ -99,7 +106,7 @@ fn solve(
         let start = Instant::now();
         let report = solver.try_solve_direct_drag(&sketch);
         if report.is_none()
-            && let Some(hint) = drag.hint.as_ref().and_then(DrawingHint::geometry)
+            && let Some(hint) = drag.hint.as_ref().and_then(PreviewDrawing::geometry)
             && let Some(drawing) = solver.try_refine_drag(&sketch, hint, drag.point, || {
                 cancelled() || start.elapsed() >= Duration::from_millis(5)
             })
@@ -119,7 +126,7 @@ fn solve(
         return None;
     }
     solver.populate_source_mobility(&mut map);
-    Some(PreviewOutput::Report(Box::new(Ok((report, map)))))
+    Some(PreviewOutput::report(Ok((report, map))))
 }
 
 impl Drop for PreviewJob {

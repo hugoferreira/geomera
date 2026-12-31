@@ -1865,7 +1865,7 @@ mod tests {
         assert!(editor.worker.is_none());
         let drag = editor.drag.as_ref().unwrap();
         assert!(drag.pending);
-        assert!(drag.drawable.is_none());
+        assert!(drag.drawing.is_none());
         editor.start_preview(&ctx);
         let worker = editor.worker.take().unwrap();
         let (result, solver) = worker
@@ -1877,8 +1877,7 @@ mod tests {
         let output = frame(&mut editor, Vec::new());
         let drag = editor.drag.as_ref().unwrap();
         assert!(!drag.pending);
-        let (report, branch) = drag.drawable.as_ref().unwrap();
-        let geometry = report.branch_geometry(*branch).unwrap();
+        let geometry = drag.drawing.as_ref().unwrap().geometry().unwrap();
         assert_eq!(geometry.points[2].position, target);
         assert!(
             (geometry.curves[1].point_at(0.5).y - target.y * std::f64::consts::FRAC_1_SQRT_2).abs()
