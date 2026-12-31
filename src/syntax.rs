@@ -641,6 +641,10 @@ pub enum SourceHighlight {
     /// A use of a declared point name or the built-in origin.
     Point(Range<usize>),
     Number(Range<usize>),
+    /// The `x` suffix of a coordinate property.
+    XCoordinate(Range<usize>),
+    /// The `y` suffix of a coordinate property.
+    YCoordinate(Range<usize>),
     Property(Range<usize>),
     Operator(Range<usize>),
     Comment(Range<usize>),
@@ -984,7 +988,12 @@ pub fn source_highlights_with_entity_kinds<'a>(
                             entity_kind(name)
                         };
                         receiver = kind.map(|kind| kind.reference_highlight(bytes.start..name_end));
-                        Some(SourceHighlight::Property(name_end + 1..bytes.end))
+                        let suffix = name_end + 1..bytes.end;
+                        Some(match property {
+                            Property::X => SourceHighlight::XCoordinate(suffix),
+                            Property::Y => SourceHighlight::YCoordinate(suffix),
+                            _ => SourceHighlight::Property(suffix),
+                        })
                     } else {
                         entity_kind(spelling).map(|kind| kind.reference_highlight(bytes))
                     }
@@ -1521,6 +1530,30 @@ mod tests {
                 .filter(|span| matches!(span, Point(_) | PointDeclaration(_)))
                 .collect();
             assert_eq!(points, expected, "{line}");
+        }
+    }
+
+    #[test]
+    fn highlights_coordinate_suffixes_separately_from_their_point_names() {
+        use SourceHighlight::{Number, Operator, Point, XCoordinate, YCoordinate};
+
+        for (line, expected) in [
+            (
+                "A.x = 2",
+                [Point(0..1), XCoordinate(2..3), Operator(4..5), Number(6..7)],
+            ),
+            (
+                "origin.y = 0",
+                [
+                    Point(0..6),
+                    YCoordinate(7..8),
+                    Operator(9..10),
+                    Number(11..12),
+                ],
+            ),
+        ] {
+            let spans: Vec<_> = source_highlights_with_points(line, |name| name == "A").collect();
+            assert_eq!(spans, expected, "{line}");
         }
     }
 

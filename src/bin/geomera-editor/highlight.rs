@@ -203,11 +203,15 @@ pub(super) fn source_runs<'a>(
     line: &'a str,
     entity: impl Fn(&str) -> Option<SourceEntityKind> + 'a,
 ) -> impl Iterator<Item = Run> {
-    geomera::source_highlights_with_entity_kinds(line, entity).map(move |span| {
+    geomera::source_highlights_with_entity_kinds(line, entity).map(|span| {
         let (bytes, kind) = match span {
             SourceHighlight::Keyword(bytes) => (bytes, Kind::Keyword),
-            SourceHighlight::XAxis(bytes) => (bytes, X_AXIS_KIND),
-            SourceHighlight::YAxis(bytes) => (bytes, Y_AXIS_KIND),
+            SourceHighlight::XAxis(bytes) | SourceHighlight::XCoordinate(bytes) => {
+                (bytes, X_AXIS_KIND)
+            }
+            SourceHighlight::YAxis(bytes) | SourceHighlight::YCoordinate(bytes) => {
+                (bytes, Y_AXIS_KIND)
+            }
             SourceHighlight::Comment(bytes) => (bytes, Kind::Comment),
             SourceHighlight::Declaration(bytes)
             | SourceHighlight::PathDeclaration(bytes)
@@ -216,14 +220,7 @@ pub(super) fn source_runs<'a>(
                 (bytes, Kind::Constant)
             }
             SourceHighlight::Number(bytes) => (bytes, Kind::Number),
-            SourceHighlight::Property(bytes) => {
-                let kind = match &line[bytes.clone()] {
-                    "x" => X_AXIS_KIND,
-                    "y" => Y_AXIS_KIND,
-                    _ => Kind::Function,
-                };
-                (bytes, kind)
-            }
+            SourceHighlight::Property(bytes) => (bytes, Kind::Function),
             SourceHighlight::Operator(bytes) => (bytes, Kind::Operator),
         };
         Run { bytes, kind }
