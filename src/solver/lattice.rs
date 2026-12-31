@@ -681,10 +681,11 @@ fn failure(status: SolveStatus, diagnostic: Diagnostic) -> SolveReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TRIMMED_GRID_RETRY;
 
     #[test]
     fn known_trim_points_rule_out_the_nearest_grid_row() {
-        let source = include_str!("../../tests/fixtures/drag/trimmed_grid_retry.geom");
+        let source = TRIMMED_GRID_RETRY;
         let sketch = parse(source).unwrap();
         let vertices = planar::coincident_vertices(&sketch);
         let groups = groups(&sketch, &vertices);

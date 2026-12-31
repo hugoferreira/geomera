@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::{ELLIPTIC_TRIM, assert_hatches_match, solve_source};
 use rstest::rstest;
 
 const COUPLED: &str = "sketch coupled_curves
@@ -92,14 +93,7 @@ fn compare(scoped: &SolveReport, fresh: &SolveReport) {
         assert!((a.perimeter(scoped) - b.perimeter(fresh)).abs() < 1e-6);
     }
     assert_eq!(scoped.hatch_regions, fresh.hatch_regions);
-    let strokes = |g| crate::hatch_strokes(g, 0.0);
-    let (a, b) = (strokes(scoped), strokes(fresh));
-    assert_eq!(a.len(), b.len());
-    for (a, b) in a.iter().zip(&b) {
-        for (a, b) in a.iter().zip(b) {
-            assert!(a.minus(*b).norm() < 1e-6);
-        }
-    }
+    assert_hatches_match(scoped, fresh, 1e-6);
 }
 
 #[rstest]
@@ -195,7 +189,7 @@ fn inserted_ellipse_sweep_retains_a_later_trims_two_branches() {
 
 #[test]
 fn curve_metadata_edits_refresh_labels_ranges_and_profile_membership() {
-    let source = include_str!("../../../examples/elliptic-trim.geom");
+    let source = ELLIPTIC_TRIM;
     let mut preview = PreviewSolver::default();
     let original = preview.solve(parse(source).unwrap());
     let renamed = format!("# New comment\n{}", source.replace("Rim", "Rounding"));
@@ -204,10 +198,7 @@ fn curve_metadata_edits_refresh_labels_ranges_and_profile_membership() {
     let b = updated.geometry.as_ref().unwrap();
     assert_eq!(a.curves[1].shape, b.curves[1].shape);
     assert_eq!(b.curves[1].name, "Rounding");
-    assert_eq!(
-        diagnostics(&updated),
-        diagnostics(&solve(&parse(&renamed).unwrap()))
-    );
+    assert_eq!(diagnostics(&updated), diagnostics(&solve_source(&renamed)));
     let hidden = renamed
         .replace("    ellipse Rounding", "    construction ellipse Rounding")
         .replace("        hatch Rounding spacing 0.25 angle 0", "");

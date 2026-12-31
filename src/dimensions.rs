@@ -1518,7 +1518,8 @@ fn dimension_number(value: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{parse, solve};
+    use crate::parse;
+    use crate::test_support::{ROUNDED_SLOT, solve_geometry};
     use rstest::rstest;
 
     #[test]
@@ -1533,7 +1534,7 @@ mod tests {
     render
         dimension length Edge above 8
 ";
-        let geometry = solve(&parse(source).unwrap()).geometry.unwrap();
+        let geometry = solve_geometry(source);
         let layout = layout_dimensions(&geometry, 0.25, None, |_| (2.0, 0.25));
         assert_eq!(layout.drawings[0].anchor.y, 8.0);
         assert_eq!(layout.diagnostics.len(), 1);
@@ -1553,7 +1554,7 @@ mod tests {
     render
         dimension length Edge above 8
 ";
-        let geometry = solve(&parse(source).unwrap()).geometry.unwrap();
+        let geometry = solve_geometry(source);
         let bounds = Bounds {
             min: Position::new(15.0, 5.0),
             max: Position::new(45.0, 11.0),
@@ -1584,7 +1585,7 @@ mod tests {
         dimension distance A C along X below 10
         dimension length Edge below 10
 ";
-        let geometry = solve(&parse(source).unwrap()).geometry.unwrap();
+        let geometry = solve_geometry(source);
         let layout = layout_dimensions(&geometry, 0.25, None, |_| (2.0, 0.25));
         assert_eq!(layout.drawings.len(), 2);
         assert_eq!(layout.diagnostics[0].code, "dimension_collision");
@@ -1604,7 +1605,7 @@ mod tests {
         dimension length Edge below 10
         dimension distance D E along Y right
 ";
-        let geometry = solve(&parse(source).unwrap()).geometry.unwrap();
+        let geometry = solve_geometry(source);
         let layout = layout_dimensions(&geometry, 3.5, None, |label| estimated_label(label, 3.5));
         let [fixed, automatic] = layout.drawings.as_slice() else {
             panic!("expected both dimensions")
@@ -1623,8 +1624,7 @@ mod tests {
     #[case(2.52)]
     #[case(12.0)]
     fn rounded_slot_labels_stay_apart_at_preview_scales(#[case] scale: f64) {
-        let source = include_str!("../examples/rounded-slot.geom");
-        let geometry = solve(&parse(source).unwrap()).geometry.unwrap();
+        let geometry = solve_geometry(ROUNDED_SLOT);
         let text_height = 12.0 / scale;
         let drawings = dimension_drawings(&geometry, text_height, |label| {
             (label.len() as f64 * 7.0 / scale + 8.0 / scale, 18.0 / scale)
@@ -1663,7 +1663,7 @@ mod tests {
     render
         dimensions on
 ";
-        let geometry = solve(&parse(source).unwrap()).geometry.unwrap();
+        let geometry = solve_geometry(source);
         let drawings = dimension_drawings(&geometry, 1.0, |_| (2.0, 5.0));
         let [longer, shorter] = drawings.as_slice() else {
             panic!("both line dimensions must be visible");
@@ -1685,7 +1685,7 @@ mod tests {
     render
         dimensions on
 ";
-        let geometry = solve(&parse(source).unwrap()).geometry.unwrap();
+        let geometry = solve_geometry(source);
         let drawings = dimension_drawings(&geometry, 1.0, |label| estimated_label(label, 1.0));
         let stroke = [
             geometry.points[geometry.lines[0].start].position,
@@ -1695,21 +1695,27 @@ mod tests {
         assert!(!crosses_box(stroke, drawings[1].label_bounds));
     }
 
-    #[test]
-    fn preview_can_flip_an_automatic_dimension_but_respects_an_explicit_side() {
-        let source = "sketch edge
+    fn dimensioned_edge(length: u32) -> String {
+        format!(
+            "sketch edge
     point A, B
     line Edge = A -- B
     constrain
-        Edge = (0, 0) -- (10, 0)
+        Edge = (0, 0) -- ({length}, 0)
     render
-        dimension length Edge";
+        dimension length Edge"
+        )
+    }
+
+    #[test]
+    fn preview_can_flip_an_automatic_dimension_but_respects_an_explicit_side() {
+        let source = dimensioned_edge(10);
         let viewport = Bounds {
             min: Position::new(-2.0, -0.3),
             max: Position::new(12.0, 3.0),
         };
-        let render = |source| {
-            let geometry = solve(&parse(source).unwrap()).geometry.unwrap();
+        let render = |source: &str| {
+            let geometry = solve_geometry(source);
             preview_dimension_drawings(
                 &geometry,
                 1.0,
@@ -1720,7 +1726,7 @@ mod tests {
                 |_| (4.0, 1.0),
             )
         };
-        let (drawings, hidden) = render(source);
+        let (drawings, hidden) = render(&source);
         assert_eq!(hidden, 0);
         assert!(drawings[0].anchor.y > 0.0);
         assert!(contains(viewport, drawings[0].label_bounds));
@@ -1732,20 +1738,7 @@ mod tests {
 
     #[test]
     fn preview_keeps_labels_for_panned_geometry_visible_under_the_readout() {
-        let geometry = solve(
-            &parse(
-                "sketch edge
-    point A, B
-    line Edge = A -- B
-    constrain
-        Edge = (0, 0) -- (100, 0)
-    render
-        dimension length Edge",
-            )
-            .unwrap(),
-        )
-        .geometry
-        .unwrap();
+        let geometry = solve_geometry(&dimensioned_edge(100));
         let viewport = DimensionViewport {
             canvas: Bounds {
                 min: Position::new(60.0, -1.0),
@@ -1766,20 +1759,15 @@ mod tests {
 
     #[test]
     fn preview_counts_visible_round_geometry_with_an_offscreen_leader() {
-        let geometry = solve(
-            &parse(
-                "sketch hole
+        let geometry = solve_geometry(
+            "sketch hole
     circle Hole
     constrain
         Hole.center = origin
         Hole.radius = 10
     render
         dimension Hole.radius",
-            )
-            .unwrap(),
-        )
-        .geometry
-        .unwrap();
+        );
         let bounds = Bounds {
             min: Position::new(-10.1, -1.0),
             max: Position::new(-9.9, 1.0),
@@ -1811,7 +1799,7 @@ mod tests {
 
     #[test]
     fn preview_excludes_offscreen_measurements_from_hidden_count() {
-        let geometry = solve(&parse(crate::BRACKET).unwrap()).geometry.unwrap();
+        let geometry = solve_geometry(crate::BRACKET);
         let viewport = Bounds {
             min: Position::new(1000.0, 1000.0),
             max: Position::new(1200.0, 1200.0),
@@ -1831,9 +1819,8 @@ mod tests {
 
     #[test]
     fn angular_rows_keep_degrees_and_disambiguate_direction_names() {
-        let geometry = solve(
-            &parse(
-                "sketch angles
+        let geometry = solve_geometry(
+            "sketch angles
     render
         dimension angle right left
         dimension angle left
@@ -1849,11 +1836,7 @@ mod tests {
         R = (10, 0)
         D = (0, -10)
         B = (-10, 0)",
-            )
-            .unwrap(),
-        )
-        .geometry
-        .unwrap();
+        );
         let drawings = dimension_drawings(&geometry, 0.5, |label| estimated_label(label, 0.5));
         assert_eq!(
             drawings
@@ -1892,7 +1875,7 @@ mod tests {
         Cap.sweep = 270
     render
         dimension Cap.sweep";
-        let geometry = solve(&parse(source).unwrap()).geometry.unwrap();
+        let geometry = solve_geometry(source);
         let drawings = dimension_drawings(&geometry, 0.5, |label| estimated_label(label, 0.5));
         assert_eq!(drawings[0].label, "270°");
         let curve = drawings[0].arc.unwrap();
@@ -1907,7 +1890,7 @@ mod tests {
         let opposite = source
             .replace("B = (0, 10)", "B = (0, -10)")
             .replace("Cap.sweep = 270", "Cap.sweep = -270");
-        let geometry = solve(&parse(&opposite).unwrap()).geometry.unwrap();
+        let geometry = solve_geometry(&opposite);
         let drawings = dimension_drawings(&geometry, 0.5, |label| estimated_label(label, 0.5));
         assert_eq!(drawings[0].label, "-270°");
         assert!(drawings[0].arc.unwrap().sweep > PI);

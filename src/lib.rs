@@ -14,6 +14,8 @@ use planar::Planar;
 mod solver;
 mod source_map;
 mod syntax;
+#[cfg(test)]
+mod test_support;
 mod topology;
 
 use serde::Serialize;

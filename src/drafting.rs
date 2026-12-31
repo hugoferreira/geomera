@@ -201,6 +201,7 @@ pub fn cutting_plane_drawings(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{solve_geometry, solve_source};
     use crate::{parse, parse_with_source_map, solve, view_bounds};
 
     #[test]
@@ -220,7 +221,7 @@ mod tests {
         assert!(map.entity_at(7, 34).is_none());
         let geometry = solve(&sketch).geometry.unwrap();
         let reverse = source.replace("Bottom Top left", "Top Bottom right");
-        let reverse = solve(&parse(&reverse).unwrap()).geometry.unwrap();
+        let reverse = solve_geometry(&reverse);
         let a = cutting_plane_drawings(&geometry, 1.0, |_| (1.0, 1.0))
             .next()
             .unwrap();
@@ -257,7 +258,7 @@ mod tests {
             "    render\n        centerline origin centermark.center\n        centermark centermark\n        centermark Cap\n",
             "",
         );
-        let plain = solve(&parse(&baseline).unwrap());
+        let plain = solve_source(&baseline);
         let marked = solve(&sketch);
         assert_eq!(marked.status, plain.status);
         assert_eq!(marked.degrees_of_freedom, plain.degrees_of_freedom);
@@ -281,18 +282,14 @@ mod tests {
     render
         centerline origin B
 ";
-        let forward = solve(&parse(source).unwrap()).geometry.unwrap();
-        let reverse = solve(&parse(&source.replace("origin B", "B origin")).unwrap())
-            .geometry
-            .unwrap();
+        let forward = solve_geometry(source);
+        let reverse = solve_geometry(&source.replace("origin B", "B origin"));
         assert_eq!(
             drafting_segments(&forward, 8.0),
             drafting_segments(&reverse, 8.0)
         );
         assert_eq!(drafting_segments(&forward, 0.001).len(), 65);
-        let closed = solve(&parse(&source.replace("(100, 0)", "origin")).unwrap())
-            .geometry
-            .unwrap();
+        let closed = solve_geometry(&source.replace("(100, 0)", "origin"));
         assert!(drafting_segments(&closed, 8.0).is_empty());
     }
 
@@ -316,7 +313,7 @@ mod tests {
         centerline A B
         centerline A H.center
 ";
-        let geometry = solve(&parse(source).unwrap()).geometry.unwrap();
+        let geometry = solve_geometry(source);
         assert!(drafting_segments(&geometry, 8.0).is_empty());
     }
 
@@ -334,7 +331,7 @@ mod tests {
         centerline C D
         dimension length Edge above 10
 ";
-        let geometry = solve(&parse(source).unwrap()).geometry.unwrap();
+        let geometry = solve_geometry(source);
         let drawings = crate::dimension_drawings(&geometry, 0.25, |_| (3.0, 0.25));
         assert_eq!(drawings[0].anchor.y, 10.0);
         assert!(drawings[0].anchor.x < 0.0 || drawings[0].anchor.x > 100.0);

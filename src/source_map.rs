@@ -631,6 +631,7 @@ fn measured_entities(measure: DimensionMeasure) -> Vec<SourceEntity> {
 mod tests {
     use super::*;
     use crate::parse_with_source_map;
+    use crate::test_support::{ELLIPTIC_TRIM, ROUNDED_SLOT};
 
     #[test]
     fn a_lattice_constraint_marks_coincident_point_handles() {
@@ -648,12 +649,12 @@ mod tests {
 
     #[test]
     fn ellipse_tip_drag_uses_a_hard_locked_axis_aligned_frame() {
-        let source = include_str!("../examples/elliptic-trim.geom");
-        let (_, map) = parse_with_source_map(source).unwrap();
+        let (_, map) = parse_with_source_map(ELLIPTIC_TRIM).unwrap();
         assert_eq!(map.ellipse_drag_axes(2), [false, true]);
         assert_eq!(map.ellipse_drag_axes(1), [true, false]);
         for anchor in ["prefer A = (4, 0)", "A = (4, 1)"] {
-            let (_, map) = parse_with_source_map(&source.replace("A = (4, 0)", anchor)).unwrap();
+            let source = ELLIPTIC_TRIM.replace("A = (4, 0)", anchor);
+            let (_, map) = parse_with_source_map(&source).unwrap();
             assert_eq!(map.ellipse_drag_axes(2), [true, true]);
         }
     }
@@ -776,8 +777,7 @@ mod tests {
         );
         assert!(rigid.entities.contains(&SourceEntity::Point(0)));
 
-        let source = include_str!("../examples/rounded-slot.geom");
-        let (_, map) = parse_with_source_map(source).unwrap();
+        let (_, map) = parse_with_source_map(ROUNDED_SLOT).unwrap();
         let tangent = map
             .constraints()
             .iter()

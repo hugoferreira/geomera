@@ -583,10 +583,13 @@ fn refresh_labels(geometry: &mut Geometry, sketch: &Sketch) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{
+        ELLIPTIC_TRIM, TRIMMED_GRID_RETRY, assert_hatches_match, solve_geometry,
+    };
 
     #[test]
     fn trimmed_grid_drag_retries_a_joint_site_when_the_nearest_row_fails() {
-        let source = include_str!("../../tests/fixtures/drag/trimmed_grid_retry.geom");
+        let source = TRIMMED_GRID_RETRY;
         // An explicit valid starting assignment avoids the full lattice
         // search on every test run. The edited sketch leaves both sites free.
         let pinned = |source: &str| {
@@ -629,17 +632,12 @@ mod tests {
         assert_eq!(find(&moved, "Mate"), Position::new(1.0, 2.0));
         assert!(lattice::matches_grid(&revised, &moved));
 
-        let fresh = solve(&parse(&pinned(&edited)).unwrap()).geometry.unwrap();
+        let fresh = solve_geometry(&pinned(&edited));
         assert_eq!(moved.profiles.len(), 5);
         for (old, new) in original.curves[2..].iter().zip(&moved.curves[2..]) {
             assert_eq!(old.shape, new.shape);
         }
-        let actual = crate::hatch_strokes(&moved, 0.0);
-        let expected = crate::hatch_strokes(&fresh, 0.0);
-        assert_eq!(actual.len(), expected.len());
-        for (actual, expected) in actual.iter().flatten().zip(expected.iter().flatten()) {
-            assert!(actual.minus(*expected).norm() < 1e-6);
-        }
+        assert_hatches_match(&moved, &fresh, 1e-6);
         let impossible = parse(&edited.replace("Gate.x = 0", "Gate = (0, 1.5)")).unwrap();
         assert!(
             preview
@@ -709,16 +707,7 @@ mod tests {
         for (old, new) in original.points[4..].iter().zip(&moved.points[4..]) {
             assert_eq!(old.position, new.position);
         }
-        let actual_hatches = crate::hatch_strokes(&moved, 0.0);
-        let expected_hatches = crate::hatch_strokes(&expected, 0.0);
-        assert_eq!(actual_hatches.len(), expected_hatches.len());
-        for (a, b) in actual_hatches
-            .iter()
-            .flatten()
-            .zip(expected_hatches.iter().flatten())
-        {
-            assert!(a.minus(*b).norm() < 1e-6);
-        }
+        assert_hatches_match(&moved, &expected, 1e-6);
         let off_grid = parse(&source.replace(
             &from,
             "B.x = 12.125
@@ -763,12 +752,7 @@ mod tests {
                 assert!(old.point_at(t).minus(new.point_at(t)).norm() < 1e-6);
             }
         }
-        let actual = crate::hatch_strokes(&moved, 0.0);
-        let expected = crate::hatch_strokes(&fresh, 0.0);
-        assert_eq!(actual.len(), expected.len());
-        for (a, b) in actual.iter().flatten().zip(expected.iter().flatten()) {
-            assert!(a.minus(*b).norm() < 1e-6);
-        }
+        assert_hatches_match(&moved, &fresh, 1e-6);
     }
 
     #[rstest::rstest]
@@ -811,16 +795,7 @@ mod tests {
         }
         assert_eq!(actual.profiles.len(), 1);
         assert_eq!(actual.profiles.len(), expected.profiles.len());
-        let strokes = crate::hatch_strokes(&actual, 0.0);
-        let expected_strokes = crate::hatch_strokes(expected, 0.0);
-        assert_eq!(strokes.len(), expected_strokes.len());
-        for (a, b) in strokes
-            .iter()
-            .flatten()
-            .zip(expected_strokes.iter().flatten())
-        {
-            assert!(a.minus(*b).norm() < 1e-7);
-        }
+        assert_hatches_match(&actual, expected, 1e-7);
         assert!(Arc::ptr_eq(&preview.solve(sketch), &prior));
     }
 
@@ -874,21 +849,12 @@ mod tests {
         let actual = direct.geometry.as_ref().unwrap();
         let expected = fresh.geometry.as_ref().unwrap();
         assert_eq!(actual.profiles.len(), expected.profiles.len());
-        let actual_hatch = crate::hatch_strokes(actual, 0.0);
-        let expected_hatch = crate::hatch_strokes(expected, 0.0);
-        assert_eq!(actual_hatch.len(), expected_hatch.len());
-        for (a, b) in actual_hatch
-            .iter()
-            .flatten()
-            .zip(expected_hatch.iter().flatten())
-        {
-            assert!(a.minus(*b).norm() < 1e-8);
-        }
+        assert_hatches_match(actual, expected, 1e-8);
     }
 
     #[test]
     fn direct_ellipse_drag_matches_fresh_geometry_and_declines_unproven_drafts() {
-        let source = include_str!("../../examples/elliptic-trim.geom");
+        let source = ELLIPTIC_TRIM;
         let mut preview = PreviewSolver::default();
         preview.solve(parse(source).unwrap());
         assert!(preview.can_solve_drag_in_frame());
@@ -912,16 +878,7 @@ mod tests {
                     < 1e-8
             );
         }
-        let actual_hatch = crate::hatch_strokes(actual, 0.0);
-        let expected_hatch = crate::hatch_strokes(expected, 0.0);
-        assert_eq!(actual_hatch.len(), expected_hatch.len());
-        for (a, b) in actual_hatch
-            .iter()
-            .flatten()
-            .zip(expected_hatch.iter().flatten())
-        {
-            assert!(a.minus(*b).norm() < 1e-8);
-        }
+        assert_hatches_match(actual, expected, 1e-8);
         for draft in [
             edited.replace("B = (0, 2.8)", "B = (0, 5)"),
             edited.replace(

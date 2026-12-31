@@ -1665,6 +1665,7 @@ fn solve_continuous(
 #[cfg(test)]
 mod preview_tests {
     use super::*;
+    use crate::test_support::ROUNDED_SLOT;
     use std::cell::Cell;
 
     fn reuse_without_search(solver: &mut PreviewSolver, sketch: Sketch) -> Arc<SolveReport> {
@@ -2163,7 +2164,7 @@ mod preview_tests {
 
     #[test]
     fn inserted_lines_refresh_constraint_diagnostics() {
-        let source = include_str!("../examples/rounded-slot.geom");
+        let source = ROUNDED_SLOT;
         let mut solver = PreviewSolver::default();
         let original = solver.solve(parse(source).unwrap());
         let shifted =

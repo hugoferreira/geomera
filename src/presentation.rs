@@ -151,11 +151,11 @@ pub(crate) fn visible_curves(geometry: &Geometry) -> impl Iterator<Item = &Solve
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{ROUNDED_SLOT, solve_geometry};
 
     #[test]
     fn batch_visibility_matches_individual_points_with_construction_on_and_off() {
-        let sketch = crate::parse(include_str!("../examples/rounded-slot.geom")).unwrap();
-        let mut geometry = crate::solve(&sketch).geometry.unwrap();
+        let mut geometry = solve_geometry(ROUNDED_SLOT);
         geometry.arcs[0].construction = true;
         geometry.lines[0].construction = true;
         geometry.points[0].construction = true;

@@ -1277,6 +1277,38 @@ mod tests {
         assert!(view.snap_while_dragging);
     }
 
+    const ELLIPTIC_TRIM: &str = include_str!("../../../examples/elliptic-trim.geom");
+    const DRAG_POINT: &str = include_str!("../../../examples/drag-point.geom");
+
+    fn editor_with_preview(ctx: &egui::Context, source: &str) -> crate::Editor {
+        let mut editor = crate::Editor::new(source.into(), None, ctx);
+        let (sketch, map) = geomera::parse_with_source_map(source).unwrap();
+        editor.publish_preview(
+            editor.source.version(),
+            Ok((geomera::solve(&sketch).into(), map)),
+        );
+        editor
+    }
+
+    fn workspace_frame(
+        ctx: &egui::Context,
+        editor: &mut crate::Editor,
+        events: Vec<egui::Event>,
+    ) -> egui::FullOutput {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1100.0, 620.0))),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                editor.show_workspace(ui);
+            },
+        );
+        output.textures_delta.clear();
+        output
+    }
+
     const SHAPES: &str = "sketch selection
     point A, B, O
     construction point C, D
@@ -1302,12 +1334,7 @@ mod tests {
             "dimension length Top above\n        dimension length Bottom below\n        dimension Left.radius",
         );
         let ctx = egui::Context::default();
-        let mut editor = crate::Editor::new(source.clone(), None, &ctx);
-        let (sketch, map) = geomera::parse_with_source_map(&source).unwrap();
-        editor.publish_preview(
-            editor.source.version(),
-            Ok((geomera::solve(&sketch).into(), map)),
-        );
+        let mut editor = editor_with_preview(&ctx, &source);
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(680.0, 420.0));
         let mut frame = |events| {
             let mut targets = Vec::new();
@@ -1368,12 +1395,7 @@ mod tests {
     #[test]
     fn clicking_strokes_selects_their_declaration_and_cycles_overlaps() {
         let ctx = egui::Context::default();
-        let mut editor = crate::Editor::new(SHAPES.into(), None, &ctx);
-        let (sketch, source_map) = geomera::parse_with_source_map(SHAPES).unwrap();
-        editor.publish_preview(
-            editor.source.version(),
-            Ok((geomera::solve(&sketch).into(), source_map)),
-        );
+        let mut editor = editor_with_preview(&ctx, SHAPES);
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(480.0, 360.0));
         let mut frame = |events| {
             let mut targets = Vec::new();
@@ -1477,33 +1499,14 @@ mod tests {
         );
         let source = source.as_str();
         let ctx = egui::Context::default();
-        let mut editor = crate::Editor::new(source.into(), None, &ctx);
-        let (sketch, map) = geomera::parse_with_source_map(source).unwrap();
-        editor.publish_preview(
-            editor.source.version(),
-            Ok((geomera::solve(&sketch).into(), map)),
-        );
+        let mut editor = editor_with_preview(&ctx, source);
         editor.pending = false;
         if let Some(shape) = snap {
             editor.view.grid_shape = shape;
             editor.view.snap_while_dragging = true;
             editor.view.grid = GridMode::Off;
         }
-        let viewport = Rect::from_min_size(Pos2::ZERO, Vec2::new(1100.0, 620.0));
-        let frame = |editor: &mut crate::Editor, events| {
-            let mut output = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(viewport),
-                    events,
-                    ..Default::default()
-                },
-                |ui| {
-                    editor.show_workspace(ui);
-                },
-            );
-            output.textures_delta.clear();
-            output
-        };
+        let frame = |editor: &mut crate::Editor, events| workspace_frame(&ctx, editor, events);
         let initial = frame(&mut editor, Vec::new());
         let canvas = initial
             .shapes
@@ -1660,7 +1663,7 @@ mod tests {
 
     #[test]
     fn conic_point_target_is_painted_while_geometry_is_still_pending() {
-        let source = include_str!("../../../examples/elliptic-trim.geom");
+        let source = ELLIPTIC_TRIM;
         let (sketch, map) = geomera::parse_with_source_map(source).unwrap();
         let geometry = geomera::solve(&sketch).geometry.unwrap();
         let ctx = egui::Context::default();
@@ -1788,7 +1791,7 @@ mod tests {
 
     #[test]
     fn a_driven_ellipse_drag_paints_the_curve_and_hatches_after_the_worker_reply() {
-        let source = include_str!("../../../examples/elliptic-trim.geom");
+        let source = ELLIPTIC_TRIM;
         let (sketch, mut map) = geomera::parse_with_source_map(source).unwrap();
         let ctx = egui::Context::default();
         let mut editor = crate::Editor::new(source.to_owned(), None, &ctx);
@@ -1796,20 +1799,7 @@ mod tests {
         editor.preview_solver.populate_source_mobility(&mut map);
         editor.publish_preview(editor.source.version(), Ok((initial.clone(), map)));
         editor.pending = false;
-        let frame = |editor: &mut crate::Editor, events| {
-            let mut output = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1100.0, 620.0))),
-                    events,
-                    ..Default::default()
-                },
-                |ui| {
-                    editor.show_workspace(ui);
-                },
-            );
-            output.textures_delta.clear();
-            output
-        };
+        let frame = |editor: &mut crate::Editor, events| workspace_frame(&ctx, editor, events);
         let baseline = frame(&mut editor, Vec::new());
         let rect = baseline
             .shapes
@@ -1893,9 +1883,10 @@ mod tests {
         #[case] snap_while_dragging: bool,
         #[case] blocked: bool,
     ) {
-        let source = format!(
-            "sketch guide\n{grid}    point A, B\n    line AB = A -- B\n    constrain\n        A = {anchor}\n        horizontal AB\n{hard_snap}"
-        );
+        let source = DRAG_POINT
+            .replace("    point A, B", &format!("{grid}    point A, B"))
+            .replace("A = origin", &format!("A = {anchor}"));
+        let source = format!("{source}{hard_snap}");
         let source = source.as_str();
         let ctx = egui::Context::default();
         let mut editor = crate::Editor::new(source.into(), None, &ctx);
@@ -1913,20 +1904,7 @@ mod tests {
         }
         editor.publish_preview(editor.source.version(), Ok((report, map)));
         editor.pending = false;
-        let frame = |editor: &mut crate::Editor, events| {
-            let mut output = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1100.0, 620.0))),
-                    events,
-                    ..Default::default()
-                },
-                |ui| {
-                    editor.show_workspace(ui);
-                },
-            );
-            output.textures_delta.clear();
-            output
-        };
+        let frame = |editor: &mut crate::Editor, events| workspace_frame(&ctx, editor, events);
         let canvas = frame(&mut editor, Vec::new())
             .shapes
             .into_iter()
@@ -2133,49 +2111,32 @@ mod tests {
 
     #[test]
     fn picking_a_trimmed_ellipse_uses_its_visible_sweep() {
-        use std::f64::consts::FRAC_PI_2;
-
-        let sketch = geomera::parse("sketch curve_pick\n    point A, B").unwrap();
+        let sketch = geomera::parse(ELLIPTIC_TRIM).unwrap();
         let mut geometry = geomera::solve(&sketch).geometry.unwrap();
-        let trim = SolvedCurve {
-            name: "Trim".into(),
-            construction: false,
-            endpoints: Some([0, 1]),
-            shape: CurveShape::Ellipse {
-                center: Position { x: 0.0, y: 0.0 },
-                major: Position { x: 4.0, y: 0.0 },
-                minor: Position { x: 0.0, y: 2.0 },
-                start: 0.0,
-                sweep: FRAC_PI_2,
-            },
-        };
-        geometry.points[0].position = trim.point_at(0.0);
-        geometry.points[1].position = trim.point_at(1.0);
-        geometry.curves.push(trim);
         let transform = Transform::fit(
             Rect::from_min_size(Pos2::ZERO, Vec2::splat(400.0)),
             &geometry,
             1.0,
             Vec2::ZERO,
         );
-        let midpoint = geometry.curves[0].point_at(0.5);
+        let midpoint = geometry.curves[1].point_at(0.5);
         let pointer = transform.to_screen(midpoint);
         assert_eq!(
             entity_candidates(&geometry, &transform, pointer),
-            [SourceEntity::Curve(0)],
+            [SourceEntity::Curve(1)],
         );
         let missing = transform.to_screen(Position {
             x: -midpoint.x,
             y: midpoint.y,
         });
         assert!(entity_candidates(&geometry, &transform, missing).is_empty());
-        geometry.curves[0].construction = true;
+        geometry.curves[1].construction = true;
         assert!(entity_candidates(&geometry, &transform, pointer).is_empty());
         geometry.render.construction = true;
-        assert_eq!(
-            entity_candidates(&geometry, &transform, pointer),
-            [SourceEntity::Curve(0)],
-        );
+        let hits = entity_candidates(&geometry, &transform, pointer);
+        assert_eq!(hits.len(), 2);
+        assert!(hits.contains(&SourceEntity::Curve(0)));
+        assert!(hits.contains(&SourceEntity::Curve(1)));
     }
 
     #[test]

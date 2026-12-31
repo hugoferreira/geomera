@@ -710,6 +710,12 @@ mod tests {
     use rstest::rstest;
     use std::collections::BTreeSet;
 
+    fn solved_sketch(source: &str) -> (Sketch, SolveReport) {
+        let sketch = parse(source).unwrap();
+        let report = solve(&sketch);
+        (sketch, report)
+    }
+
     const SOURCE: &str = "sketch components
     point A, B, U, V, O
     line Beam = A -- B
@@ -757,8 +763,7 @@ mod tests {
     #[case(false)]
     #[case(true)]
     fn moving_a_construction_line_preserves_profile_inputs(#[case] change_hatch: bool) {
-        let previous = parse(PROFILE_EDIT).unwrap();
-        let before = solve(&previous);
+        let (previous, before) = solved_sketch(PROFILE_EDIT);
         let mut source = PROFILE_EDIT.replace("(14, 30)", "(14, 35)");
         if change_hatch {
             source = source.replace("spacing 2", "spacing 3");
@@ -793,8 +798,7 @@ mod tests {
 
     #[test]
     fn moving_a_visible_circle_rechecks_profile_nesting() {
-        let previous = parse(PROFILE_EDIT).unwrap();
-        let before = solve(&previous);
+        let (previous, before) = solved_sketch(PROFILE_EDIT);
         let moved = PROFILE_EDIT.replace("Hole = (2, 0)", "Hole = (30, 12)");
         let revised = parse(&moved).unwrap();
         let (after, _) = refine(&previous, &revised, &before, &|| false).unwrap();
@@ -822,9 +826,8 @@ mod tests {
         let source = SOURCE
             .replace("length Beam = 12", "length Beam = width")
             .replace("    point A", "    param width = 12 mm\n    point A");
-        let previous = parse(&source).unwrap();
+        let (previous, before) = solved_sketch(&source);
         let changed = parse(&source.replace("12 mm", "18 mm")).unwrap();
-        let before = solve(&previous);
         let fresh = solve(&changed);
         let (updated, _) = refine(&previous, &changed, &before, &|| false)
             .expect("editing a named dimension should refine only its component");
@@ -859,8 +862,7 @@ mod tests {
         #[case] pin_mobility: [bool; 2],
     ) {
         let source = SNAPPED_RAIL.replace("triangular", shape);
-        let previous = parse(&source).unwrap();
-        let before = solve(&previous);
+        let (previous, before) = solved_sketch(&source);
         let changed = parse(&source.replace("C = (35, 0)", edited_pin)).unwrap();
         let fresh = solve(&changed);
         let (after, mobility) = refine(&previous, &changed, &before, &|| false)
@@ -915,8 +917,7 @@ mod tests {
         prefer A = origin
         snap A
 ";
-        let previous = parse(source).unwrap();
-        let before = solve(&previous);
+        let (previous, before) = solved_sketch(source);
         assert!(!before.alternatives.is_empty());
         let changed = parse(&source.replace("(7, 9)", "(4, 8)")).unwrap();
         let (after, _) = refine(&previous, &changed, &before, &|| false).unwrap();
@@ -947,8 +948,7 @@ mod tests {
         prefer H.center = (6.5, 4)
         snap H.center
 ";
-        let previous = parse(source).unwrap();
-        let before = solve(&previous);
+        let (previous, before) = solved_sketch(source);
         let changed = parse(&source.replace("point A", "point A, B")).unwrap();
         let (after, mobility) = refine(&previous, &changed, &before, &|| false).unwrap();
         let fresh = solve(&changed);
