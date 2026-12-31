@@ -433,3 +433,24 @@ fell to **258.2 ms**. The result retained five profiles and five hatch
 regions, identical diagnostics, and the exact sites `(0, 2)` and
 `(1, 2)`. The largest difference in the reported geometry was
 1.3 × 10⁻¹² sketch units.
+
+The grid search now checks linear hard rows whose coordinates are
+already known from site pins and driven geometry. It keeps the proposal
+order and budget and can retry the original search if the check leaves
+no feasible result. In an instrumented release run this ruled out 15 of
+16 assignments before numerical refinement. The assignment phase fell
+from 211 ms after the trim change to 6.3 ms with the precheck.
+
+An interleaved release comparison warmed each executable once, then
+started a fresh CLI process for each of seven solves. Each execution
+included parsing, solving, and JSON output.
+
+| Build | Median |
+| --- | ---: |
+| Baseline (`214878f`) | 2,533.8 ms |
+| Reduced trim refinement (`dcf5f89`) | 256.2 ms |
+| Reduced trim refinement and grid precheck | 53.0 ms |
+
+The final build matched the baseline's status, degrees of freedom,
+diagnostics, five profiles, and two exact lattice sites. It also matched
+all 27 SVG hatch strokes within 2.4 × 10⁻¹² sketch units.

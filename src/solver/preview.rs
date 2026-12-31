@@ -91,7 +91,7 @@ impl PreviewSolver {
         if !small_drag_sketch(sketch) {
             return None;
         }
-        let mut parameters: Vec<_> = drag_targets(sketch).into_iter().collect::<Option<_>>()?;
+        let mut parameters: Vec<_> = driven::targets(sketch).into_iter().collect::<Option<_>>()?;
         let vertices = planar::coincident_vertices(sketch);
         if contradiction(sketch, &vertices).is_some() {
             return None;
@@ -167,7 +167,7 @@ impl PreviewSolver {
         let mut initial = Vec::with_capacity(affected.len());
         let mut known = Vec::with_capacity(affected.len());
         let mut world = Vec::with_capacity(affected.len());
-        for (index, target) in drag_targets(sketch).into_iter().enumerate() {
+        for (index, target) in driven::targets(sketch).into_iter().enumerate() {
             let previous = previous_world[index];
             let dirty = affected[index];
             let driven = dirty.then_some(target).flatten();
@@ -176,7 +176,7 @@ impl PreviewSolver {
             world.push((!dirty).then_some(previous));
         }
         planar::curves::seed_spline_points(sketch, &mut initial, &mut known, &affected);
-        seed_drag_midpoints(sketch, &mut initial, &mut known);
+        driven::seed_midpoints(sketch, &mut initial, &mut known);
         let parameters = refine_drag_values(&graph, initial, &known, &cancelled)?;
         let make_geometry = |parameters: &[f64], world: &[Option<f64>]| {
             if cancelled() {
@@ -251,38 +251,6 @@ impl PreviewSolver {
     }
 }
 
-// A midpoint between known coordinates is itself directly driven.
-fn seed_drag_midpoints(sketch: &Sketch, values: &mut [f64], known: &mut [bool]) {
-    use planar::PointRef;
-    for row in sketch.active_constraints().filter(|row| !row.soft) {
-        let (point, a, b) = match row.relation {
-            Relation::Midpoint(circle, a, b) => (
-                PointRef::Center(circle),
-                PointRef::Point(a),
-                PointRef::Point(b),
-            ),
-            Relation::Planar(Planar::Midpoint(point, a, b)) => (point, a, b),
-            _ => continue,
-        };
-        let Some(offset) = point.offset(sketch) else {
-            continue;
-        };
-        for axis in 0..2 {
-            if known[offset + axis] {
-                continue;
-            }
-            let coordinate = |point: PointRef| match point.offset(sketch) {
-                Some(index) => known[index + axis].then_some(values[index + axis]),
-                None => Some(0.0),
-            };
-            if let Some((a, b)) = coordinate(a).zip(coordinate(b)) {
-                values[offset + axis] = a.midpoint(b);
-                known[offset + axis] = true;
-            }
-        }
-    }
-}
-
 fn refine_drag_values(
     graph: &Graph<'_>,
     mut initial: Vec<f64>,
@@ -315,44 +283,6 @@ fn refine_drag_values(
         initial = workspace.improve(&scoped, initial, 0.02, 8, cancelled)?;
     }
     workspace.improve(&scoped, initial, 0.0, 10, cancelled)
-}
-
-fn drag_targets(sketch: &Sketch) -> Vec<Option<f64>> {
-    let mut driven = vec![None; sketch.parameter_count()];
-    for constraint in sketch.active_constraints().filter(|row| !row.soft) {
-        match constraint.relation {
-            Relation::Planar(Planar::Sweep(arc, angle)) => {
-                driven[sketch.arc_offset(arc)] = Some(angle.to_radians());
-            }
-            Relation::Planar(Planar::CurveSweep(curve, angle)) => {
-                if let Some(slot) = sketch.curves[curve].definition.sweep_slot() {
-                    driven[sketch.curve_sweep_offset(slot)] = Some(angle.to_radians());
-                }
-            }
-            Relation::Planar(Planar::CoordinateDifference(axis, first, second, value)) => {
-                use planar::{Axis, PointRef};
-                let target = match (first, second) {
-                    (PointRef::Origin, other) => other.offset(sketch).map(|i| (i, value)),
-                    (other, PointRef::Origin) => other.offset(sketch).map(|i| (i, -value)),
-                    _ => None,
-                };
-                if let Some((offset, value)) = target {
-                    driven[offset + usize::from(axis == Axis::Y)] = Some(value);
-                }
-            }
-            _ => {}
-        }
-        for (circle, radius) in constraint.relation.radius_locks() {
-            driven[sketch.circle_offset(circle) + 2] = Some(radius);
-        }
-        for (point, target) in constraint.relation.point_locks() {
-            if let Some(offset) = point.offset(sketch) {
-                driven[offset] = Some(target.x);
-                driven[offset + 1] = Some(target.y);
-            }
-        }
-    }
-    driven
 }
 
 fn small_drag_sketch(sketch: &Sketch) -> bool {

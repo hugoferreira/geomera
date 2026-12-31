@@ -289,34 +289,40 @@ pub(super) fn solve(
         })
         .collect();
     let graph = Graph::new(sketch, &vertices);
-    let mut candidates: Vec<Candidate> = Vec::new();
+    let mut candidates = Vec::new();
+    let mut rejected = Vec::new();
+    let mut precheck = AssignmentPrecheck::new(&graph, &groups);
     for (hint, option) in trials(&proposals) {
         if cancelled() {
             return None;
         }
-        let (trial, pins) = with_pins(&relaxed, &groups, &option.positions);
-        let mut mobility = SketchMobility::default();
-        let mut report =
-            solve_continuous(&trial, cancelled, Some(&mut mobility), Some(hint), &pins)?;
-        if let Some(geometry) = &report.geometry {
-            let mut parameters = Vec::new();
-            let Some(metrics) = graph.checked_geometry(geometry, &mut parameters) else {
-                continue;
-            };
-            let unique = !candidates.iter().any(|existing| {
-                existing.sites == option.positions
-                    && same_parameters(&existing.parameters, &parameters)
-            });
-            if unique {
-                report.max_residual = Some(metrics.hard_max);
-                candidates.push(Candidate {
-                    report,
-                    mobility,
-                    parameters,
-                    cost: metrics.soft_cost,
-                    sites: option.positions.clone(),
-                });
-            }
+        if precheck.rejects(&groups, &option.positions) {
+            rejected.push((hint, option));
+            continue;
+        }
+        solve_assignment(
+            &graph,
+            &relaxed,
+            &groups,
+            hint,
+            option,
+            &mut candidates,
+            cancelled,
+        )?;
+    }
+    // Keep the original search available if the inexpensive test ruled out
+    // every surviving trial near a numerical tolerance.
+    if candidates.is_empty() {
+        for (hint, option) in rejected {
+            solve_assignment(
+                &graph,
+                &relaxed,
+                &groups,
+                hint,
+                option,
+                &mut candidates,
+                cancelled,
+            )?;
         }
     }
     candidates.sort_by(|a, b| a.cost.total_cmp(&b.cost));
@@ -337,6 +343,147 @@ pub(super) fn solve(
     }
     discard_pin_warnings(&mut selected.report.diagnostics, &groups);
     Some(selected.report)
+}
+
+fn solve_assignment(
+    graph: &Graph<'_>,
+    relaxed: &Sketch,
+    groups: &[SnapGroup],
+    hint: &Geometry,
+    option: &Assignment,
+    candidates: &mut Vec<Candidate>,
+    cancelled: &impl Fn() -> bool,
+) -> Option<()> {
+    let (trial, pins) = with_pins(relaxed, groups, &option.positions);
+    let mut mobility = SketchMobility::default();
+    let mut report = solve_continuous(&trial, cancelled, Some(&mut mobility), Some(hint), &pins)?;
+    if let Some(geometry) = &report.geometry {
+        let mut parameters = Vec::new();
+        if let Some(metrics) = graph.checked_geometry(geometry, &mut parameters)
+            && !candidates.iter().any(|existing| {
+                existing.sites == option.positions
+                    && same_parameters(&existing.parameters, &parameters)
+            })
+        {
+            report.max_residual = Some(metrics.hard_max);
+            candidates.push(Candidate {
+                report,
+                mobility,
+                parameters,
+                cost: metrics.soft_cost,
+                sites: option.positions.clone(),
+            });
+        }
+    }
+    Some(())
+}
+
+struct AssignmentPrecheck<'a, 's> {
+    graph: &'a Graph<'s>,
+    values: Vec<f64>,
+    edges: Vec<&'a Edge<'s>>,
+}
+
+impl<'a, 's> AssignmentPrecheck<'a, 's> {
+    fn new(graph: &'a Graph<'s>, groups: &[SnapGroup]) -> Self {
+        use planar::{BoundSubject, Locus, Measure};
+        let sketch = graph.sketch;
+        let targets = driven::targets(sketch);
+        let mut known: Vec<_> = targets.iter().map(Option::is_some).collect();
+        let mut values: Vec<_> = targets
+            .into_iter()
+            .enumerate()
+            .map(|(index, value)| {
+                let value = value.unwrap_or_default();
+                if index < sketch.arc_offset(0) {
+                    value / graph.scale
+                } else {
+                    value
+                }
+            })
+            .collect();
+        let affected = vec![true; known.len()];
+        planar::curves::seed_spline_points(sketch, &mut values, &mut known, &affected);
+        driven::seed_midpoints(sketch, &mut values, &mut known);
+        let mut snapped = vec![false; values.len()];
+        for offset in groups
+            .iter()
+            .flat_map(|group| &group.points)
+            .filter_map(|point| point.offset(sketch))
+        {
+            snapped[offset..offset + 2].fill(true);
+        }
+        let edges = graph
+            .edges
+            .iter()
+            .filter(|edge| {
+                if edge.constraint.soft
+                    || !edge.parameters.iter().any(|&index| snapped[index])
+                    || !edge
+                        .parameters
+                        .iter()
+                        .all(|&index| known[index] || snapped[index])
+                {
+                    return false;
+                }
+                // Only linear checks, so errors in implied coordinates do not
+                // amplify through normalized directions or curved geometry.
+                match edge.constraint.relation {
+                    Relation::Fix(..)
+                    | Relation::Horizontal(_)
+                    | Relation::Vertical(_)
+                    | Relation::Midpoint(..)
+                    | Relation::Planar(
+                        Planar::FixPoint(..)
+                        | Planar::CoordinateDifference(..)
+                        | Planar::Coincident(..)
+                        | Planar::Midpoint(..),
+                    ) => true,
+                    Relation::Planar(Planar::Bound(
+                        BoundSubject::Measure(Measure::Projection(
+                            _,
+                            _,
+                            Locus::XAxis | Locus::YAxis,
+                        )),
+                        _,
+                        target,
+                    )) => target.measure.is_none(),
+                    _ => false,
+                }
+            })
+            .collect();
+        Self {
+            graph,
+            values,
+            edges,
+        }
+    }
+
+    fn rejects(&mut self, groups: &[SnapGroup], positions: &[Position]) -> bool {
+        if self.edges.is_empty() {
+            return false;
+        }
+        for (group, &position) in groups.iter().zip(positions) {
+            for offset in group
+                .points
+                .iter()
+                .filter_map(|point| point.offset(self.graph.sketch))
+            {
+                self.values[offset] = position.x / self.graph.scale;
+                self.values[offset + 1] = position.y / self.graph.scale;
+            }
+        }
+        // Leave room for the residual tolerance in the hard relations that
+        // supplied the inferred coordinates as well as in the tested row.
+        let margin = self.graph.edges.len().max(32) as f64 * FEASIBILITY;
+        self.edges.iter().any(|edge| {
+            let residual = self
+                .graph
+                .residual(&edge.constraint.relation, &self.values)
+                .max_abs();
+            residual.is_finite() && residual > margin
+        })
+    }
 }
 
 // Visit the closest option from each relaxed solution before spending the
@@ -531,5 +678,24 @@ fn failure(status: SolveStatus, diagnostic: Diagnostic) -> SolveReport {
         diagnostics: vec![diagnostic],
         geometry: None,
         alternatives: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn known_trim_points_rule_out_the_nearest_grid_row() {
+        let source = include_str!("../../tests/fixtures/drag/trimmed_grid_retry.geom");
+        let sketch = parse(source).unwrap();
+        let vertices = planar::coincident_vertices(&sketch);
+        let groups = groups(&sketch, &vertices);
+        let graph = Graph::new(&sketch, &vertices);
+        let mut check = AssignmentPrecheck::new(&graph, &groups);
+
+        assert!(check.rejects(&groups, &[Position::new(0.0, 1.5), Position::new(1.0, 1.5)]));
+        assert!(check.rejects(&groups, &[Position::new(0.0, 2.0), Position::new(1.0, 1.5)]));
+        assert!(!check.rejects(&groups, &[Position::new(0.0, 2.0), Position::new(1.0, 2.0)]));
     }
 }
