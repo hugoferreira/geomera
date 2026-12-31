@@ -81,11 +81,9 @@ impl PreviewSolver {
         Some(report)
     }
 
-    /// Whether the last sketch fits the work bounds for in-frame solving.
+    /// Whether a feasible preview is available to start an in-frame solve.
     pub fn can_solve_drag_in_frame(&self) -> bool {
-        self.cached
-            .as_ref()
-            .is_some_and(|(sketch, _)| !sketch.has_grid_constraints())
+        self.cached.is_some()
     }
 
     /// Build and validate a uniquely driven sketch without numerical search.
@@ -139,7 +137,7 @@ impl PreviewSolver {
     ) -> Option<Geometry> {
         let (previous, _) = self.cached.as_ref()?;
         if cancelled()
-            || sketch.has_grid_constraints()
+            || previous.grid != sketch.grid
             || point >= sketch.points.len()
             || !same_geometry_layout(previous, sketch)
             || !same_entity_slots(previous, sketch)
@@ -151,7 +149,8 @@ impl PreviewSolver {
             return None;
         }
         let graph = Graph::new(sketch, &vertices);
-        let affected = incremental::drag_component(&graph, point_pair(2 * point));
+        let sites = lattice::RetainedSites::new(sketch, &vertices);
+        let affected = incremental::drag_component(&graph, point_pair(2 * point), &sites);
         let mut previous_world = Vec::new();
         write_parameters(hint, 1.0, &mut previous_world);
         if previous_world.len() != affected.len() || cancelled() {
@@ -177,27 +176,18 @@ impl PreviewSolver {
             world.push((!dirty).then_some(previous));
         }
         planar::curves::seed_spline_points(sketch, &mut initial, &mut known, &affected);
-        let active = ActiveColumns::new(initial.len(), (0..initial.len()).filter(|&i| !known[i]));
-        if active.parameters.len() > 20 || cancelled() {
-            return None;
+        let mut parameters = refine_drag_values(&graph, initial, &known, &cancelled)?;
+        if let Some(search) = sites.search(sketch, &affected) {
+            let pins = search.nearest_pins(&graph, &parameters)?;
+            for (offset, target) in pins {
+                for (index, value) in [(offset, target.x), (offset + 1, target.y)] {
+                    known[index] = true;
+                    world[index] = Some(value);
+                    parameters[index] = value / graph.scale;
+                }
+            }
+            parameters = refine_drag_values(&graph, parameters, &known, &cancelled)?;
         }
-        let scoped = Graph {
-            edges: graph
-                .edges
-                .iter()
-                .filter(|edge| edge.parameters.iter().any(|&i| active.contains(i)))
-                .cloned()
-                .collect(),
-            ..graph
-        };
-        let mut workspace = SolverWorkspace {
-            active: Some(active),
-            ..Default::default()
-        };
-        if scoped.edges.iter().any(|edge| edge.constraint.soft) {
-            initial = workspace.improve(&scoped, initial, 0.02, 8, &cancelled)?;
-        }
-        let parameters = workspace.improve(&scoped, initial, 0.0, 10, &cancelled)?;
         if cancelled() {
             return None;
         }
@@ -215,6 +205,40 @@ impl PreviewSolver {
             map.mobility = SketchMobility::default();
         }
     }
+}
+
+fn refine_drag_values(
+    graph: &Graph<'_>,
+    mut initial: Vec<f64>,
+    known: &[bool],
+    cancelled: &impl Fn() -> bool,
+) -> Option<Vec<f64>> {
+    let active = ActiveColumns::new(initial.len(), (0..initial.len()).filter(|&i| !known[i]));
+    if active.parameters.len() > 20 || cancelled() {
+        return None;
+    }
+    if active.parameters.is_empty() {
+        return Some(initial);
+    }
+    let scoped = Graph {
+        sketch: graph.sketch,
+        point_vertices: graph.point_vertices,
+        scale: graph.scale,
+        edges: graph
+            .edges
+            .iter()
+            .filter(|edge| edge.parameters.iter().any(|&i| active.contains(i)))
+            .cloned()
+            .collect(),
+    };
+    let mut workspace = SolverWorkspace {
+        active: Some(active),
+        ..Default::default()
+    };
+    if scoped.edges.iter().any(|edge| edge.constraint.soft) {
+        initial = workspace.improve(&scoped, initial, 0.02, 8, cancelled)?;
+    }
+    workspace.improve(&scoped, initial, 0.0, 10, cancelled)
 }
 
 fn drag_targets(sketch: &Sketch) -> Vec<Option<f64>> {
@@ -728,6 +752,90 @@ fn refresh_labels(geometry: &mut Geometry, sketch: &Sketch) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[rstest::rstest]
+    #[case(GridShape::Square, 5.0, 0.0)]
+    #[case(GridShape::Triangular, 4.330127018922193, 0.0)]
+    #[case(GridShape::Hexagonal, 4.330127018922193, 0.5)]
+    fn lattice_drag_finds_new_sites_and_retains_the_other_frames(
+        #[case] shape: GridShape,
+        #[case] height: f64,
+        #[case] x_offset: f64,
+    ) {
+        let mut source = include_str!("../../tests/fixtures/drag/grid_frames.geom")
+            .replace("square", shape.spelling())
+            .replace(
+                ".y = 5
+",
+                &format!(
+                    ".y = {height}
+"
+                ),
+            );
+        for (point, x) in [("B", 10), ("B1", 40), ("B2", 70), ("B3", 100), ("B4", 130)] {
+            source = source.replace(
+                &format!(
+                    "{point}.x = {x}
+"
+                ),
+                &format!(
+                    "{point}.x = {}
+",
+                    f64::from(x) + x_offset
+                ),
+            );
+        }
+        let previous = parse(&source).unwrap();
+        let mut preview = PreviewSolver::default();
+        let report = preview.solve(previous.clone());
+        let original = report.geometry.as_ref().unwrap();
+        let from = format!(
+            "B.x = {}
+",
+            10.0 + x_offset
+        );
+        let revised = parse(&source.replace(
+            &from,
+            "B.x = 12
+",
+        ))
+        .unwrap();
+        let moved = preview
+            .try_refine_drag(&revised, original, 1, || false)
+            .unwrap();
+        let fresh = solve(&revised);
+        assert_eq!(fresh.status, SolveStatus::Solved, "{:?}", fresh.diagnostics);
+        let expected = fresh.geometry.unwrap();
+        assert_eq!(moved.points[1].position, expected.points[1].position);
+        assert_eq!(moved.points[2].position, expected.points[2].position);
+        assert!(lattice::matches_grid(&revised, &moved));
+        assert_eq!(moved.profiles.len(), expected.profiles.len());
+        for (old, new) in original.points[4..].iter().zip(&moved.points[4..]) {
+            assert_eq!(old.position, new.position);
+        }
+        let actual_hatches = crate::hatch_strokes(&moved, 0.0);
+        let expected_hatches = crate::hatch_strokes(&expected, 0.0);
+        assert_eq!(actual_hatches.len(), expected_hatches.len());
+        for (a, b) in actual_hatches
+            .iter()
+            .flatten()
+            .zip(expected_hatches.iter().flatten())
+        {
+            assert!(a.minus(*b).norm() < 1e-6);
+        }
+        let off_grid = parse(&source.replace(
+            &from,
+            "B.x = 12.125
+",
+        ))
+        .unwrap();
+        assert!(
+            preview
+                .try_refine_drag(&off_grid, original, 1, || false)
+                .is_none()
+        );
+        assert!(Arc::ptr_eq(&preview.solve(previous), &report));
+    }
 
     #[test]
     fn trimmed_spline_drag_retains_other_panels_and_matches_a_fresh_solve() {

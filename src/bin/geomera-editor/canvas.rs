@@ -535,8 +535,7 @@ impl View {
                     axes,
                     moved: false,
                     transform,
-                    snap: self
-                        .snap_while_dragging
+                    snap: (self.snap_while_dragging || map.is_grid_point(point))
                         .then(|| {
                             geometry
                                 .grid
@@ -1742,6 +1741,70 @@ mod tests {
             matches!(&item.shape, egui::Shape::Circle(circle) if circle.radius == 6.0 && circle.center.distance(to) < 0.1)
         }));
         assert_eq!(geometry.points[2].position, Position { x: 0.0, y: 2.0 });
+    }
+
+    #[test]
+    fn a_hard_grid_drag_reaches_the_site_without_enabling_ui_snap() {
+        let source = "sketch lattice
+    grid 0.5
+    point A, B
+    line Rail = A -- B
+    constrain
+        A = origin
+        B.x = 4
+        horizontal Rail
+        snap B";
+        let (sketch, map) = geomera::parse_with_source_map(source).unwrap();
+        let geometry = geomera::solve(&sketch).geometry.unwrap();
+        let ctx = egui::Context::default();
+        let mut view = View::default();
+        let mut frame = |events| {
+            let mut rect = Rect::NOTHING;
+            let mut pick = None;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 640.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    rect = ui.available_rect_before_wrap();
+                    pick = view.show(
+                        ui,
+                        Some(&geometry),
+                        &CanvasSelection::default(),
+                        Some(&map),
+                        0,
+                        None,
+                    );
+                },
+            );
+            output.textures_delta.clear();
+            (rect, pick)
+        };
+        let (rect, _) = frame(Vec::new());
+        let transform = Transform::fit(rect, &geometry, 1.0, Vec2::ZERO);
+        let start = transform.to_screen(geometry.points[1].position);
+        frame(vec![
+            egui::Event::PointerMoved(start),
+            egui::Event::PointerButton {
+                pos: start,
+                pressed: true,
+                button: egui::PointerButton::Primary,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+        let (_, pick) = frame(vec![egui::Event::PointerMoved(
+            transform.to_screen(Position { x: 5.29, y: 0.12 }),
+        )]);
+        assert!(matches!(
+            pick,
+            Some(Pick::DragPoint {
+                target: Position { x: 5.5, y: 0.0 },
+                precision: point_drag::Precision::Grid(_),
+                ..
+            })
+        ));
     }
 
     #[test]

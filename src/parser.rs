@@ -67,6 +67,7 @@ pub fn parse_with_source_map(source: &str) -> Result<(Sketch, SourceMap), Diagno
     let mut map = SourceMap::default();
     let sketch = parse_sketch(source, Some(&mut map))?;
     map.map_ellipse_drag_axes(&sketch);
+    map.map_grid_points(&sketch);
     Ok((sketch, map))
 }
 

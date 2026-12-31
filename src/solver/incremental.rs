@@ -68,10 +68,20 @@ fn link_geometry(sets: &mut ParentSets, sketch: &Sketch, project: impl Fn(usize)
     }
 }
 
-pub(super) fn drag_component(graph: &Graph<'_>, offsets: [usize; 2]) -> Vec<bool> {
+pub(super) fn drag_component(
+    graph: &Graph<'_>,
+    offsets: [usize; 2],
+    sites: &lattice::RetainedSites<'_>,
+) -> Vec<bool> {
     let count = graph.sketch.parameter_count();
     let mut sets = ParentSets((0..count).collect());
     sets.link(&offsets);
+    for offset in sites
+        .points()
+        .filter_map(|point| point.offset(graph.sketch))
+    {
+        sets.link(&point_pair(offset));
+    }
     link_geometry(&mut sets, graph.sketch, |index| index);
     for edge in &graph.edges {
         sets.link(&edge.parameters);

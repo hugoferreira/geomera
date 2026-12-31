@@ -324,9 +324,8 @@ feasible configuration. It starts at the last drawn solution, pins
 the directly driven scalars, and runs a bounded refinement over the free
 columns. This path validates hard constraints and produces geometry,
 profiles, and hatching. Release runs the usual solver for the committed
-report and alternatives. Grid-constrained, larger, and expensive drafts
-use the background worker. An inline attempt that runs out of time or
-fails validation also returns to the worker.
+report and alternatives. Larger affected components and drafts that
+run out of time or fail validation use the background worker.
 
 Each fixture received 20 measured native pointer moves per launch across
 three launches per build. The timing is from app input to WGPU present,
@@ -357,3 +356,31 @@ On the same instrumented ARM64 macOS debug build, three runs of 20 moves
 per path gave **174.55 ms p95** with the worker forced and **13.47 ms p95**
 with scoped in-frame refinement. All 60 scoped samples presented
 within 16.67 ms. The timing ends at WGPU presentation.
+
+
+#### Dragging lattice-constrained frames
+
+The [five-frame fixture](../tests/fixtures/drag/grid_frames.geom) has
+55 scalar parameters, 50 constraint statements, and ten snapped
+vertices. Moving B changes two sites on the first frame and moves the
+center of its hole. The other four frames keep their exact sites.
+A hard snap also restricts the point's drag target when the optional
+canvas snap toggle is off.
+
+The in-frame path refines the connected component continuously, tries
+its nearest lattice assignment, and validates the assembled geometry.
+The worker owns broader site search when that assignment fails. Tests
+compare the result with fresh square, triangular, and hexagonal solves
+and verify rejection when a hard coordinate falls between sites.
+
+Native replay measured 20 moves per run across three runs per path.
+The triangular fixture uses the same five frames with the upper
+edge on a triangular grid row.
+
+| Lattice | Worker p95 | In-frame p95 | Within 16.67 ms, before → after |
+| --- | ---: | ---: | ---: |
+| Square | 24.91 ms | 10.92 ms | 47/60 → 58/60 |
+| Triangular | 18.98 ms | 13.23 ms | 53/60 → 58/60 |
+
+One square-grid frame had no observed present call during its input
+interval and counts as a miss. The timings end at WGPU presentation.

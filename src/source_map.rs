@@ -97,6 +97,7 @@ pub struct SourceMap {
     constraints: Vec<ConstraintSource>,
     point_positions: HashMap<usize, PointPositionSource>,
     ellipse_drag_axes: HashMap<usize, [bool; 2]>,
+    grid_points: Vec<bool>,
     soft_origins: HashMap<usize, SourceSpan>,
     pub(crate) constraint_insertion: Option<ConstraintInsertion>,
     pub(crate) mobility: SketchMobility,
@@ -205,6 +206,30 @@ impl SourceMap {
                 }
             }
         }
+    }
+
+    /// Whether a hard lattice constraint reaches this declared point.
+    pub fn is_grid_point(&self, point: usize) -> bool {
+        self.grid_points.get(point) == Some(&true)
+    }
+
+    pub(crate) fn map_grid_points(&mut self, sketch: &Sketch) {
+        if !sketch.has_grid_constraints() {
+            return;
+        }
+        let vertices = crate::planar::coincident_vertices(sketch);
+        let mut snapped = vec![false; vertices.len()];
+        for row in sketch.active_constraints() {
+            if let Relation::Snap(points) = &row.relation {
+                for &point in points {
+                    snapped[vertices[point.slot(sketch)]] = true;
+                }
+            }
+        }
+        self.grid_points = vertices[..sketch.points.len()]
+            .iter()
+            .map(|&vertex| snapped[vertex])
+            .collect();
     }
 
     /// Find a declared point's absolute coordinate targets by its entity index.
@@ -606,6 +631,20 @@ fn measured_entities(measure: DimensionMeasure) -> Vec<SourceEntity> {
 mod tests {
     use super::*;
     use crate::parse_with_source_map;
+
+    #[test]
+    fn a_lattice_constraint_marks_coincident_point_handles() {
+        let source = "sketch snap_source
+    grid 0.5
+    point A, B, C
+    constrain
+        B = A
+        snap A";
+        let (_, map) = parse_with_source_map(source).unwrap();
+        assert!(map.is_grid_point(0));
+        assert!(map.is_grid_point(1));
+        assert!(!map.is_grid_point(2));
+    }
 
     #[test]
     fn ellipse_tip_drag_uses_a_hard_locked_axis_aligned_frame() {

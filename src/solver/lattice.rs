@@ -97,6 +97,35 @@ pub(super) struct SiteSearch<'a> {
 }
 
 impl SiteSearch<'_> {
+    /// The closest local assignment to the relaxed drawing. The caller
+    /// must verify that every hard relation survives the pins.
+    pub(super) fn nearest_pins(
+        &self,
+        graph: &Graph<'_>,
+        values: &[f64],
+    ) -> Option<Vec<(usize, Position)>> {
+        let mut pins = Vec::new();
+        for group in &self.groups {
+            let target = group.points[0]
+                .offset(graph.sketch)
+                .map_or(Position::new(0.0, 0.0), |offset| {
+                    position(values, offset).scaled(graph.scale)
+                });
+            let site = match group.fixed {
+                Some(fixed) if self.grid.contains(fixed) => fixed,
+                Some(_) => return None,
+                None => self.grid.nearest(target, [true; 2])?,
+            };
+            pins.extend(
+                group
+                    .points
+                    .iter()
+                    .filter_map(|point| point.offset(graph.sketch).map(|offset| (offset, site))),
+            );
+        }
+        Some(pins)
+    }
+
     pub(super) fn proposals(&self, graph: &Graph<'_>, values: &[f64]) -> Vec<Assignment> {
         assignments(self.grid, self.groups.iter().copied(), |point| {
             point
