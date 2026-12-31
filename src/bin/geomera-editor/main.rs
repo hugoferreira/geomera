@@ -9,6 +9,7 @@ mod icon_study;
 mod icons;
 mod keyword_help;
 mod links;
+mod origin_help;
 mod point_drag;
 mod preview;
 mod source_editor;
@@ -861,6 +862,8 @@ mod tests {
     #[case("    line AB = A -- B", "line", &["Line", "Path declaration", "line Edge = A -- B", "A", "B"])]
     #[case("    circle H", "circle", &["Circle", "Path declaration", "circle H, J", "H.center", "H.radius"])]
     #[case("    point A, B, C, D", "point", &["Point declaration", "point A, B", "A", "B"])]
+    #[case("        A = origin", "origin", &["Origin", "Built-in point reference", "distance A origin = 10", "(0, 0)"])]
+    #[case("        A = origin", "A", &["Fixed geometry", "Before", "After"])]
     #[case("        horizontal AB", "horizontal", &["Horizontal", "horizontal <segment>",
         "horizontal <point-ref> <point-ref>", "Before", "After"])]
     #[case("        H.center = midpoint(A, C)", "center", &["Use the center of a circle, arc, ellipse, or hyperbola as a point.", "H.center = A"])]
@@ -905,7 +908,7 @@ mod tests {
                 if text.galley.text() != row {
                     return None;
                 }
-                let cursor = egui::text::CCursor::new(row.find(token).unwrap() + 3);
+                let cursor = egui::text::CCursor::new(row.find(token).unwrap() + token.len() / 2);
                 Some(text.pos + text.galley.pos_from_cursor(cursor).center().to_vec2())
             })
             .expect("source row is painted");
