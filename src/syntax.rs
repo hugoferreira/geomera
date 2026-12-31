@@ -775,59 +775,80 @@ pub fn source_highlights(line: &str) -> impl Iterator<Item = SourceHighlight> {
 
 /// Point names declared on a source line, including unfinished intersection declarations.
 pub fn source_point_names(line: &str) -> impl Iterator<Item = &str> {
-    source_entity_names(line, |keyword| keyword == Keyword::Point)
+    declared_entity_names(line, Some(SourceEntityKind::Point)).map(|(name, _)| name)
 }
 
 /// Non-point entity names declared on a source line.
 pub fn source_curve_names(line: &str) -> impl Iterator<Item = &str> {
-    source_entity_names(line, is_curve_declaration)
+    declared_entity_names(line, Some(SourceEntityKind::Curve)).map(|(name, _)| name)
 }
 
-fn is_curve_declaration(keyword: Keyword) -> bool {
-    matches!(
-        keyword,
-        Keyword::Line
-            | Keyword::Circle
-            | Keyword::Arc
-            | Keyword::Ellipse
-            | Keyword::Parabola
-            | Keyword::Hyperbola
-            | Keyword::Spline
-    )
+/// The entity roles distinguished by source highlighting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceEntityKind {
+    Point,
+    /// A line, circle, arc, conic, or spline.
+    Curve,
 }
 
-fn source_entity_names(
+impl SourceEntityKind {
+    fn declared_by(keyword: Keyword) -> Option<Self> {
+        use Keyword as K;
+        match keyword {
+            K::Point => Some(Self::Point),
+            K::Line | K::Circle | K::Arc | K::Ellipse | K::Parabola | K::Hyperbola | K::Spline => {
+                Some(Self::Curve)
+            }
+            _ => None,
+        }
+    }
+
+    fn highlight(self, bytes: Range<usize>) -> SourceHighlight {
+        match self {
+            Self::Point => SourceHighlight::Point(bytes),
+            Self::Curve => SourceHighlight::Declaration(bytes),
+        }
+    }
+}
+
+/// Names and kinds of entities declared on a source line.
+pub fn source_entity_names(line: &str) -> impl Iterator<Item = (&str, SourceEntityKind)> {
+    declared_entity_names(line, None)
+}
+
+fn declared_entity_names(
     line: &str,
-    accepts: impl FnOnce(Keyword) -> bool,
-) -> impl Iterator<Item = &str> {
+    only: Option<SourceEntityKind>,
+) -> impl Iterator<Item = (&str, SourceEntityKind)> {
     use Token::{Punct, Word};
+
+    fn name((token, kind): (Token<'_>, SourceEntityKind)) -> Option<(&str, SourceEntityKind)> {
+        match token {
+            Punct(_) => None,
+            token => Some((token.text(), kind)),
+        }
+    }
+
     let mut tokens = tokens(line.split('#').next().unwrap_or_default()).map(|(token, _)| token);
     let head = match tokens.next() {
         Some(Word(Keyword::Construction)) => tokens.next(),
         head => head,
     };
-    let first = matches!(head, Some(Word(keyword)) if accepts(keyword))
-        .then(|| tokens.next())
-        .flatten();
+    let kind = match head {
+        Some(Word(keyword)) => SourceEntityKind::declared_by(keyword),
+        _ => None,
+    }
+    .filter(|&kind| only.is_none_or(|expected| kind == expected));
     let accepts_list = matches!(head, Some(Word(Keyword::Point | Keyword::Circle)));
-    first
-        .filter(|token| !matches!(token, Punct(_)))
-        .map(|token| token.text())
-        .into_iter()
-        .chain(
-            std::iter::from_fn(move || {
-                first?;
-                if accepts_list && tokens.next() == Some(Punct(Symbol::Comma)) {
-                    tokens
-                        .next()
-                        .filter(|token| !matches!(token, Punct(_)))
-                        .map(|token| token.text())
-                } else {
-                    None
-                }
-            })
-            .fuse(),
-        )
+    let first = kind.and_then(|kind| tokens.next().map(|token| (token, kind)));
+    let rest = std::iter::from_fn(move || {
+        let (_, kind) = first?;
+        if !accepts_list || tokens.next() != Some(Punct(Symbol::Comma)) {
+            return None;
+        }
+        name((tokens.next()?, kind))
+    });
+    first.and_then(name).into_iter().chain(rest.fuse())
 }
 
 /// Highlight source using the point names collected from the sketch declarations.
@@ -835,7 +856,9 @@ pub fn source_highlights_with_points<'a>(
     line: &'a str,
     is_point: impl Fn(&str) -> bool + 'a,
 ) -> impl Iterator<Item = SourceHighlight> + 'a {
-    source_highlights_with_entities(line, is_point, |_| false)
+    source_highlights_with_entity_kinds(line, move |name| {
+        is_point(name).then_some(SourceEntityKind::Point)
+    })
 }
 
 /// Highlight source using the entity names collected from sketch declarations.
@@ -843,6 +866,20 @@ pub fn source_highlights_with_entities<'a>(
     line: &'a str,
     is_point: impl Fn(&str) -> bool + 'a,
     is_curve: impl Fn(&str) -> bool + 'a,
+) -> impl Iterator<Item = SourceHighlight> + 'a {
+    source_highlights_with_entity_kinds(line, move |name| {
+        if is_point(name) {
+            Some(SourceEntityKind::Point)
+        } else {
+            is_curve(name).then_some(SourceEntityKind::Curve)
+        }
+    })
+}
+
+/// Highlight source with a lookup of the kind of each declared entity name.
+pub fn source_highlights_with_entity_kinds<'a>(
+    line: &'a str,
+    entity_kind: impl Fn(&str) -> Option<SourceEntityKind> + 'a,
 ) -> impl Iterator<Item = SourceHighlight> + 'a {
     use Keyword as K;
     let (code, comment) = line
@@ -854,18 +891,19 @@ pub fn source_highlights_with_entities<'a>(
         matches!(parts.first(), Some(Token::Word(K::Construction)))
             && !matches!(parts.get(1), Some(Token::Punct(Symbol::Equal))),
     );
-    let operation = parts.get(head).copied();
-    let assignment = matches!(parts.get(head + 1), Some(Token::Punct(Symbol::Equal)));
-    let declares_sketch = !assignment && operation == Some(Token::Word(K::Sketch));
-    let declares_points = !assignment && operation == Some(Token::Word(K::Point));
+    let declaration = parts
+        .get(head)
+        .copied()
+        .filter(|_| parts.get(head + 1) != Some(&Token::Punct(Symbol::Equal)));
+    let declares_sketch = declaration == Some(Token::Word(K::Sketch));
+    let declares_points = declaration == Some(Token::Word(K::Point));
     let derived_point =
         declares_points && parts.get(head + 2) == Some(&Token::Punct(Symbol::Equal));
-    let declares_many = declares_points && !derived_point
-        || !assignment && operation == Some(Token::Word(K::Circle));
-    let declares_one = !assignment
-        && matches!(operation, Some(Token::Word(keyword)) if
-            matches!(keyword, K::Sketch | K::Param | K::Reference)
-                || is_curve_declaration(keyword));
+    let declares_many =
+        declares_points && !derived_point || declaration == Some(Token::Word(K::Circle));
+    let declares_one = matches!(declaration, Some(Token::Word(keyword)) if
+        matches!(keyword, K::Sketch | K::Param | K::Reference)
+            || SourceEntityKind::declared_by(keyword) == Some(SourceEntityKind::Curve));
     parts
         .into_iter()
         .zip(spans)
@@ -899,24 +937,18 @@ pub fn source_highlights_with_entities<'a>(
             {
                 Some(SourceHighlight::Number(bytes))
             } else if let Some((name, property)) = Property::split(spelling) {
-                let name_bytes = bytes.start..bytes.start + name.len();
-                if is_point(name)
-                    || (matches!(property, Property::X | Property::Y)
-                        && name == K::Origin.spelling())
+                let name_end = bytes.start + name.len();
+                let kind = if matches!(property, Property::X | Property::Y)
+                    && name == K::Origin.spelling()
                 {
-                    receiver = Some(SourceHighlight::Point(name_bytes));
-                } else if is_curve(name) {
-                    receiver = Some(SourceHighlight::Declaration(name_bytes));
-                }
-                Some(SourceHighlight::Property(
-                    bytes.start + name.len() + 1..bytes.end,
-                ))
-            } else if is_point(spelling) {
-                Some(SourceHighlight::Point(bytes))
-            } else if is_curve(spelling) {
-                Some(SourceHighlight::Declaration(bytes))
+                    Some(SourceEntityKind::Point)
+                } else {
+                    entity_kind(name)
+                };
+                receiver = kind.map(|kind| kind.highlight(bytes.start..name_end));
+                Some(SourceHighlight::Property(name_end + 1..bytes.end))
             } else {
-                None
+                entity_kind(spelling).map(|kind| kind.highlight(bytes))
             };
             receiver.into_iter().chain(highlight)
         })
