@@ -474,7 +474,7 @@ impl Editor {
             if let Some(hint) = hint
                 && let Some(geometry) =
                     self.preview_solver
-                        .try_refine_drag(&sketch, hint, over_budget)
+                        .try_refine_drag(&sketch, hint, drag.point, over_budget)
             {
                 drag.continued = Some(geometry);
                 drag.preview = None;

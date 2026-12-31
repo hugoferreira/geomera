@@ -342,3 +342,18 @@ Both slower frames in the mixed sketch still painted the changed geometry
 in the input frame. The maximum input-to-present latency was 30.35 ms.
 The regression fixtures compare positions, sweeps, profiles, and clipped
 hatch strokes against independent fresh solves.
+
+#### Larger trimmed-spline drags
+
+The [five-panel fixture](../tests/fixtures/drag/trimmed_panels.geom)
+has 70 scalar parameters, five trimmed cubic splines, and 35 constraint
+statements. Dragging a control changes the associated trim and its
+hatching. The editor now refines only the connected panel, substitutes
+explicit spline incidence where the controls are known, and retains
+the other four panels' coordinates and curve shapes. The assembled
+drawing still passes the full hard-constraint check.
+
+On the same instrumented ARM64 macOS debug build, three runs of 20 moves
+per path gave **174.55 ms p95** with the worker forced and **13.47 ms p95**
+with scoped in-frame refinement. All 60 scoped samples presented
+within 16.67 ms. The timing ends at WGPU presentation.

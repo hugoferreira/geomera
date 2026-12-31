@@ -68,6 +68,18 @@ fn link_geometry(sets: &mut ParentSets, sketch: &Sketch, project: impl Fn(usize)
     }
 }
 
+pub(super) fn drag_component(graph: &Graph<'_>, offsets: [usize; 2]) -> Vec<bool> {
+    let count = graph.sketch.parameter_count();
+    let mut sets = ParentSets((0..count).collect());
+    sets.link(&offsets);
+    link_geometry(&mut sets, graph.sketch, |index| index);
+    for edge in &graph.edges {
+        sets.link(&edge.parameters);
+    }
+    let root = sets.root(offsets[0]);
+    (0..count).map(|index| sets.root(index) == root).collect()
+}
+
 fn same_edge(a: &Edge<'_>, b: &Edge<'_>, layout: &Layout) -> bool {
     a.constraint.soft == b.constraint.soft
         && a.constraint.relation == b.constraint.relation

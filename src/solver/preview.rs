@@ -85,7 +85,7 @@ impl PreviewSolver {
     pub fn can_solve_drag_in_frame(&self) -> bool {
         self.cached
             .as_ref()
-            .is_some_and(|(sketch, _)| small_drag_sketch(sketch))
+            .is_some_and(|(sketch, _)| !sketch.has_grid_constraints())
     }
 
     /// Build and validate a uniquely driven sketch without numerical search.
@@ -134,11 +134,13 @@ impl PreviewSolver {
         &self,
         sketch: &Sketch,
         hint: &Geometry,
+        point: usize,
         cancelled: impl Fn() -> bool,
     ) -> Option<Geometry> {
         let (previous, _) = self.cached.as_ref()?;
         if cancelled()
-            || !small_drag_sketch(sketch)
+            || sketch.has_grid_constraints()
+            || point >= sketch.points.len()
             || !same_geometry_layout(previous, sketch)
             || !same_entity_slots(previous, sketch)
         {
@@ -149,42 +151,57 @@ impl PreviewSolver {
             return None;
         }
         let graph = Graph::new(sketch, &vertices);
-        let mut initial = Vec::new();
-        graph.write_parameters(hint, &mut initial);
-        if initial.len() != sketch.parameter_count() {
+        let affected = incremental::drag_component(&graph, point_pair(2 * point));
+        let mut previous_world = Vec::new();
+        write_parameters(hint, 1.0, &mut previous_world);
+        if previous_world.len() != affected.len() || cancelled() {
             return None;
         }
-        let mut free = Vec::new();
-        for (index, target) in drag_targets(sketch).into_iter().enumerate() {
-            if let Some(target) = target {
-                initial[index] = if index < sketch.arc_offset(0) {
-                    target / graph.scale
-                } else {
-                    target
-                };
+        let linear = sketch.arc_offset(0);
+        let normalized = |index, value| {
+            if index < linear {
+                value / graph.scale
             } else {
-                free.push(index);
+                value
             }
+        };
+        let mut initial = Vec::with_capacity(affected.len());
+        let mut known = Vec::with_capacity(affected.len());
+        let mut world = Vec::with_capacity(affected.len());
+        for (index, target) in drag_targets(sketch).into_iter().enumerate() {
+            let previous = previous_world[index];
+            let dirty = affected[index];
+            let driven = dirty.then_some(target).flatten();
+            initial.push(normalized(index, driven.unwrap_or(previous)));
+            known.push(!dirty || driven.is_some());
+            world.push((!dirty).then_some(previous));
         }
-        if free.len() > 20 || cancelled() {
+        planar::curves::seed_spline_points(sketch, &mut initial, &mut known, &affected);
+        let active = ActiveColumns::new(initial.len(), (0..initial.len()).filter(|&i| !known[i]));
+        if active.parameters.len() > 20 || cancelled() {
             return None;
         }
-        let active = ActiveColumns::new(initial.len(), free.into_iter());
-        if violates_fixed_edge(&graph, &active.fixed_hard_edges(&graph), &initial) || cancelled() {
-            return None;
-        }
+        let scoped = Graph {
+            edges: graph
+                .edges
+                .iter()
+                .filter(|edge| edge.parameters.iter().any(|&i| active.contains(i)))
+                .cloned()
+                .collect(),
+            ..graph
+        };
         let mut workspace = SolverWorkspace {
             active: Some(active),
             ..Default::default()
         };
-        if graph.edges.iter().any(|edge| edge.constraint.soft) {
-            initial = workspace.improve(&graph, initial, 0.02, 8, &cancelled)?;
+        if scoped.edges.iter().any(|edge| edge.constraint.soft) {
+            initial = workspace.improve(&scoped, initial, 0.02, 8, &cancelled)?;
         }
-        let parameters = workspace.improve(&graph, initial, 0.0, 10, &cancelled)?;
+        let parameters = workspace.improve(&scoped, initial, 0.0, 10, &cancelled)?;
         if cancelled() {
             return None;
         }
-        let mut geometry = graph.geometry(&parameters, &[], None);
+        let mut geometry = graph.geometry(&parameters, &[], Some((hint, &world)));
         graph.checked_geometry(&geometry, &mut Vec::new())?;
         graph.refresh_derived(&mut geometry);
         (!cancelled()).then_some(geometry)
@@ -712,6 +729,44 @@ fn refresh_labels(geometry: &mut Geometry, sketch: &Sketch) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn trimmed_spline_drag_retains_other_panels_and_matches_a_fresh_solve() {
+        let source = include_str!("../../tests/fixtures/drag/trimmed_panels.geom");
+        let mut preview = PreviewSolver::default();
+        let preceding = preview.solve(parse(source).unwrap());
+        let original = preceding.geometry.as_ref().unwrap();
+        let source = source.replace("B = (-1, 4)", "B = (-1, 4.8)");
+        let revised = parse(&source).unwrap();
+        let point = original
+            .points
+            .iter()
+            .position(|item| item.name == "B")
+            .unwrap();
+        let moved = preview
+            .try_refine_drag(&revised, original, point, || false)
+            .unwrap();
+        for (old, new) in original.points[7..].iter().zip(&moved.points[7..]) {
+            assert_eq!(old.position, new.position);
+        }
+        for (old, new) in original.curves[2..].iter().zip(&moved.curves[2..]) {
+            assert_eq!(old.shape, new.shape);
+        }
+        let fresh = solve(&revised).geometry.unwrap();
+        assert_eq!(moved.profiles.len(), 5);
+        assert_eq!(moved.profiles.len(), fresh.profiles.len());
+        for (old, new) in moved.curves.iter().zip(&fresh.curves) {
+            for t in [0.0, 0.3, 1.0] {
+                assert!(old.point_at(t).minus(new.point_at(t)).norm() < 1e-6);
+            }
+        }
+        let actual = crate::hatch_strokes(&moved, 0.0);
+        let expected = crate::hatch_strokes(&fresh, 0.0);
+        assert_eq!(actual.len(), expected.len());
+        for (a, b) in actual.iter().flatten().zip(expected.iter().flatten()) {
+            assert!(a.minus(*b).norm() < 1e-6);
+        }
+    }
+
     #[rstest::rstest]
     #[case(include_str!("../../tests/fixtures/drag/coupled_lines.geom"), "B = (4, 0)", "B = (4, 0.5)")]
     #[case(include_str!("../../tests/fixtures/drag/coupled_arc.geom"), "B.y = -2", "B.y = -1.5")]
@@ -727,8 +782,19 @@ mod tests {
         let hint = prior.geometry.as_ref().unwrap();
         let revised = parse(&source.replace(original, moved)).unwrap();
         assert!(preview.try_solve_direct_drag(&revised).is_none());
-        assert!(preview.try_refine_drag(&revised, hint, || true).is_none());
-        let actual = preview.try_refine_drag(&revised, hint, || false).unwrap();
+        let point = hint
+            .points
+            .iter()
+            .position(|point| point.name == "B")
+            .unwrap();
+        assert!(
+            preview
+                .try_refine_drag(&revised, hint, point, || true)
+                .is_none()
+        );
+        let actual = preview
+            .try_refine_drag(&revised, hint, point, || false)
+            .unwrap();
         let fresh = solve(&revised);
         assert_eq!(fresh.status, SolveStatus::Solved, "{:?}", fresh.diagnostics);
         let expected = fresh.geometry.as_ref().unwrap();

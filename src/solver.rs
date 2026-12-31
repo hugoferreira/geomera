@@ -397,6 +397,9 @@ impl<'a> Graph<'a> {
             }
             Position::new(scalar(offset), scalar(offset + 1))
         };
+        // Grid assignments may contain new exact world-space values. For
+        // continuous refinement, retained world values identify untouched inputs.
+        let reusable_curves = retained.filter(|_| !sketch.has_grid_constraints());
         let mut geometry = Geometry {
             name: sketch.name.clone(),
             units: sketch.units,
@@ -463,11 +466,29 @@ impl<'a> Graph<'a> {
                 .collect(),
             curves: (0..sketch.curves.len())
                 .map(|index| {
-                    let mut curve = planar::curves::solve_curve(
-                        sketch,
-                        index,
-                        |point| coordinate(2 * point),
-                        |slot| x[slot],
+                    let reusable = reusable_curves.and_then(|(previous, world)| {
+                        planar::curves::parameters(sketch, index)
+                            .iter()
+                            .all(|&parameter| world[parameter].is_some())
+                            .then(|| previous.curves.get(index))
+                            .flatten()
+                    });
+                    let mut curve = reusable.map_or_else(
+                        || {
+                            planar::curves::solve_curve(
+                                sketch,
+                                index,
+                                |point| coordinate(2 * point),
+                                |slot| x[slot],
+                            )
+                        },
+                        |curve| {
+                            let mut curve = curve.clone();
+                            let declaration = &sketch.curves[index].declaration;
+                            curve.name.clone_from(&declaration.name);
+                            curve.construction = declaration.construction;
+                            curve
+                        },
                     );
                     if matches!(
                         sketch.curves[index].definition,

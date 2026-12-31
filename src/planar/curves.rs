@@ -1,6 +1,7 @@
 //! Intrinsic and relational constraints on parametric curves.
 use super::*;
 use crate::curve_geometry::{CurveDefinition, Ellipse, Hyperbola, Parabola, Spline, full_ellipse};
+use smallvec::SmallVec;
 use std::f64::consts::TAU;
 
 pub(crate) fn ellipse_tips(sketch: &Sketch, curve: usize) -> Option<[usize; 3]> {
@@ -244,6 +245,52 @@ pub(crate) fn seed_trims(sketch: &Sketch, x: &mut Vec<f64>, attempt: usize) {
         }
     }
     x.extend(sweeps);
+}
+
+/// Substitute explicit incidence on a fully known spline before refining.
+pub(crate) fn seed_spline_points(
+    sketch: &Sketch,
+    values: &mut [f64],
+    known: &mut [bool],
+    affected: &[bool],
+) {
+    for constraint in sketch.active_constraints().filter(|row| !row.soft) {
+        let Relation::Planar(Planar::SplineAt(PointRef::Point(point), curve, t, _)) =
+            constraint.relation
+        else {
+            continue;
+        };
+        let offset = 2 * point;
+        if !affected[offset]
+            || !matches!(
+                sketch.curves[curve].definition,
+                CurveDefinition::Spline { .. }
+            )
+        {
+            continue;
+        }
+        let source = spline_source(sketch, curve);
+        if !source
+            .controls
+            .iter()
+            .all(|&point| known[2 * point] && known[2 * point + 1])
+        {
+            continue;
+        }
+        let controls: SmallVec<[Position; 8]> = source
+            .controls
+            .iter()
+            .map(|&point| Position::new(values[2 * point], values[2 * point + 1]))
+            .collect();
+        let target = source.with_controls(&controls).point(t);
+        for (index, value) in [target.x, target.y].into_iter().enumerate() {
+            let index = offset + index;
+            if !known[index] {
+                known[index] = true;
+                values[index] = value;
+            }
+        }
+    }
 }
 
 impl Evaluation<'_> {
