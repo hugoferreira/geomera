@@ -992,33 +992,51 @@ fn diagnose_dependent_rows(
     let mut selectors = SmallVec::<[usize; 4]>::new();
     if !dependent.is_empty() && !graph.sketch.arcs.is_empty() {
         let mut probe = values.to_vec();
-        for column in graph.sketch.arc_offset(0)..values.len() {
+        for (arc, definition) in graph.sketch.arcs.iter().enumerate() {
+            let column = graph.sketch.arc_offset(arc);
             if !dependent
                 .iter()
                 .any(|&index| graph.edges[index].parameters.contains(&column))
             {
                 continue;
             }
-            // The complementary sweep traces the other arc between the same
-            // endpoints. All point coordinates and lattice sites stay fixed.
+            // Try the complementary sweep through the same endpoints.
             let sweep = values[column];
             probe[column] = sweep - TAU.copysign(sweep);
             if graph.valid_entities(&probe) {
-                let mut violations = graph.edges.iter().enumerate().filter(|(_, edge)| {
-                    let constraint = &edge.constraint;
-                    !constraint.soft
-                        && (!graph.valid_relation(&constraint.relation, &probe)
-                            || graph
-                                .residual(&constraint.relation, &probe)
-                                .values
-                                .iter()
-                                .any(|value| !value.is_finite() || value.abs() > FEASIBILITY))
-                });
-                if let Some((index, _)) = violations.next()
-                    && dependent.contains(&index)
-                    && violations.next().is_none()
-                {
-                    selectors.push(index);
+                let violations: SmallVec<[usize; 4]> = graph
+                    .edges
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, edge)| {
+                        let constraint = &edge.constraint;
+                        !constraint.soft
+                            && (!graph.valid_relation(&constraint.relation, &probe)
+                                || graph.residual(&constraint.relation, &probe).max_abs()
+                                    > FEASIBILITY)
+                    })
+                    .map(|(index, _)| index)
+                    .collect();
+                match violations.as_slice() {
+                    &[index] if dependent.contains(&index) => selectors.push(index),
+                    [_, _, ..] => {
+                        // A point defined on the arc may need to move with it,
+                        // along with geometry constrained to that point.
+                        if let Some(&index) = violations.iter().find(|&&index| {
+                            dependent.contains(&index)
+                                && matches!(graph.edges[index].constraint.relation,
+                                    Relation::Planar(Planar::Sweep(target, _)) if target == arc)
+                        }) && complementary_arc_is_feasible(
+                            graph,
+                            &probe,
+                            index,
+                            column,
+                            [definition.start, definition.end, definition.center],
+                        ) {
+                            selectors.push(index);
+                        }
+                    }
+                    _ => {}
                 }
             }
             probe[column] = sweep;
@@ -1038,6 +1056,49 @@ fn diagnose_dependent_rows(
         };
         diagnostic(code, Some(constraint.line), message)
     }).collect()
+}
+
+fn complementary_arc_is_feasible(
+    graph: &Graph<'_>,
+    probe: &[f64],
+    selector: usize,
+    sweep: usize,
+    fixed_points: [usize; 3],
+) -> bool {
+    let trial = Graph {
+        sketch: graph.sketch,
+        point_vertices: graph.point_vertices,
+        scale: graph.scale,
+        edges: graph
+            .edges
+            .iter()
+            .enumerate()
+            .filter(|(index, edge)| *index != selector && !edge.constraint.soft)
+            .map(|(_, edge)| edge.clone())
+            .collect(),
+    };
+    let mut connected = ParentSets((0..probe.len()).collect());
+    for edge in &trial.edges {
+        connected.link(&edge.parameters);
+    }
+    let root = connected.root(sweep);
+    let active = ActiveColumns::without_pins(
+        probe.len(),
+        (0..probe.len()).filter(|&i| i != sweep && connected.root(i) == root),
+        fixed_points.into_iter().map(|point| 2 * point),
+    );
+    if violates_fixed_edge(&trial, &active.fixed_hard_edges(&trial), probe) {
+        return false;
+    }
+    let mut workspace = SolverWorkspace {
+        active: Some(active),
+        ..Default::default()
+    };
+    workspace
+        .improve(&trial, probe.to_vec(), 0.0, 24, &|| false)
+        .is_some_and(|values| {
+            trial.metrics(&values, 0.0).hard_max <= FEASIBILITY && trial.valid_geometry(&values)
+        })
 }
 
 fn contradiction(sketch: &Sketch, vertices: &[usize]) -> Option<Diagnostic> {

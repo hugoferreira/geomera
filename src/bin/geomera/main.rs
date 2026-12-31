@@ -212,7 +212,10 @@ fn write_diagnostics(
     report: &SolveReport,
     branch: usize,
 ) -> io::Result<()> {
-    for diagnostic in report.diagnostics_for_branch(branch) {
+    for diagnostic in report
+        .diagnostics_for_branch(branch)
+        .filter(|item| item.code != "branch_selection")
+    {
         writeln!(stderr, "{input}: {diagnostic}")?;
     }
     Ok(())

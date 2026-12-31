@@ -318,7 +318,7 @@ impl Editor {
         match self.status_preview() {
             Some(Ok((report, _))) => report
                 .diagnostics_for_branch(self.status_branch().min(report.alternatives.len()))
-                .filter(|item| item.code != "underdetermined")
+                .filter(|item| !matches!(item.code, "underdetermined" | "branch_selection"))
                 .collect(),
             Some(Err(problem)) => vec![problem],
             None => Vec::new(),

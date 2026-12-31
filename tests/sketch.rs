@@ -201,6 +201,44 @@ fn distinguishes_arc_branch_selection_from_local_dependence() {
 }
 
 #[test]
+fn recognizes_a_sweep_selector_with_coupled_geometry() {
+    let source = include_str!("fixtures/drag/coupled_mixed.geom");
+    let sweep = "        Cap.sweep = -180\n";
+    let sweep_line = source
+        .lines()
+        .position(|line| line == sweep.trim_end())
+        .unwrap()
+        + 1;
+    let report = solve(&parse(source).unwrap());
+    assert_eq!(report.status, SolveStatus::Solved);
+    assert_eq!(report.degrees_of_freedom, Some(0));
+    assert!(report.alternatives.is_empty());
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .any(|item| { item.line == Some(sweep_line) && item.code == "branch_selection" })
+    );
+
+    let unrestricted = solve(&parse(&source.replace(sweep, "")).unwrap());
+    assert_eq!(unrestricted.degrees_of_freedom, Some(0));
+    assert_eq!(unrestricted.alternatives.len(), 1);
+
+    let pinned_midpoint = source.replace(
+        "        W = midpoint(Cap)\n",
+        "        W = midpoint(Cap)\n        W = (6, 2)\n",
+    );
+    let report = solve(&parse(&pinned_midpoint).unwrap());
+    assert_eq!(report.status, SolveStatus::Solved);
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .any(|item| { item.line == Some(sweep_line) && item.code == "locally_dependent" })
+    );
+}
+
+#[test]
 fn rejects_touching_loops_and_keeps_nested_islands() {
     let initial = "sketch nested\n    point O, P\n    circle Outer, Hole, Island\n    constrain\n        O=origin\n        P=(3,0)\n        Outer.center=O\n        Hole.center=O\n        Island.center=O\n        Outer.diameter=10\n        Hole.diameter=6\n        Island.diameter=2\n";
     let report = solve(&parse(initial).unwrap());

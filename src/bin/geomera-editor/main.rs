@@ -239,6 +239,7 @@ impl Editor {
         };
         let markers = diagnostics
             .into_iter()
+            .filter(|diagnostic| diagnostic.code != "branch_selection")
             .filter_map(|diagnostic| {
                 let line = diagnostic.line?.checked_sub(1)?;
                 let text = source.lines(line, line + 1);
@@ -246,7 +247,7 @@ impl Editor {
                 let indent = code.len() - code.trim_start().len();
                 let columns = code[..indent].chars().count()..code.chars().count();
                 let severity = match diagnostic.code {
-                    "branch_selection" | "locally_dependent" => Severity::Info,
+                    "locally_dependent" => Severity::Info,
                     _ => severity,
                 };
                 let marker =

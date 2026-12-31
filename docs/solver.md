@@ -50,6 +50,9 @@ The diagnostic `redundant` identifies a repeated hard relation.
 A `branch_selection` diagnostic means that another sweep through the same
 arc endpoints satisfies the other hard constraints. The marked constraint
 rules it out, even though it adds no independent local equality.
+When testing an explicit sweep constraint, the solver can refit coupled
+geometry around the complementary sweep. The editor and CLI text output
+omit branch selections. They remain available in structured solve reports.
 `locally_dependent` means only that the constraint adds no independent
 equality at the selected geometry in source order. It may still restrict the
 geometry through a branch or a bound.
