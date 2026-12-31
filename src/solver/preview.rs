@@ -81,19 +81,19 @@ impl PreviewSolver {
         Some(report)
     }
 
-    /// Whether the last sketch can be considered for a small direct ellipse solve.
-    pub fn can_solve_ellipse_drag(&self) -> bool {
+    /// Whether the last sketch fits the size bound for an in-frame direct solve.
+    pub fn can_solve_direct_drag(&self) -> bool {
         self.cached.as_ref().is_some_and(|(sketch, report)| {
             report.status == SolveStatus::Solved
                 && report.alternatives.is_empty()
-                && small_ellipse_sketch(sketch)
+                && small_drag_sketch(sketch)
         })
     }
 
-    /// Build and validate a uniquely driven ellipse sketch without numerical search.
+    /// Build and validate a uniquely driven sketch without numerical search.
     /// Return None for sketches that need the background solver.
-    pub fn try_solve_ellipse_drag(&mut self, sketch: Sketch) -> Option<Arc<SolveReport>> {
-        if !small_ellipse_sketch(&sketch) {
+    pub fn try_solve_direct_drag(&mut self, sketch: Sketch) -> Option<Arc<SolveReport>> {
+        if !small_drag_sketch(&sketch) {
             return None;
         }
         let vertices = planar::coincident_vertices(&sketch);
@@ -103,10 +103,30 @@ impl PreviewSolver {
         let graph = Graph::new(&sketch, &vertices);
         let mut driven = vec![None; sketch.parameter_count()];
         for constraint in sketch.active_constraints().filter(|row| !row.soft) {
-            if let Relation::Planar(Planar::CurveSweep(curve, angle)) = constraint.relation
-                && let Some(slot) = sketch.curves[curve].definition.sweep_slot()
-            {
-                driven[sketch.curve_sweep_offset(slot)] = Some(angle.to_radians());
+            match constraint.relation {
+                Relation::Planar(Planar::Sweep(arc, angle)) => {
+                    driven[sketch.arc_offset(arc)] = Some(angle.to_radians());
+                }
+                Relation::Planar(Planar::CurveSweep(curve, angle)) => {
+                    if let Some(slot) = sketch.curves[curve].definition.sweep_slot() {
+                        driven[sketch.curve_sweep_offset(slot)] = Some(angle.to_radians());
+                    }
+                }
+                Relation::Planar(Planar::CoordinateDifference(axis, first, second, value)) => {
+                    use planar::{Axis, PointRef};
+                    let target = match (first, second) {
+                        (PointRef::Origin, other) => other.offset(&sketch).map(|i| (i, value)),
+                        (other, PointRef::Origin) => other.offset(&sketch).map(|i| (i, -value)),
+                        _ => None,
+                    };
+                    if let Some((offset, value)) = target {
+                        driven[offset + usize::from(axis == Axis::Y)] = Some(value / graph.scale);
+                    }
+                }
+                _ => {}
+            }
+            for (circle, radius) in constraint.relation.radius_locks() {
+                driven[sketch.circle_offset(circle) + 2] = Some(radius / graph.scale);
             }
             for (point, target) in constraint.relation.point_locks() {
                 if let Some(offset) = point.offset(&sketch) {
@@ -151,22 +171,23 @@ impl PreviewSolver {
     }
 }
 
-fn small_ellipse_sketch(sketch: &Sketch) -> bool {
+fn small_drag_sketch(sketch: &Sketch) -> bool {
     use crate::curve_geometry::CurveDefinition;
-    sketch.parameter_count() <= 16
-        && sketch.lines.len() <= 8
-        && sketch.constraints.len() <= 16
+    // Bound the work done on the UI thread. Trimmed rational splines can
+    // search for stationary points even during validation.
+    sketch.parameter_count() <= 32
+        && sketch.lines.len() <= 12
+        && sketch.constraints.len() <= 24
         && sketch.references.len() <= 8
         && sketch.hatch_annotations.len() <= 4
-        && sketch.circles.is_empty()
-        && sketch.arcs.is_empty()
+        && sketch.circles.len() + sketch.arcs.len() + sketch.curves.len() <= 6
         && !sketch.has_grid_constraints()
-        && (1..=4).contains(&sketch.curves.len())
-        && sketch.curves.iter().all(|curve| {
-            matches!(
-                curve.definition,
-                CurveDefinition::Ellipse { .. } | CurveDefinition::EllipseTrim { .. }
-            )
+        && sketch.curves.iter().all(|curve| match &curve.definition {
+            CurveDefinition::Spline {
+                controls, degree, ..
+            } => controls.len() <= 6 && *degree <= 3,
+            CurveDefinition::SplineTrim { .. } => false,
+            _ => true,
         })
 }
 
@@ -621,15 +642,77 @@ fn refresh_labels(geometry: &mut Geometry, sketch: &Sketch) {
 mod tests {
     use super::*;
 
+    #[rstest::rstest]
+    #[case(
+        "sketch line_drag
+    point A, B
+    line Edge = A -- B
+    constrain
+        A = origin
+        B.x = 4
+        B.y = 2"
+    )]
+    #[case(
+        "sketch arc_drag
+    point L, R, O, B
+    arc Cap = L -- R around O
+    line Left = B -- L
+    line Right = R -- B
+    constrain
+        L = (-3, 0)
+        R = (3, 0)
+        O = origin
+        B = (0, 2)
+        Cap.sweep = -180
+    render
+        hatch Cap spacing 0.25"
+    )]
+    #[case(
+        "sketch spline_drag
+    point A, B, C, D
+    spline Edge = controls A, B, C, D
+    line Chord = D -- A
+    constrain
+        A = origin
+        B = (1, 2)
+        C = (3, 2)
+        D = (4, 0)
+    render
+        hatch Edge spacing 0.25"
+    )]
+    fn direct_drag_checks_each_geometry_family_against_a_fresh_solve(#[case] source: &str) {
+        let mut preview = PreviewSolver::default();
+        let sketch = parse(source).unwrap();
+        let fresh = solve(&sketch);
+        preview.solve(sketch.clone());
+        let direct = preview.try_solve_direct_drag(sketch).unwrap();
+        assert_eq!(direct.status, fresh.status);
+        assert_eq!(direct.degrees_of_freedom, fresh.degrees_of_freedom);
+        assert!(direct.alternatives.is_empty());
+        let actual = direct.geometry.as_ref().unwrap();
+        let expected = fresh.geometry.as_ref().unwrap();
+        assert_eq!(actual.profiles.len(), expected.profiles.len());
+        let actual_hatch = crate::hatch_strokes(actual, 0.0);
+        let expected_hatch = crate::hatch_strokes(expected, 0.0);
+        assert_eq!(actual_hatch.len(), expected_hatch.len());
+        for (a, b) in actual_hatch
+            .iter()
+            .flatten()
+            .zip(expected_hatch.iter().flatten())
+        {
+            assert!(a.minus(*b).norm() < 1e-8);
+        }
+    }
+
     #[test]
     fn direct_ellipse_drag_matches_fresh_geometry_and_declines_unproven_drafts() {
         let source = include_str!("../../examples/elliptic-trim.geom");
         let mut preview = PreviewSolver::default();
         preview.solve(parse(source).unwrap());
-        assert!(preview.can_solve_ellipse_drag());
+        assert!(preview.can_solve_direct_drag());
         let edited = source.replace("B = (0, 2)", "B = (0, 2.8)");
         let sketch = parse(&edited).unwrap();
-        let report = preview.try_solve_ellipse_drag(sketch.clone()).unwrap();
+        let report = preview.try_solve_direct_drag(sketch.clone()).unwrap();
         let fresh = solve(&sketch);
         assert_eq!(report.status, fresh.status);
         assert_eq!(report.degrees_of_freedom, fresh.degrees_of_freedom);
@@ -667,7 +750,7 @@ mod tests {
         ] {
             assert!(
                 preview
-                    .try_solve_ellipse_drag(parse(&draft).unwrap())
+                    .try_solve_direct_drag(parse(&draft).unwrap())
                     .is_none()
             );
             assert!(Arc::ptr_eq(&preview.solve(sketch.clone()), &report));

@@ -405,9 +405,9 @@ impl Editor {
         let changed = drag.edit.update(target);
         if changed
             && self.worker.is_none()
-            && self.preview_solver.can_solve_ellipse_drag()
+            && self.preview_solver.can_solve_direct_drag()
             && let Ok((sketch, mut map)) = geomera::parse_with_source_map(&drag.edit.draft.text())
-            && let Some(report) = self.preview_solver.try_solve_ellipse_drag(sketch)
+            && let Some(report) = self.preview_solver.try_solve_direct_drag(sketch)
         {
             self.preview_solver.populate_source_mobility(&mut map);
             drag.pending = false;
@@ -1006,7 +1006,7 @@ mod tests {
     #[test]
     fn drag_keeps_a_completed_frame_while_coalescing_to_the_newest_request() {
         let ctx = egui::Context::default();
-        let source = "sketch drag\n    point A\n    constrain\n        A = (4, 5)\n";
+        let source = "sketch drag\n    grid 5\n    point A, Site\n    constrain\n        A = (4, 5)\n        Site = (30, 0)\n        snap Site\n";
         let mut editor = Editor::new(source.into(), None, &ctx);
         let (sketch, map) = geomera::parse_with_source_map(source).unwrap();
         editor.publish_preview(
@@ -1069,10 +1069,8 @@ mod tests {
         editor.preview_solver = solver;
         editor.accept_preview(worker.request, result.unwrap());
         assert!(editor.released_point.is_none());
-        assert_eq!(
-            editor.current_geometry().unwrap().points[0].position,
-            newest
-        );
+        let settled = editor.current_geometry().unwrap().points[0].position;
+        assert!((settled.x - newest.x).hypot(settled.y - newest.y) < 1e-8);
 
         editor.cancel_point_drag(&ctx);
         editor.drag_point(

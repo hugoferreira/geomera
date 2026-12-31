@@ -293,3 +293,26 @@ Times run from replayed app input to WGPU presentation.
 Five moves near the transition to sideways offset still took
 27.8–31.6 ms to present after the canvas had already produced the updated
 curve and hatching. The table includes these samples.
+
+#### Direct drags across geometry types
+
+The in-frame direct solve validates small sketches whose scalar inputs
+are fixed by hard point coordinates, circle sizes, or signed sweeps.
+This admission rule includes lines, circles, circular arcs, conics, and
+small untrimmed splines. It rebuilds the full profile and hatching from
+the validated geometry. Grid search and expensive spline trims stay in
+the worker.
+
+The native WGPU replay moved point B in a hatched triangle, a closed
+profile with a semicircular edge, and a rational quadratic spline whose
+moving control changes the hatch boundary. These debug-build results
+use three launches per fixture and compare the first 20 moves per
+launch. Three updated frames across the corpus had no observed present
+call during the corresponding input interval. They count as misses in
+the one-frame column.
+
+| Sketch | Worker p95 | Direct p95 among presented frames | Direct within 16.67 ms |
+| --- | ---: | ---: | ---: |
+| Hatched lines | 16.38 ms | 8.09 ms | 59/60 |
+| Arc profile | 16.73 ms | 8.11 ms | 59/60 |
+| Rational spline | 33.88 ms | 8.43 ms | 59/60 |
