@@ -680,6 +680,20 @@ fn graphic(geometry: &Geometry, annotation: DimensionAnnotation) -> Option<Graph
             distance([a, b], placement)
         }
         Measure::Distance(a, b) => distance([resolve(a), resolve(b)], placement),
+        Measure::Offset(point, locus) => {
+            let point = resolve(point);
+            let (origin, direction) = geometry.frame(locus);
+            let normal = Position::new(-direction.y, direction.x);
+            let value = point.minus(origin).dot(normal);
+            let foot = point.minus(normal.scaled(value));
+            Graphic::Linear {
+                anchors: [foot, point],
+                endpoints: [foot, point],
+                value,
+                placement,
+                projection: Some(normal),
+            }
+        }
         Measure::Projection(a, b, locus) => {
             let points = [resolve(a), resolve(b)];
             let (_, direction) = geometry.frame(locus);

@@ -96,7 +96,6 @@ enum OperandSlot {
     LinesOrArcs,
     Points,
     Loci,
-    SupportingLoci,
     SplineLoci,
     Arcs,
     Directions,
@@ -117,7 +116,6 @@ enum OperandSlot {
 #[derive(Clone, Copy)]
 struct ContactSlot {
     tangent: bool,
-    legacy: bool,
     first: Option<ContactPath>,
     suffix: Option<ContactForm>,
     has_curve: bool,
@@ -294,7 +292,9 @@ impl ConstraintOperandSite<'_> {
         let keywords: &[K] = match slot {
             Slot::Parameters => &[],
             Slot::MeasureTarget { angles: true, .. } => &[K::Angle],
-            Slot::MeasureTarget { angles: false, .. } => &[K::Length, K::Distance],
+            Slot::MeasureTarget { angles: false, .. } => {
+                &[K::Length, K::Distance, K::Offset, K::Projection]
+            }
             Slot::Keywords(keywords) => keywords,
             _ => &[],
         };
@@ -635,6 +635,9 @@ mod tests {
             ("left P ", &["of"]),
             ("left P of ", &["AB", "CD", "X", "Y"]),
             ("distance A B along ", &["AB", "CD", "X", "Y"]),
+            ("projection A B along ", &["AB", "CD", "X", "Y"]),
+            ("offset P ", &["from"]),
+            ("length AB = 2 * offset P from ", &["AB", "CD", "X", "Y"]),
             ("symmetric AB ", &["AB", "CD"]),
             ("symmetric A B ", &["about", "around"]),
             ("symmetric AB CD about X ", &["reversed"]),
@@ -699,7 +702,7 @@ mod tests {
                 "disabled on A ",
                 &["AC", "H", "Cap", "X", "Y", "AC.support", "Cap.support"],
             ),
-            ("on A supporting ", &["AC", "Cap", "X", "Y"]),
+            ("on A supporting ", &[]),
             ("on A H.", &[]),
             ("vertical AC ", &[]),
             ("collinear AC ", &["AC"]),

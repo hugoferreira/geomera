@@ -137,10 +137,10 @@ fn distinguishes_arc_branch_selection_from_local_dependence() {
     let selector = "        angle ArcGuide KeptArc at ArcStart = 0\n";
     let source = include_str!("../examples/trim-with-guides.geom")
         .replace(
-            "arc KeptArc = ArcStart -- ArcCut",
+            "arc KeptArc = ArcGuide from ArcStart to ArcCut",
             "arc KeptArc = ArcStart -- ArcCut around Center",
         )
-        .replace("        along KeptArc ArcGuide\n", selector);
+        .replace("    render\n", &format!("{selector}    render\n"));
     let selector_line = source
         .lines()
         .position(|line| line == selector.trim_end())

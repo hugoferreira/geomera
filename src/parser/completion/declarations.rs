@@ -47,6 +47,14 @@ const ARC: Form = Form {
     parts: &[Point(0), Connector, Point(0), Keyword(K::Around), Point(0)],
     syntax: "arc <name> = <start> -- <end> around <center>",
 };
+const LINE_GUIDE: Form = Form {
+    parts: &[Guide, Keyword(K::From), Point(0), Keyword(K::To), Point(0)],
+    syntax: "line <name> = <guide> from <start> to <end>",
+};
+const ARC_GUIDE: Form = Form {
+    parts: LINE_GUIDE.parts,
+    syntax: "arc <name> = <guide> from <start> to <end>",
+};
 const ELLIPSE: Form = Form {
     parts: &[Point(0), Keyword(K::Axes), Point(0), Point(0)],
     syntax: "ellipse <name> = <center> axes <major> <minor>",
@@ -179,8 +187,8 @@ impl DeclarationOperandSite<'_> {
 
     fn fixed_forms(&self, declarations: &Declarations<'_>) -> Suggestions {
         let forms: &[Form] = match self.declaration {
-            K::Line => &[LINE],
-            K::Arc => &[ARC],
+            K::Line => &[LINE, LINE_GUIDE],
+            K::Arc => &[ARC, ARC_GUIDE],
             K::Ellipse => &[ELLIPSE, ELLIPSE_TRIM],
             K::Parabola => &[PARABOLA],
             K::Hyperbola => &[HYPERBOLA],
@@ -228,10 +236,11 @@ impl DeclarationOperandSite<'_> {
                 Guide => entity_items(
                     declarations,
                     self.declaration,
-                    if self.declaration == K::Ellipse {
-                        Kind::Ellipse
-                    } else {
-                        Kind::Spline
+                    match self.declaration {
+                        K::Line => Kind::Line,
+                        K::Arc => Kind::Arc,
+                        K::Ellipse => Kind::Ellipse,
+                        _ => Kind::Spline,
                     },
                     |name, entity| {
                         name != self.name && entity.trim_guide && matches_prefix(name, self.prefix)
@@ -258,6 +267,14 @@ impl DeclarationOperandSite<'_> {
         }
         if index == 0 && self.prefix.is_empty() && self.after.is_empty() {
             match self.declaration {
+                K::Line => {
+                    syntax = "line <name> = <start> -- <end>\nline <name> = <guide> from <start> to <end>";
+                    active = &[1, 4];
+                }
+                K::Arc => {
+                    syntax = "arc <name> = <start> -- <end> around <center>\narc <name> = <guide> from <start> to <end>";
+                    active = &[1, 5];
+                }
                 K::Ellipse => {
                     syntax = "ellipse <name> = <center> axes <major> <minor>\nellipse <name> = <guide> from <start> to <end>";
                     active = &[1, 5];
@@ -458,6 +475,7 @@ mod tests {
     point A, B, C, P, Q
     construction point O
     line Edge = A -- B
+    arc Cap = A -- B around O
     circle Hole
     ellipse Bore = O axes A B
     ellipse Rim = Bore from P to Q
@@ -482,17 +500,27 @@ mod tests {
 
     #[test]
     fn line_and_arc_operands_only_offer_distinct_named_points() {
-        assert_eq!(labels("line AB ="), ["A", "B", "C", "O", "P", "Q"]);
+        assert_eq!(labels("line AB ="), ["A", "B", "C", "O", "P", "Q", "Edge"]);
+        assert_eq!(labels("line AB = Edge "), ["from"]);
+        assert_eq!(
+            labels("line AB = Edge from A to "),
+            ["B", "C", "O", "P", "Q"]
+        );
         assert_eq!(labels("construction line AB = A "), ["--", "---"]);
         assert_eq!(labels("line AB = A-"), ["--", "---"]);
         assert_eq!(labels("line AB = A ---"), ["B", "C", "O", "P", "Q"]);
         assert_eq!(labels("arc Cap = A -- B "), ["around"]);
         assert_eq!(labels("arc Cap = A -- B around"), ["C", "O", "P", "Q"]);
         assert_eq!(labels("arc Cap = A -- B around "), ["C", "O", "P", "Q"]);
+        assert_eq!(labels("arc Kept = Cap "), ["from"]);
+        assert_eq!(
+            labels("arc Kept = Cap from P to "),
+            ["A", "B", "C", "O", "Q"]
+        );
         assert!(labels("arc Cap = A -- A around ").is_empty());
         assert!(labels("arc Cap = Hole -- B around ").is_empty());
         for center in labels("arc Cap = A -- B around ") {
-            assert!(parse(&format!("{SOURCE}    arc Cap = A -- B around {center}")).is_ok());
+            assert!(parse(&format!("{SOURCE}    arc New = A -- B around {center}")).is_ok());
         }
         let row = "    arc Cap = Bee -- B around O";
         let start = row.find("Bee").unwrap();

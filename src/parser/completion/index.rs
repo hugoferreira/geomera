@@ -247,7 +247,8 @@ fn symbols(line: &str) -> Symbols {
                 ellipse_trim: declaration == K::Ellipse && second == Some(Word(K::From)),
                 trim_guide: matches!(
                     (declaration, first, second),
-                    (K::Ellipse, Some(_), Some(Word(K::Axes)))
+                    (K::Line | K::Arc, _, _)
+                        | (K::Ellipse, Some(_), Some(Word(K::Axes)))
                         | (K::Spline, Some(Word(K::Controls)), _)
                 ),
             };

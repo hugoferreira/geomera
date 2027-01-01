@@ -136,7 +136,7 @@ fn parse_sketch(
     let mut pending_arcs = Vec::new();
     let mut pending_curves = Vec::new();
     let mut pending_constraints = Vec::new();
-    let mut derived_point_references = Vec::new();
+    let mut declaration_references = Vec::new();
     let mut pending_dimensions = Vec::new();
     let mut pending_references = Vec::new();
     let mut pending_drafting = Vec::new();
@@ -285,7 +285,7 @@ fn parse_sketch(
                     let entity_name = syntax::Property::split(operand_name)
                         .map_or(operand_name, |(name, _)| name);
                     if let Some(span) = token_spans.get(index + usize::from(construction)) {
-                        derived_point_references.push((
+                        declaration_references.push((
                             entity_name,
                             SourceSpan {
                                 line: line - 1,
@@ -402,28 +402,97 @@ fn parse_sketch(
                 }
             }
             [
-                Word(K::Line),
+                Word(kind @ (K::Line | K::Arc)),
                 name,
                 Punct(S::Equal),
-                start,
-                operator @ (Punct(S::Line) | Punct(S::DashedLine)),
-                end,
+                definition @ ..,
             ] => {
-                declare(
-                    &mut entities,
-                    name.text(),
-                    Entity::Line(pending_lines.len()),
-                    line,
-                )?;
-                let endpoint_spans = source_map.as_deref_mut().map(|map| {
-                    let mut spans = declaration_spans();
-                    map.declare(
-                        SourceEntity::Line(pending_lines.len()),
-                        spans.next().expect("line name token"),
-                    );
-                    std::array::from_fn(|_| spans.next().expect("line endpoint token"))
-                });
-                pending_lines.push(PendingLine {
+                let is_arc = *kind == K::Arc;
+                let span = |index: usize| {
+                    token_spans
+                        .get(index + usize::from(construction))
+                        .map(|span| SourceSpan {
+                            line: line - 1,
+                            bytes: indent + span.start..indent + span.end,
+                        })
+                };
+                let (start, end, style, center, endpoint_indices) = match definition {
+                    [guide, Word(K::From), start, Word(K::To), end] => {
+                        if name.text() == guide.text() {
+                            return Err(syntax(
+                                line,
+                                "a path needs a different entity as its guide",
+                            ));
+                        }
+                        if pending_constraints.len() >= MAX_CONSTRAINTS {
+                            return Err(diagnostic(
+                                "sketch_limit",
+                                Some(line),
+                                "the guide relation exceeds the limit of 192 constraints",
+                            ));
+                        }
+                        let relation = if is_arc {
+                            vec![Word(K::Along), *name, *guide]
+                        } else {
+                            vec![Word(K::Collinear), *guide, *name]
+                        };
+                        pending_constraints.push((line, PendingConstraint::Statement(relation)));
+                        if let Some(span) = span(3) {
+                            declaration_references.push((guide.text(), span));
+                        }
+                        (start, end, LineStyle::Default, None, [5, 7])
+                    }
+                    [
+                        start,
+                        operator @ Punct(S::Line | S::DashedLine),
+                        end,
+                        suffix @ ..,
+                    ] => {
+                        let center = match suffix {
+                            [] => None,
+                            [Word(K::Around), center] if is_arc => Some(center.text()),
+                            _ if is_arc => {
+                                return Err(syntax(
+                                    line,
+                                    format!(
+                                        "expected 'around CENTER'; set the sweep with '{}.sweep' under constrain",
+                                        name.text()
+                                    ),
+                                ));
+                            }
+                            _ => return Err(syntax(line, "unexpected tokens after line endpoint")),
+                        };
+                        (start, end, stroke_style(*operator), center, [3, 5])
+                    }
+                    _ => {
+                        let kind = kind.spelling();
+                        return Err(syntax(
+                            line,
+                            format!(
+                                "expected '{kind} NAME = START -- END' or '{kind} NAME = GUIDE from START to END'"
+                            ),
+                        ));
+                    }
+                };
+                let entity = if is_arc {
+                    if sketch.circle_offset(sketch.circles.len()) + pending_arcs.len()
+                        >= MAX_PARAMETERS
+                    {
+                        return Err(diagnostic(
+                            "sketch_limit",
+                            Some(line),
+                            "at most 96 geometric parameters are supported",
+                        ));
+                    }
+                    Entity::Arc(pending_arcs.len())
+                } else {
+                    Entity::Line(pending_lines.len())
+                };
+                declare(&mut entities, name.text(), entity, line)?;
+                if let (Some(map), Some(span)) = (&mut source_map, span(1)) {
+                    map.declare(entity, span);
+                }
+                let chord = PendingLine {
                     line,
                     declaration: Declaration {
                         name: name.text().into(),
@@ -431,9 +500,20 @@ fn parse_sketch(
                     },
                     start: start.text(),
                     end: end.text(),
-                    style: stroke_style(*operator),
-                    endpoint_spans,
-                });
+                    style,
+                    endpoint_spans: span(endpoint_indices[0])
+                        .zip(span(endpoint_indices[1]))
+                        .map(|(start, end)| [start, end]),
+                };
+                if is_arc {
+                    pending_arcs.push(PendingArc {
+                        chord,
+                        center,
+                        center_span: center.and_then(|_| span(7)),
+                    });
+                } else {
+                    pending_lines.push(chord);
+                }
             }
             [
                 Word(K::Ellipse | K::Parabola | K::Hyperbola | K::Spline),
@@ -448,68 +528,6 @@ fn parse_sketch(
                     (line, indent),
                     construction,
                 )?;
-            }
-            [
-                Word(K::Arc),
-                name,
-                Punct(S::Equal),
-                start,
-                operator @ (Punct(S::Line) | Punct(S::DashedLine)),
-                end,
-                suffix @ ..,
-            ] => {
-                let center = match suffix {
-                    [] => None,
-                    [Word(K::Around), center] => Some(center.text()),
-                    _ => {
-                        return Err(syntax(
-                            line,
-                            format!(
-                                "expected 'around CENTER'; set the sweep with '{}.sweep' under constrain",
-                                name.text()
-                            ),
-                        ));
-                    }
-                };
-                if sketch.circle_offset(sketch.circles.len()) + pending_arcs.len() >= MAX_PARAMETERS
-                {
-                    return Err(diagnostic(
-                        "sketch_limit",
-                        Some(line),
-                        "at most 96 geometric parameters are supported",
-                    ));
-                }
-                declare(
-                    &mut entities,
-                    name.text(),
-                    Entity::Arc(pending_arcs.len()),
-                    line,
-                )?;
-                let mut spans = source_map.as_deref_mut().map(|map| {
-                    let mut spans = declaration_spans();
-                    map.declare(
-                        SourceEntity::Arc(pending_arcs.len()),
-                        spans.next().expect("arc name token"),
-                    );
-                    spans
-                });
-                pending_arcs.push(PendingArc {
-                    chord: PendingLine {
-                        line,
-                        declaration: Declaration {
-                            name: name.text().into(),
-                            construction,
-                        },
-                        start: start.text(),
-                        end: end.text(),
-                        style: stroke_style(*operator),
-                        endpoint_spans: spans.as_mut().map(|spans| {
-                            std::array::from_fn(|_| spans.next().expect("arc endpoint token"))
-                        }),
-                    },
-                    center,
-                    center_span: spans.and_then(|mut spans| spans.next()),
-                });
             }
             _ => {
                 return Err(syntax(
@@ -809,7 +827,7 @@ fn parse_sketch(
         sketch.drafting_annotations.push(annotation);
     }
     if let (Some(map), Some(lines)) = (source_map, source_lines) {
-        for (name, span) in derived_point_references {
+        for (name, span) in declaration_references {
             if let Some(&entity) = entities.get(name) {
                 map.reference(entity, span);
             }

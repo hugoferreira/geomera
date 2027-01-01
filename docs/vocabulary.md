@@ -43,6 +43,8 @@
 | Sketch axis | One of the two built-in axes through the origin, `X` for horizontal and `Y` for vertical. | [Sketch language](language.md#sketch-structure) |
 | Coincidence | A constraint that requires two point references to have the same position. Hard coincidence joins endpoint identities in profile detection. | [Sketch language](language.md#placement-and-connectivity) |
 | Incidence | A constraint that places a point reference on a path, a sketch axis, or a path's supporting geometry. | [Sketch language](language.md#placement-and-connectivity) |
+| Signed offset | The perpendicular distance from a directed line or sketch axis to a point reference, positive on the left. | [Dimensions and angles](language.md#dimensions-and-angles) |
+| Signed projection | The component of the displacement between two point references along a directed line or sketch axis. | [Dimensions and angles](language.md#dimensions-and-angles) |
 | Supporting line | The infinite line through a segment's endpoints. | [Sketch language](language.md#placement-and-connectivity) |
 | Supporting circle | The full circle containing a circular arc. | [Sketch language](language.md#placement-and-connectivity) |
 | Driving dimension | A prescribed value or expression that supplies the target of a dimensional constraint. | [ADR 0006](adr/0006-planar-sketch-constraint-coverage.md#constraint-modes-and-geomera-extensions) |

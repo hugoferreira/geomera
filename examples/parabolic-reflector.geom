@@ -8,7 +8,7 @@ sketch parabolic_reflector
     constrain
         V = origin
         F.x = 0
-        distance V F along Y >= 0.5
+        projection V F along Y >= 0.5
         Reflector.focal = 1
         P.x = -2
         Q.x = 2

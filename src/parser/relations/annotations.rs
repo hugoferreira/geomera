@@ -233,8 +233,21 @@ impl OperandReader<'_> {
         }
         let arity = match tokens {
             [Word(K::Length), _, ..] => 2,
-            [Word(K::Distance | K::Diameter), _, _, Word(K::Along), _, ..] => 5,
-            [Word(K::Distance | K::Diameter), _, _, Word(K::Along)] => {
+            [Word(K::Offset), _, Word(K::From), _, ..] => 4,
+            [
+                Word(K::Distance | K::Diameter | K::Projection),
+                _,
+                _,
+                Word(K::Along),
+                _,
+                ..,
+            ] => 5,
+            [
+                Word(K::Distance | K::Diameter | K::Projection),
+                _,
+                _,
+                Word(K::Along),
+            ] => {
                 return Err(self.error("expected a line or axis after 'along'"));
             }
             [Word(K::Distance | K::Diameter), _, _, ..] => 3,
@@ -280,6 +293,7 @@ impl OperandReader<'_> {
             Measure::Length(_)
             | Measure::Distance(_, _)
             | Measure::Projection(..)
+            | Measure::Offset(..)
             | Measure::EllipseAxis(..)
             | Measure::ConicSize(..) => {}
             Measure::Radius(_)

@@ -95,9 +95,11 @@ conics, and splines. See the [vocabulary](vocabulary.md) for these terms.
 | --- | --- |
 | `point A, B` | Declare two points with initially unknown coordinates. |
 | `line AB = A -- B` | Declare a segment with two distinct point names. Reusing a point name connects segments in the topology. |
+| `line Edge = Guide from A to B` | Declare a segment between points on the supporting line of a guide. |
 | `line AB = A --- B` | Declare a segment with a dashed line style. It participates in constraints and profiles like `--`. |
 | `circle H` | Declare a circle with unknown center and radius. Lists such as `circle H, J` also work. |
 | `arc Cap = A -- B around O` | Declare a circular arc with distinct named start, end, and center points. |
+| `arc Cap = Guide from A to B` | Declare a circular arc along a bounded arc guide. |
 | `arc Cap = A -- B` | Declare a circular arc whose center comes from an `along` or `continue` constraint. |
 | `construction line Diagonal = A -- C` | Mark the line as construction geometry. The prefix also works with points, circles, and arcs. |
 
@@ -127,6 +129,34 @@ sketch rounded_corner
 Change the sweep to `-90` to turn the other way. The
 [rounded slot](../examples/rounded-slot.geom) uses two arcs and two lines to
 close a profile.
+
+### Lines and arcs from guides
+
+A guided declaration creates a new path between named points. The guide can
+be declared later in the sketch. Mark it as construction geometry when only
+the new path should appear in the profile.
+
+```geomera
+sketch guide_spans
+    point A, B, P, Q, R
+    construction line Guide = A -- B
+    line Trimmed = Guide from P to Q
+    line Extended = Guide from Q to R
+    constrain
+        Guide = (0, 0) -- (10, 0)
+        P.x = 2
+        Q.x = 7
+        R.x = 18
+```
+
+`Trimmed` runs from x = 2 to x = 7. `Extended` runs from x = 7 to
+x = 18, past the guide's end. Each endpoint lies on the supporting line.
+The order after `from` and `to` sets the new line's direction.
+
+`arc Kept = ArcGuide from P to Q` takes its center and radius from the
+guide and follows its direction between the two points on the bounded
+arc. It is equivalent to `arc Kept = P -- Q` with `along Kept ArcGuide`.
+Use `continue` to extend an arc beyond the guide's end.
 
 ### Ellipses
 
@@ -299,14 +329,16 @@ With one direction, the first direction is the sketch's positive X axis.
 
 Read `length Edge` as the length along an entity. Properties such as
 `Corner.radius` and `Corner.sweep` refer to a single entity. `distance A B`
-measures unsigned point-to-point distance. `distance P Edge` measures
-signed perpendicular offset, with the left side of `Edge` positive.
+measures unsigned point-to-point distance. `offset P from Edge` measures
+signed perpendicular distance, with the left side of `Edge` positive.
+`projection A B along Edge` measures the signed component from `A` to
+`B` along the direction of `Edge`. Both signed forms also accept `X` or `Y`.
 
 | Entry | Effect |
 | --- | --- |
 | `distance A B = 10` or `distance A = 10` | Set a point-to-point or point-to-origin distance. A zero target matches both coordinates. Use point equality to join topology. |
-| `distance P AB = -5` | Set signed perpendicular distance from the supporting line of `AB` to `P`. The left side of the directed line is positive. |
-| `distance A B along X = -5` | Set the signed projection of `B - A`. Use `Y` or a named line for other directions. |
+| `offset P from AB = -5` | Set signed perpendicular distance from the supporting line of `AB` to `P`. The left side of the directed line is positive. |
+| `projection A B along X = -5` | Set the signed projection of `B - A`. Use `Y` or a named line for other directions. |
 | `length AB = length CD` | Set two lengths equal. The same comparison works for distances, radii, and diameters. |
 | `length AB = 2*length CD+5` | Compare one measurement with a scaled or offset measurement. Spaces around `*`, `+`, and `-` are optional. The multiplier has no units. |
 | `H.radius = 5` or `H.radius = Cap.radius` | Set a radius or relate circle and arc radii. The `.diameter` property uses the same comparison form. |
@@ -315,13 +347,20 @@ signed perpendicular offset, with the left side of `Edge` positive.
 | `angle AB = 30` or `angle AB CD = -45` | Set the bearing or angle between directions. Use 0° for the same heading and 180° for opposite headings. |
 | `angle AB CD = angle EF GH` | Require two directed angles to agree. |
 
-A length comparison accepts a numeric multiplier and offset around one
-measurement. The offset uses sketch units. Scientific notation works in
-either numeric position, as in `length AB = 2e0*length CD-1e-3`.
+A length target has one of two forms.
+
+| Target | How it is evaluated |
+| --- | --- |
+| `(width + 2 mm) / 2` | A unit-checked expression evaluated before solving. Here `width` is declared with length units, as in `param width = 4 cm`. |
+| `scale * length CD + 5 mm` | One geometric measurement evaluated during solving, with an optional multiplier and offset. The multiplier is a single unitless number or parameter name. The offset is a length expression evaluated before solving. |
+
+For example, `length AB = 2e0 * length CD - 1e-3` uses scientific
+notation in both positions. A sum such as `length CD + length EF`
+requires two geometric measurements and is outside the target grammar.
 
 #### Bounds
 
-Use `>=` and `<=` on lengths, distances, projections, radii, diameters,
+Use `>=` and `<=` on lengths, distances, offsets, projections, radii, diameters,
 and gaps. Write both rows to give a measurement a range. Bounds accept
 unit-checked parameter expressions and the same measured comparisons as
 length equality. Meeting a bound leaves the local equality degrees of
@@ -398,6 +437,9 @@ For sketches written with the earlier angle convention, negate literal
 angles and sweeps to preserve their turns. Remove the old `clockwise`
 suffix from arc declarations and use a positive sweep to select that turn.
 
+Older sketches can still use `distance P Edge` for a signed offset and
+`distance A B along X` for a signed projection.
+
 ### Named reference measurements
 
 Declare a reference in the sketch body to read a value from the selected
@@ -416,6 +458,9 @@ square sketch units, and angles use clockwise degrees. For profile
 measurements, name a path on the outer boundary. Area subtracts holes,
 and perimeter includes their boundaries. The value is unavailable when
 that path belongs to no closed material profile in the selected solution.
+
+Named references also accept `reference clearance = offset P from Rail`
+and `reference reach = projection A B along X`.
 
 Use `dimension span below` in the render block to draw the reference span
 in parentheses. Named references never edit a driving target. Measurements
@@ -443,9 +488,10 @@ signed rules as clearance with a circle. Its normal or center-line witness
 must fall on the arc's sweep. `gap AB Cap.support = 3` uses the supporting
 circle directly. Clearance with a line uses the line's supporting direction.
 
-The older `supporting` qualifier is accepted where it has only one reading.
-Use `.support` to resolve a statement where `supporting` could also refer to
-a declared entity.
+To update a sketch that used the `supporting` qualifier, attach `.support`
+to each operand that should extend. For example, rewrite
+`on P supporting Rail` as `on P Rail.support` and
+`tangent supporting Rail Cap` as `tangent Rail.support Cap.support`.
 
 ### Refraction
 
@@ -545,10 +591,11 @@ that set automatically. Use `dimensions off` to hide the set temporarily.
 ```
 
 These rows apply to the [rounded slot](../examples/rounded-slot.geom).
-Linear annotations accept a line length, the distance between two point
-references, or a projected distance such as
-`dimension distance A B along X above`. A bare row uses automatic placement. Use `above`, `below`,
-`left`, or `right` to choose the side of the span in drawing coordinates.
+Linear annotations accept line lengths, point-to-point distances, signed
+offsets such as `dimension offset P from Rail left`, and projections such
+as `dimension projection A B along X above`. A bare row uses automatic
+placement. Use `above`, `below`, `left`, or `right` to choose the side
+of the span in drawing coordinates.
 With only a side, placement is automatic when that side is parallel to the
 span. Add a positive number after the side to fix the perpendicular offset
 in sketch units, as in `dimension length Top above 12`. A projected span

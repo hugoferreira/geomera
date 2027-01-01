@@ -20,21 +20,16 @@ impl ContactPath {
         }
     }
 
-    pub(super) fn pair(
-        self,
-        other: Self,
-        tangent: bool,
-        legacy_support: bool,
-    ) -> Option<ContactForm> {
+    pub(super) fn pair(self, other: Self, tangent: bool) -> Option<ContactForm> {
         use ContactForm as Form;
         use ContactPath::*;
         match (self, other) {
-            (Line, Line) if !tangent && !legacy_support => Some(Form::Lines),
+            (Line, Line) if !tangent => Some(Form::Lines),
             (Line, Arc) | (Arc, Line) => Some(Form::Side),
-            (Line, Circle) | (Circle, Line) if tangent || !legacy_support => Some(Form::Side),
-            (Circle, Circle) if !legacy_support => Some(Form::Branch),
+            (Line, Circle) | (Circle, Line) => Some(Form::Side),
+            (Circle, Circle) => Some(Form::Branch),
             (Arc | Circle, Arc) | (Arc, Circle) => Some(Form::Branch),
-            (Curve, _) | (_, Curve) if tangent && !legacy_support => Some(Form::CurveAt),
+            (Curve, _) | (_, Curve) if tangent => Some(Form::CurveAt),
             _ => None,
         }
     }

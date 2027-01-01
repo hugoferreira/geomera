@@ -441,3 +441,28 @@ fn aligned_section_diameters_reuse_reversed_distance_targets() {
     assert!(render_svg(&geometry).contains(">Ø8 mm</text>"));
     assert!(parse(&source.replace("distance A B = 8", "diameter A B = 8")).is_err());
 }
+
+#[test]
+fn signed_measurement_forms_share_constraints_references_and_dimensions() {
+    let source = "sketch signed_dimensions
+    point A, B, P
+    line Rail = A -- B
+    reference clearance = offset P from Rail
+    reference reach = projection A P along X
+    constrain
+        Rail = (0, 0) -- (10, 0)
+        offset P from Rail = -5
+        projection A P along X = 2 * offset P from Rail + 14
+    render
+        dimension offset P from Rail left
+        dimension projection A P along X below";
+    let geometry = solved(source);
+    assert!((geometry.reference_measurements[0].value.unwrap() + 5.0).abs() < 1e-6);
+    assert!((geometry.reference_measurements[1].value.unwrap() - 4.0).abs() < 1e-6);
+    let drawings = dimension_drawings(&geometry, 0.4, |_| (4.0, 0.4));
+    let labels: Vec<_> = drawings
+        .iter()
+        .map(|drawing| drawing.label.as_str())
+        .collect();
+    assert_eq!(labels, ["-5 mm", "4 mm"]);
+}
