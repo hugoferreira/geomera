@@ -175,28 +175,26 @@ fn signed_sweep_radius_and_midpoint_infer_a_major_arc() {
     close(geometry.points[3].position.y, -8.0_f64.sqrt());
 }
 
-#[test]
-fn unconstrained_direction_can_offer_both_arc_sweeps() {
-    let source = "sketch two_sweeps
-  point A, B, O
-  arc Cap = A -- B around O
-  constrain
-    Cap = (4, 0) -- (0, 4) around (0, 0)";
-    let report = solve_source(source);
-    assert_eq!(report.status, SolveStatus::Solved, "{report:?}");
-    let sweeps: Vec<_> = report
-        .geometry
-        .iter()
-        .chain(&report.alternatives)
-        .map(|geometry| geometry.arcs[0].sweep)
-        .collect();
-    assert_eq!(sweeps.len(), 2);
-    assert!(sweeps.iter().any(|sweep| (sweep - FRAC_PI_2).abs() < 1e-6));
-    assert!(
-        sweeps
-            .iter()
-            .any(|sweep| (sweep + 3.0 * FRAC_PI_2).abs() < 1e-6)
+#[rstest]
+#[case("A -- B", FRAC_PI_2)]
+#[case("B -- A", 3.0 * FRAC_PI_2)]
+fn default_arc_travels_counterclockwise_in_endpoint_order(
+    #[case] endpoints: &str,
+    #[case] sweep: f64,
+) {
+    let source = format!(
+        "sketch directed_arc
+    point A, B, O
+    arc Cap = {endpoints} around O
+    constrain
+        A = (4, 0)
+        B = (0, 4)
+        O = origin"
     );
+    let report = solve_source(&source);
+    assert_eq!(report.status, SolveStatus::Solved, "{report:?}");
+    assert!(report.alternatives.is_empty());
+    close(report.geometry.unwrap().arcs[0].sweep, sweep);
     let legacy = source.replace("around O", "around O clockwise");
     assert!(parse(&legacy).unwrap_err().message.contains("Cap.sweep"));
 }
@@ -605,9 +603,21 @@ fn bounds_excluding_all_valid_sweeps_are_inconsistent(#[case] bounds: &str) {
 }
 
 #[rstest]
-#[case("(-2, 0)", true)]
-#[case("(0, -2)", false)]
-fn guided_arc_uses_the_bounded_sweep(#[case] end: &str, #[case] feasible: bool) {
+#[case("(2, 0)", "(0, 2)", "", "", Some(FRAC_PI_2))]
+#[case("(0, 2)", "(0, -2)", "", "", Some(PI))]
+#[case("(0, -2)", "(2, 0)", "", "", Some(FRAC_PI_2))]
+#[case("(0, 2)", "(2, 0)", "", "", Some(3.0 * FRAC_PI_2))]
+#[case("(2, 0)", "(0, 2)", "Guide.sweep = 180", "", Some(-3.0 * FRAC_PI_2))]
+#[case("(2, 0)", "(0, 2)", "", "along Slice Guide", Some(FRAC_PI_2))]
+#[case("(0, 2)", "(0, -2)", "", "along Slice Guide", None)]
+#[case("(2, 0)", "(0, 3)", "", "", None)]
+fn guided_arc_follows_the_supporting_circle_unless_bounded_by_along(
+    #[case] start: &str,
+    #[case] end: &str,
+    #[case] direction: &str,
+    #[case] bound: &str,
+    #[case] sweep: Option<f64>,
+) {
     let source = format!(
         "sketch slice
     point A, B, O, P, Q
@@ -615,10 +625,40 @@ fn guided_arc_uses_the_bounded_sweep(#[case] end: &str, #[case] feasible: bool) 
     construction arc Guide = A -- B around O
     constrain
         Guide = (2, 0) -- (-2, 0) around (0, 0)
-        Guide.sweep = -180
-        P = (0, 2)
-        Q = {end}"
+        P = {start}
+        Q = {end}
+        {direction}
+        {bound}"
     );
-    let report = solve_source(&source);
-    assert_eq!(report.status.is_feasible(), feasible, "{report:?}");
+    let (sketch, map) = geomera::parse_with_source_map(&source).unwrap();
+    assert_eq!(map.constraints()[0].kind, geomera::ConstraintKind::ArcFrom);
+    let report = solve(&sketch);
+    if let Some(sweep) = sweep {
+        assert_eq!(report.status, SolveStatus::Solved, "{report:?}");
+        assert!(report.alternatives.is_empty());
+        let geometry = report.geometry.unwrap();
+        close(geometry.arcs[0].sweep, sweep);
+        assert_eq!(geometry.arcs[0].center, geometry.arcs[1].center);
+    } else {
+        assert!(report.geometry.is_none(), "{report:?}");
+    }
+}
+
+#[test]
+fn guided_arc_chain_extends_in_the_direction_of_its_original_guide() {
+    let geometry = feasible(
+        "sketch guide_chain
+    point A, B, O, P, Q
+    arc Extended = Trim from A to Q
+    construction arc Trim = Guide from A to P
+    construction arc Guide = A -- B around O
+    constrain
+        Guide = (10, 0) -- (0, 10) around (0, 0)
+        P = (6, 8)
+        Q = (-10, 0)",
+    );
+    close(geometry.arcs[0].sweep, PI);
+    close(geometry.arcs[1].sweep, 8.0_f64.atan2(6.0));
+    close(geometry.arcs[2].sweep, FRAC_PI_2);
+    assert!(geometry.arcs.iter().all(|arc| arc.center == 2));
 }

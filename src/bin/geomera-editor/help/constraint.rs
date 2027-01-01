@@ -44,6 +44,11 @@ fn content(kind: Kind) -> Content {
             "along <line> <line-guide>\nalong <arc> <arc-guide>",
             "along CD AB",
         ),
+        Kind::ArcFrom => (
+            "Draw from the start point to the end point on the guide’s supporting circle, following its sweep direction.",
+            "arc <name> = <arc-guide> from <start> to <end>",
+            "arc Extended = Cap from P to Q",
+        ),
         Kind::ArcOrder => (
             "Place the first point strictly before the second as you travel from the start to the end of the bounded arc.",
             "before <point-ref> <point-ref> on <arc>",
@@ -199,7 +204,7 @@ mod tests {
 ";
         for &kind in Kind::ALL {
             let example = content(kind).example;
-            let source = if kind == Kind::Extended {
+            let source = if matches!(kind, Kind::Extended | Kind::ArcFrom) {
                 format!("{sketch}    {}\n", example)
             } else {
                 let rows: String = example

@@ -15,12 +15,12 @@ sketch slotted_flange
     constrain
         Base = (0, 0) -- (62, 0)
         Top = (62, 42) -- (0, 42)
-        Right.sweep = -180
-        Left.sweep = -180
+        R = midpoint(B, C)
+        L = midpoint(D, A)
         SlotBase = (26, 16) -- (36, 16)
         SlotTop = (36, 26) -- (26, 26)
-        SlotRight.sweep = -180
-        SlotLeft.sweep = -180
+        V = midpoint(F, G)
+        U = midpoint(H, E)
         MountL.center = (8, 21)
         MountR.center = (54, 21)
         MountL.diameter = 12

@@ -124,8 +124,13 @@ fn a_zero_projection_displays_unsigned_zero() {
     assert_eq!(drawings[0].label, "0 mm");
 }
 
-#[test]
-fn contact_annotations_respect_the_selected_arc_branch_and_explicit_support() {
+#[rstest]
+#[case("", false)]
+#[case("        Cap.sweep = 270\n", true)]
+fn contact_annotations_respect_the_selected_arc_direction_and_explicit_support(
+    #[case] sweep: &str,
+    #[case] clockwise: bool,
+) {
     let source = "sketch contact
     point A, B, O, L, R, P
     arc Cap = A -- B around O
@@ -135,35 +140,35 @@ fn contact_annotations_respect_the_selected_arc_branch_and_explicit_support() {
         Edge = (-5, 0) -- (5, 0)
         P = (-4, 0)
 ";
-    let baseline = solve_source(source);
+    let source = format!("{source}{sweep}");
+    let baseline = solve_source(&source);
     let source = format!(
         "{source}    render\n        dimension angle Edge Cap at P\n        dimension angle Edge Cap.support at P"
     );
     let result = solve_source(&source);
     assert_eq!(result.degrees_of_freedom, baseline.degrees_of_freedom);
-    assert_eq!(result.alternatives.len(), 1);
-    assert_eq!(result.alternatives.len(), baseline.alternatives.len());
-    for geometry in result.geometry.iter().chain(&result.alternatives) {
-        let clockwise = geometry.arcs[0].sweep < 0.0;
-        let bounds = Bounds {
-            min: Position { x: -30.0, y: -30.0 },
-            max: Position { x: 30.0, y: 30.0 },
-        };
-        let (drawings, hidden) = preview_dimension_drawings(
-            geometry,
-            0.25,
-            DimensionViewport {
-                canvas: bounds,
-                labels: bounds,
-            },
-            |_| (1.2, 0.25),
-        );
-        assert_eq!(hidden, 0);
-        assert_eq!(drawings.len(), if clockwise { 2 } else { 1 });
-        for drawing in drawings {
-            assert_eq!(drawing.label, if clockwise { "-90°" } else { "90°" });
-            assert_eq!(drawing.arc.unwrap().center, Position { x: -4.0, y: 0.0 });
-        }
+    assert!(result.alternatives.is_empty());
+    assert!(baseline.alternatives.is_empty());
+    let geometry = result.geometry.as_ref().unwrap();
+    assert_eq!(geometry.arcs[0].sweep < 0.0, clockwise);
+    let bounds = Bounds {
+        min: Position { x: -30.0, y: -30.0 },
+        max: Position { x: 30.0, y: 30.0 },
+    };
+    let (drawings, hidden) = preview_dimension_drawings(
+        geometry,
+        0.25,
+        DimensionViewport {
+            canvas: bounds,
+            labels: bounds,
+        },
+        |_| (1.2, 0.25),
+    );
+    assert_eq!(hidden, 0);
+    assert_eq!(drawings.len(), if clockwise { 2 } else { 1 });
+    for drawing in drawings {
+        assert_eq!(drawing.label, if clockwise { "-90°" } else { "90°" });
+        assert_eq!(drawing.arc.unwrap().center, Position { x: -4.0, y: 0.0 });
     }
 }
 

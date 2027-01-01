@@ -4,7 +4,7 @@ sketch rounded_slot
     construction point L, R
     line Top = A -- B
     line Bottom = C -- D
-    arc Right = B -- C around R
+    arc Right = C -- B around R
     arc Left = A -- D around L
     constrain
         A = origin
@@ -14,8 +14,7 @@ sketch rounded_slot
         angle Bottom = 180
         length Bottom = length Top
         L = midpoint(A, D)
-        Right.sweep = 180
-        Left.sweep = -180
+        R = midpoint(B, C)
         tangent Top Right right at B
     render
         dimensions on

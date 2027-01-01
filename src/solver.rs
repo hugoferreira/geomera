@@ -6,6 +6,7 @@ use std::borrow::Cow;
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
+mod arc_direction;
 mod drag;
 mod driven;
 mod incremental;
@@ -107,14 +108,25 @@ struct Edge<'a> {
 impl<'a> Graph<'a> {
     fn new(sketch: &'a Sketch, vertices: &'a [usize]) -> Self {
         let scale = Self::normalization_scale(sketch, vertices);
-        let intrinsic = sketch.arcs.iter().enumerate().map(|(index, arc)| {
-            Cow::Owned(Constraint {
-                line: arc.source_line,
-                soft: false,
-                disabled: false,
-                relation: Relation::Planar(Planar::CircularArc(index)),
-            })
-        });
+        let directions = arc_direction::directions(sketch);
+        let intrinsic =
+            sketch
+                .arcs
+                .iter()
+                .zip(directions)
+                .enumerate()
+                .map(|(index, (arc, direction))| {
+                    Cow::Owned(Constraint {
+                        line: arc.source_line,
+                        soft: false,
+                        disabled: false,
+                        relation: Relation::Planar(Planar::CircularArc {
+                            index,
+                            default_counterclockwise: direction.default_counterclockwise,
+                            seed_clockwise: direction.seed_clockwise,
+                        }),
+                    })
+                });
         let intrinsic_curves = sketch.curves.iter().enumerate().map(|(index, curve)| {
             Cow::Owned(Constraint {
                 line: curve.source_line,
@@ -696,10 +708,24 @@ fn seed(graph: &Graph<'_>, attempt: usize) -> Vec<f64> {
             x[sketch.circle_offset(circle) + 2] = radius / graph.scale;
         }
     }
+    let clockwise: Vec<_> = graph
+        .edges
+        .iter()
+        .filter_map(|edge| {
+            if let Relation::Planar(Planar::CircularArc { seed_clockwise, .. }) =
+                edge.constraint.relation
+            {
+                Some(seed_clockwise)
+            } else {
+                None
+            }
+        })
+        .collect();
     let mut targets = vec![None; sketch.arcs.len()];
     for constraint in sketch.active_constraints() {
         if let Relation::Planar(Planar::Sweep(index, degrees)) = constraint.relation
-            && (!constraint.soft || (attempt > 0 && targets[index].is_none()))
+            && (!constraint.soft
+                || (attempt > 0 && targets[index].is_none() && clockwise[index] == (degrees < 0.0)))
         {
             targets[index] = Some(degrees.to_radians());
         }
@@ -714,8 +740,11 @@ fn seed(graph: &Graph<'_>, attempt: usize) -> Vec<f64> {
         } else {
             initial
         };
-        let clockwise = attempt & (1 << (index % 3)) != 0;
-        let sweep = targets[index].unwrap_or(if clockwise { initial - TAU } else { initial });
+        let sweep = targets[index].unwrap_or(if clockwise[index] {
+            initial - TAU
+        } else {
+            initial
+        });
         let fixed = |point: usize| locked[graph.point_vertices[point]];
         if targets[index].is_some() && fixed(arc.center) {
             let update = match (fixed(arc.start), fixed(arc.end)) {

@@ -132,6 +132,16 @@ fn example(sketch: &Sketch, kind: Kind, stage: Stage) {
             sketch.label((23.0, 42.0), "AB", Align2::CENTER_TOP);
             sketch.label((d.0 + 5.0, d.1 + 3.0), "CD", Align2::LEFT_TOP);
         }
+        Kind::ArcFrom => {
+            let center = (60.0, 47.0);
+            let radius = 33.0;
+            let start = 0.0;
+            let end = stage.pick(0.9, PI);
+            sketch.arc(center, radius, start, FRAC_PI_2);
+            sketch.arc(center, radius, start, end);
+            sketch.point(arc_point(center, radius, start), "P", Below);
+            sketch.point(arc_point(center, radius, end), "Q", Below);
+        }
         Kind::ArcOrder => {
             let center = (60.0, 40.0);
             sketch.arc(center, 35.0, PI, -PI);

@@ -53,6 +53,10 @@ struct PendingArc<'a> {
 
 enum PendingConstraint<'a> {
     Statement(Vec<Token<'a>>),
+    ArcFrom {
+        part: &'a str,
+        guide: &'a str,
+    },
     Extended {
         hit: &'a str,
         guide: &'a str,
@@ -431,12 +435,15 @@ fn parse_sketch(
                                 "the guide relation exceeds the limit of 192 constraints",
                             ));
                         }
-                        let relation = if is_arc {
-                            vec![Word(K::Along), *name, *guide]
+                        let pending = if is_arc {
+                            PendingConstraint::ArcFrom {
+                                part: name.text(),
+                                guide: guide.text(),
+                            }
                         } else {
-                            vec![Word(K::Collinear), *guide, *name]
+                            PendingConstraint::Statement(vec![Word(K::Collinear), *guide, *name])
                         };
-                        pending_constraints.push((line, PendingConstraint::Statement(relation)));
+                        pending_constraints.push((line, pending));
                         if let Some(span) = span(3) {
                             declaration_references.push((guide.text(), span));
                         }
@@ -631,6 +638,12 @@ fn parse_sketch(
                 };
                 (disabled, soft, reader.relation(tokens)?, Vec::new())
             }
+            PendingConstraint::ArcFrom { part, guide } => (
+                false,
+                false,
+                Relation::Planar(reader.arc_from(part, guide)?),
+                Vec::new(),
+            ),
             PendingConstraint::Extended { hit, guide, target } => (
                 false,
                 false,
@@ -880,36 +893,45 @@ fn resolve_arc_centers(
                     format!("'{}' is a hard constraint", Word(*operation).text()),
                 ));
             }
-            if let PendingConstraint::Statement(tokens) = pending
-                && let [Word(operation @ (K::Along | K::Continue)), operands @ ..] =
-                    tokens.as_slice()
-                && !matches!(operands.first(), Some(Punct(S::Equal)))
-            {
-                let reader = OperandReader {
-                    entities,
-                    parameters: &parameters,
-                    sketch,
-                    line: *line,
-                };
-                let (part, guide) = match reader.guided(*operation, operands)? {
-                    Planar::ArcAlong(part, guide) | Planar::ArcContinue(part, guide) => {
-                        (part, guide)
+            let reader = OperandReader {
+                entities,
+                parameters: &parameters,
+                sketch,
+                line: *line,
+            };
+            let relation = match pending {
+                PendingConstraint::ArcFrom { part, guide } => reader.arc_from(part, guide)?,
+                PendingConstraint::Statement(tokens) => {
+                    let [Word(operation @ (K::Along | K::Continue)), operands @ ..] =
+                        tokens.as_slice()
+                    else {
+                        continue;
+                    };
+                    if matches!(operands.first(), Some(Punct(S::Equal))) {
+                        continue;
                     }
-                    _ => continue,
-                };
-                if centers[part].is_none()
-                    && guides[part]
-                        .replace(guide)
-                        .is_some_and(|previous| previous != guide)
-                {
-                    return Err(syntax(
-                        *line,
-                        format!(
-                            "arc '{}' has multiple guides; give its center with 'around CENTER'",
-                            arcs[part].chord.declaration.name,
-                        ),
-                    ));
+                    reader.guided(*operation, operands)?
                 }
+                _ => continue,
+            };
+            let (part, guide) = match relation {
+                Planar::ArcFrom(part, guide)
+                | Planar::ArcAlong(part, guide)
+                | Planar::ArcContinue(part, guide) => (part, guide),
+                _ => continue,
+            };
+            if centers[part].is_none()
+                && guides[part]
+                    .replace(guide)
+                    .is_some_and(|previous| previous != guide)
+            {
+                return Err(syntax(
+                    *line,
+                    format!(
+                        "arc '{}' has multiple guides; give its center with 'around CENTER'",
+                        arcs[part].chord.declaration.name,
+                    ),
+                ));
             }
         }
         for index in 0..arcs.len() {

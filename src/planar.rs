@@ -376,7 +376,11 @@ pub(super) enum Planar {
     Coincident(PointRef, PointRef),
     Midpoint(PointRef, PointRef, PointRef),
     ArcMidpoint(PointRef, usize),
-    CircularArc(usize),
+    CircularArc {
+        index: usize,
+        default_counterclockwise: bool,
+        seed_clockwise: bool,
+    },
     IntrinsicCurve(usize),
     CurveSweep(usize, f64),
     EllipseFocus(PointRef, usize, bool),
@@ -389,6 +393,7 @@ pub(super) enum Planar {
     ArcBefore(PointRef, PointRef, usize),
     LineAlong(usize, usize),
     ArcAlong(usize, usize),
+    ArcFrom(usize, usize),
     LineContinue(usize, usize),
     ArcContinue(usize, usize),
     Extended {
@@ -538,7 +543,14 @@ impl Planar {
                 let (first, last) = state.endpoints(guide);
                 end.minus(start).dot(last.minus(first)) > 0.0
             }
-            Self::ArcContinue(part, guide) => state.sweep(part) * state.sweep(guide) > 0.0,
+            Self::CircularArc {
+                index,
+                default_counterclockwise: true,
+                ..
+            } => state.sweep(index) > 0.0,
+            Self::ArcFrom(part, guide)
+            | Self::ArcAlong(part, guide)
+            | Self::ArcContinue(part, guide) => state.sweep(part) * state.sweep(guide) > 0.0,
             Self::Extended { guide, target, .. } => state.extension_hit(guide, target).is_ok(),
             _ => true,
         }
@@ -639,13 +651,22 @@ impl Planar {
             Self::Coincident(a, b) => pair(point(*a).minus(point(*b))),
             Self::Midpoint(p, a, b) => pair(point(*p).minus(point(*a).midpoint(point(*b)))),
             Self::ArcMidpoint(p, index) => pair(point(*p).minus(state.arc(*index).midpoint())),
-            Self::CircularArc(index) => {
+            Self::CircularArc {
+                index,
+                default_counterclockwise,
+                ..
+            } => {
                 let arc = state.arc(*index);
                 let expected = arc.from.rotated(arc.sweep);
-                ResidualValues::from_slice(&[
+                let rows = Residuals::equalities(ResidualValues::from_slice(&[
                     arc.from.norm() - arc.to.norm(),
                     expected.angle_to(arc.to),
-                ])
+                ]));
+                return if *default_counterclockwise {
+                    rows.with_bounds([(-arc.sweep).max(0.0)])
+                } else {
+                    rows
+                };
             }
             Self::Sweep(index, degrees) => {
                 ResidualValues::from_slice(&[state.sweep(*index) - degrees.to_radians()])
@@ -719,15 +740,18 @@ impl Planar {
                     (a_phase - b_phase + 1e-8).max(0.0),
                 ]);
             }
-            Self::ArcAlong(part, guide) => {
+            Self::ArcFrom(part, guide) | Self::ArcAlong(part, guide) => {
                 let part = state.arc(*part);
                 let guide = state.arc(*guide);
                 let mut rows = pair(part.center.minus(guide.center));
                 rows.push(part.radius() - guide.radius());
-                let direction = guide.sweep.signum();
+                let travel = part.sweep * guide.sweep.signum();
+                let rows = Residuals::equalities(rows);
+                if matches!(self, Self::ArcFrom(..)) {
+                    return rows.with_bounds([(-travel).max(0.0)]);
+                }
                 let start = guide.phase(part.from);
-                let travel = part.sweep * direction;
-                return Residuals::equalities(rows).with_bounds([
+                return rows.with_bounds([
                     (-start).max(0.0),
                     (-travel).max(0.0),
                     (start + travel - guide.sweep.abs()).max(0.0),
