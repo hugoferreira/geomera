@@ -94,6 +94,10 @@ impl OperandReader<'_> {
         }
     }
 
+    pub(super) fn arc_from(&self, part: &str, guide: &str) -> Result<Planar, Diagnostic> {
+        Ok(Planar::ArcFrom(self.arc(part)?, self.arc(guide)?))
+    }
+
     pub(super) fn guided(
         &self,
         operation: K,

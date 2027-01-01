@@ -17,9 +17,11 @@ a normalized residual of `1e-9`. Parallel and perpendicular residuals use
 normalized directions. Zero-length lines and zero-radius circles are rejected.
 An arc adds a sweep parameter and intrinsic hard equalities for the radius
 at both endpoints and the turn between them. Its three points must occupy
-distinct positions. Search seeds include both sweep directions when the source
-leaves the direction open. Bounded arc incidence and contact also check that
-the relevant direction falls within the chosen sweep.
+distinct positions. Circular arcs follow the right-hand rule by default.
+A hard sweep or sign-selecting sweep bound can select clockwise travel.
+Guide and symmetry relations transfer direction to related arcs. The solver
+seeds each arc in its selected direction. Bounded arc incidence and contact
+also check that the relevant point falls within the sweep.
 
 For soft constraints, the solver tries progressively smaller preference weights,
 then repairs the candidate against hard constraints. It ranks feasible candidates

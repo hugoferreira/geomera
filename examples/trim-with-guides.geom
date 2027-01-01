@@ -21,7 +21,7 @@ sketch trim_with_guides
 
         ArcStart = (72, 0)
         Center = (56, 0)
-        ArcGuide.sweep = -180
+        ArcEnd = (40, 0)
         ArcCutter = (48, -21) -- (48, 21)
 
     render

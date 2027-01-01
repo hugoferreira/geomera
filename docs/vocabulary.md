@@ -14,7 +14,7 @@
 | Property | A dot suffix that identifies a feature, coordinate, or measurement, such as `.center`, `.x`, or `.radius`. | `SourceProperty` in [the library](../src/lib.rs) |
 | Line | The finite segment between two named points. | [Sketch language](language.md#entities) |
 | Curve | A curved path, such as a circle, arc, conic, or spline. The typed IR stores conics and splines in its `curves` collection. | [Curve geometry](../src/curve_geometry.rs) |
-| Circular arc | A bounded portion of a circle between named endpoints, with a named center and a chosen direction. | [Sketch language](language.md#entities) |
+| Circular arc | A bounded portion of a circle between named endpoints, with a named center and counterclockwise travel by default. | [Sketch language](language.md#entities) |
 | Sweep | An arc's signed angle from start to end about its center. In source, a positive value turns clockwise. | [Sketch language](language.md#dimensions-and-angles) |
 | Chord | The straight segment between an arc's endpoints. | [Sketch language](language.md#dimensions-and-angles) |
 | Line style | The presentation of a line or arc stroke, independent of its constraint, profile, and construction behavior. | `LineStyle` in [the library](../src/lib.rs) |

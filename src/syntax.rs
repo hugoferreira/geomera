@@ -179,7 +179,7 @@ impl Keyword {
             ),
             Self::Arc => (
                 "arc Cap = A -- B around O",
-                "Declare a circular arc with two endpoints and a center.",
+                "Declare a circular arc that travels counterclockwise from its first point to its second by default.",
             ),
             Self::Ellipse | Self::Axes => (
                 "ellipse Bore = O axes A B",
@@ -817,7 +817,7 @@ pub fn source_keyword_help(line: &str, byte: usize) -> Option<SourceKeywordHelp>
             {
                 (
                     "arc Kept = Guide from P to Q",
-                    "Keep the bounded portion of the guide arc from P to Q, in the guide's direction.",
+                    "Follow the guide’s circle and sweep direction from P to Q. Either endpoint can lie past the guide.",
                 )
             }
             (Some(Token::Word(Keyword::Cutline)), Keyword::Left | Keyword::Right) => (

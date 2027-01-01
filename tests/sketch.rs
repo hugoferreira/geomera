@@ -133,7 +133,7 @@ fn reports_redundant_constraints_and_source_locations() {
 }
 
 #[test]
-fn distinguishes_arc_branch_selection_from_local_dependence() {
+fn same_direction_contact_is_locally_dependent_under_the_arc_default() {
     let selector = "        angle ArcGuide KeptArc at ArcStart = 0\n";
     let source = include_str!("../examples/trim-with-guides.geom")
         .replace(
@@ -161,7 +161,7 @@ fn distinguishes_arc_branch_selection_from_local_dependence() {
         report
             .diagnostics
             .iter()
-            .any(|item| { item.code == "branch_selection" && item.line == Some(selector_line) })
+            .any(|item| { item.code == "locally_dependent" && item.line == Some(selector_line) })
     );
     assert!(
         report
@@ -179,13 +179,13 @@ fn distinguishes_arc_branch_selection_from_local_dependence() {
     let shifted = preview.solve(parse(&format!("# comment\n{source}")).unwrap());
     assert!(
         shifted.diagnostics.iter().any(|item| {
-            item.code == "branch_selection" && item.line == Some(selector_line + 1)
+            item.code == "locally_dependent" && item.line == Some(selector_line + 1)
         })
     );
 
     let unrestricted = solve(&parse(&source.replace(selector, "")).unwrap());
     assert_eq!(unrestricted.degrees_of_freedom, report.degrees_of_freedom);
-    assert_eq!(unrestricted.alternatives.len(), 1);
+    assert!(unrestricted.alternatives.is_empty());
 
     let separately_fixed = solve(
         &parse(&source.replace(
@@ -225,7 +225,7 @@ fn recognizes_a_sweep_selector_with_coupled_geometry() {
 
     let unrestricted = solve(&parse(&source.replace(sweep, "")).unwrap());
     assert_eq!(unrestricted.degrees_of_freedom, Some(0));
-    assert_eq!(unrestricted.alternatives.len(), 1);
+    assert!(unrestricted.alternatives.is_empty());
 
     let pinned_midpoint = source.replace(
         "        W = midpoint(Cap)\n",

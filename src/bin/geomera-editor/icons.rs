@@ -333,7 +333,7 @@ impl Icon {
                     path(&[(19.0, 18.0), (5.0, 18.0), (15.0, 5.0)]);
                     path(&[(10.0, 12.0), (12.5, 14.0), (13.5, 18.0)]);
                 }
-                Kind::Along | Kind::Extended | Kind::Continue | Kind::ArcOrder => {
+                Kind::Along | Kind::ArcFrom | Kind::Extended | Kind::Continue | Kind::ArcOrder => {
                     path(&[(3.0, 12.0), (21.0, 12.0)]);
                     path(&[(17.0, 8.0), (21.0, 12.0), (17.0, 16.0)]);
                     dot(

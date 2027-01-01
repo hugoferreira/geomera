@@ -99,7 +99,7 @@ conics, and splines. See the [vocabulary](vocabulary.md) for these terms.
 | `line AB = A --- B` | Declare a segment with a dashed line style. It participates in constraints and profiles like `--`. |
 | `circle H` | Declare a circle with unknown center and radius. Lists such as `circle H, J` also work. |
 | `arc Cap = A -- B around O` | Declare a circular arc with distinct named start, end, and center points. |
-| `arc Cap = Guide from A to B` | Declare a circular arc along a bounded arc guide. |
+| `arc Cap = Guide from A to B` | Declare a circular arc on the guide’s supporting circle, following its sweep direction. |
 | `arc Cap = A -- B` | Declare a circular arc whose center comes from an `along` or `continue` constraint. |
 | `construction line Diagonal = A -- C` | Mark the line as construction geometry. The prefix also works with points, circles, and arcs. |
 
@@ -107,13 +107,15 @@ Use `construction` on any entity declaration to mark it as construction
 geometry. For example, `construction line Diagonal = A --- C` combines
 construction visibility with an explicit dashed line style.
 
-An arc runs from `A` to `B` about `O`. Both endpoints stay the same distance
-from the center and must have distinct positions. The constraints determine
-the sweep. Use `Cap.sweep = 90` to drive a clockwise quarter turn, or a circle
-for a full turn. As with a line, `---` gives the arc a dashed stroke.
+An arc follows the right-hand rule by default. Viewed from +Z, it runs
+counterclockwise from its start to its end about the center. Exchanging the
+endpoints selects the complementary counterclockwise arc. Both endpoints
+must lie at the same radius and have distinct positions. Use a circle for
+a full turn. As with a line, `---` gives the arc a dashed stroke.
 
-This sketch fixes the start and center and lets the radius and sweep determine
-the endpoint.
+Use the optional `.sweep` driving dimension when an angle should locate an
+endpoint. This sketch fixes the start and center. The quarter-turn places
+`B` at `(0, 10)`.
 
 ```geomera
 sketch rounded_corner
@@ -123,12 +125,14 @@ sketch rounded_corner
     constrain
         O = origin
         A = (10, 0)
-        Corner.sweep = 90
+        Corner.sweep = -90
 ```
 
-Change the sweep to `-90` to turn the other way. The
-[rounded slot](../examples/rounded-slot.geom) uses two arcs and two lines to
-close a profile.
+Circular sweep values use the source angle convention. Negative values
+turn counterclockwise. A hard positive sweep selects a clockwise turn
+and overrides the default. For example, `Corner.sweep = 90` places `B` at
+`(0, -10)`. The [rounded slot](../examples/rounded-slot.geom) uses endpoints
+and centers to define its arcs without sweep constraints.
 
 ### Lines and arcs from guides
 
@@ -153,10 +157,28 @@ sketch guide_spans
 x = 18, past the guide's end. Each endpoint lies on the supporting line.
 The order after `from` and `to` sets the new line's direction.
 
-`arc Kept = ArcGuide from P to Q` takes its center and radius from the
-guide and follows its direction between the two points on the bounded
-arc. It is equivalent to `arc Kept = P -- Q` with `along Kept ArcGuide`.
-Use `continue` to extend an arc beyond the guide's end.
+For arcs, the guide supplies the center, radius, and sweep direction.
+The endpoints can be anywhere on the supporting circle. In this sketch,
+`Guide` runs counterclockwise from `A` to `B`. The new arc starts at
+`A`, passes through `B`, and ends at `C`.
+
+```geomera
+sketch extension
+    point O, A, B, C
+    construction arc Guide = A -- B around O
+    arc Extended = Guide from A to C
+    constrain
+        O = origin
+        A = (10, 0)
+        B = (0, 10)
+        C = (-10, 0)
+```
+
+Set `C = (6, 8)` to trim the guide before `B`. Add
+`along Extended Guide` in `constrain` to require the entire arc to stay
+within the guide’s sweep. Use `continue` when a separate arc should start
+at the guide’s end. See [Extend an arc to a point](../examples/extend-arc-to-point.geom)
+for the full-span declaration.
 
 ### Ellipses
 
@@ -304,7 +326,6 @@ the same kind. The tail shares the guide's direction. For arcs it also shares
 the center and radius, and its sweep fits within the remaining portion of the
 circle. You can omit the tail's `around CENTER` when a single guide supplies
 the center.
-[Extend an arc to a point](../examples/extend-arc-to-point.geom) ·
 [Extend an arc to a path](../examples/extend-arc-to-path.geom)
 
 Use `along KeptLine LineGuide` or `along KeptArc ArcGuide` to keep a path
@@ -312,7 +333,9 @@ on a contiguous portion of a bounded guide of the same kind. The start and
 end must lie on the guide in its direction of travel. The guide's endpoints
 are included, so the kept path can also span the entire guide.
 
-Arcs related by `along` share a center and radius. An arc with an omitted center takes
+Add `along` to an arc declared with `from … to …` when its endpoints
+must stay inside the guide’s sweep. Arcs related by `along` share a center
+and radius. An arc with an omitted center takes
 the center from its single guide. Guide declarations and their constraints
 can appear later in the sketch, including through a chain of guides.
 Use `around Center` when specifying a center or applying multiple guides.
@@ -342,7 +365,7 @@ signed perpendicular distance, with the left side of `Edge` positive.
 | `length AB = length CD` | Set two lengths equal. The same comparison works for distances, radii, and diameters. |
 | `length AB = 2*length CD+5` | Compare one measurement with a scaled or offset measurement. Spaces around `*`, `+`, and `-` are optional. The multiplier has no units. |
 | `H.radius = 5` or `H.radius = Cap.radius` | Set a radius or relate circle and arc radii. The `.diameter` property uses the same comparison form. |
-| `Cap.sweep = 90` or `Cap.sweep = -90` | Drive a clockwise or counterclockwise quarter turn. The sign selects the direction and the magnitude must be strictly between 0 and 360 degrees. |
+| `Cap.sweep = -90` or `Cap.sweep = 90` | Drive a counterclockwise or clockwise quarter turn. The magnitude must be strictly between 0 and 360 degrees. |
 | `length Cap = 2 * length AB` | Compare the length along the curved arc with a segment or another arc. Use `distance Cap.start Cap.end` to measure the chord. |
 | `angle AB = 30` or `angle AB CD = -45` | Set the bearing or angle between directions. Use 0° for the same heading and 180° for opposite headings. |
 | `angle AB CD = angle EF GH` | Require two directed angles to agree. |
@@ -383,9 +406,10 @@ with clockwise positive and opposite headings reported as +180°. A contact
 angle bound still places the named point on both operands. For example,
 `angle Rail Ramp at Joint >= -45` limits the turn at the joint.
 
-Arc sweep bounds use signed clockwise degrees. For example,
-`Cap.sweep >= -300` and `Cap.sweep <= -240` select a counterclockwise
-major arc. Use `before P Q on Cap` to put both points on the bounded
+Arc sweep bounds use signed clockwise degrees. An explicit sign-selecting
+bound can override the default direction, as in `Cap.sweep >= 0` for
+clockwise travel. The range from `Cap.sweep >= -300` to
+`Cap.sweep <= -240` selects a counterclockwise major arc. Use `before P Q on Cap` to put both points on the bounded
 arc in that order from its start toward its end. Equal positions fail
 the order condition, even when the points have distinct names. The solver
 requires an angular separation of at least `1e-8` radians within tolerance.
@@ -436,6 +460,10 @@ coordinate slot, as in `A = (width, 0)`.
 For sketches written with the earlier angle convention, negate literal
 angles and sweeps to preserve their turns. Remove the old `clockwise`
 suffix from arc declarations and use a positive sweep to select that turn.
+If a sketch previously relied on the solver choosing either arc between fixed
+endpoints, order the endpoints for the desired counterclockwise arc or specify
+an explicit clockwise sweep. Add `along` if a guided arc relied on the guide’s
+endpoints bounding its travel.
 
 Older sketches can still use `distance P Edge` for a signed offset and
 `distance A B along X` for a signed projection.
@@ -522,7 +550,8 @@ Assign coordinates inside `constrain` to fix an entity's defining geometry.
 | `H = (2, 3) radius 1` | A circle's center and radius. |
 | `Cap = (4, 0) -- (0, 4) around (0, 0)` | An arc's endpoints and center. |
 
-Set an arc's sweep if the profile needs a specific turn between its endpoints.
+Use endpoint order to select the counterclockwise arc. A signed sweep can
+specify a clockwise turn or drive an endpoint that is free to move.
 
 Use a `rigid` block inside `constrain` to describe a shape in its own
 reference pose. The group moves and rotates as one shape, preserving point

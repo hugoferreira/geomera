@@ -141,7 +141,7 @@ fn rounded_slot_exports_native_arcs_profiles_and_selective_dimensions() {
     let source = ROUNDED_SLOT.replace("dimensions on", "dimension length Top above");
     let cad = cad_json(&source);
     let annotations = json!([{
-        "source_line": 21,
+        "source_line": 20,
         "measure": {"kind": "length", "operands": 0},
         "side": "above",
         "driver": {"constraint_line": 12, "literal": 30.0, "soft": false}
@@ -151,16 +151,16 @@ fn rounded_slot_exports_native_arcs_profiles_and_selective_dimensions() {
     let geometry = &cad["geometry"];
     let arcs = geometry["arcs"].as_array().unwrap();
     assert_eq!(arcs.len(), 2);
-    for (arc, direction) in arcs.iter().zip([-1.0, 1.0]) {
+    for arc in arcs {
         assert!((arc["radius"].as_f64().unwrap() - 5.0).abs() < 1e-6);
-        assert!((arc["sweep"].as_f64().unwrap() - direction * std::f64::consts::PI).abs() < 1e-6);
+        assert!((arc["sweep"].as_f64().unwrap() - std::f64::consts::PI).abs() < 1e-6);
     }
     assert_eq!(
         geometry["profiles"],
         json!([{
             "boundary": {"kind": "path", "edges": [
                 {"kind": "line", "line": 0, "reversed": false},
-                {"kind": "arc", "arc": 0, "reversed": false},
+                {"kind": "arc", "arc": 0, "reversed": true},
                 {"kind": "line", "line": 1, "reversed": false},
                 {"kind": "arc", "arc": 1, "reversed": true}
             ]},
@@ -184,12 +184,12 @@ fn rounded_slot_exports_native_arcs_profiles_and_selective_dimensions() {
     let svg = String::from_utf8(svg.stdout).unwrap();
     assert_eq!(svg.matches("<text ").count(), 1);
     assert!(svg.contains(">30 mm</text>"));
-    for (name, clockwise) in [("Right", "1"), ("Left", "0")] {
+    for name in ["Right", "Left"] {
         let prefix = format!("<path id=\"{name}\" d=\"");
         let (_, path) = svg.split_once(&prefix).unwrap();
         let coordinates: Vec<_> = path.split_once('"').unwrap().0.split_whitespace().collect();
         assert_eq!(coordinates[3], "A");
-        assert_eq!(coordinates[8], clockwise);
+        assert_eq!(coordinates[8], "0");
     }
     let dxf = export(&source, "dxf");
     let dxf = String::from_utf8(dxf.stdout).unwrap();
@@ -216,10 +216,12 @@ fn rounded_slot_exports_native_arcs_profiles_and_selective_dimensions() {
 
 #[test]
 fn angular_rows_export_typed_measurements() {
-    let source = ROUNDED_SLOT.replace(
-        "dimensions on",
-        "dimension angle X Top\n        dimension Right.sweep",
-    );
+    let source = ROUNDED_SLOT
+        .replace("    render\n", "        Right.sweep = -180\n    render\n")
+        .replace(
+            "dimensions on",
+            "dimension angle X Top\n        dimension Right.sweep",
+        );
     let artifact = cad_json(&source);
     let annotations = json!([
         {
@@ -235,7 +237,7 @@ fn angular_rows_export_typed_measurements() {
             "source_line": 22,
             "measure": {"kind": "sweep", "operands": 0},
             "side": "auto",
-            "driver": {"constraint_line": 17, "literal": 180.0, "soft": false}
+            "driver": {"constraint_line": 19, "literal": -180.0, "soft": false}
         }
     ]);
     assert_eq!(artifact["sketch"]["dimension_annotations"], annotations);
