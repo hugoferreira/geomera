@@ -7,8 +7,8 @@ sketch oblique_bore
     constrain
         O = origin
         horizontal O A
-        distance O A along X >= 1
-        distance O B along Y >= 1
+        projection O A along X >= 1
+        projection O B along Y >= 1
         Bore.major = 4
         Bore.minor = 2
         Hole.center = Bore.center

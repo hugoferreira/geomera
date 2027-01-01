@@ -210,7 +210,7 @@ proptest! {
         let bounded = solve(&parse(&format!("{source}        on P AB\n")).unwrap());
         prop_assert_eq!(bounded.status.is_feasible(), (0..=4).contains(&step));
 
-        let supporting = solve(&parse(&format!("{source}        on P supporting AB\n")).unwrap());
+        let supporting = solve(&parse(&format!("{source}        on P AB.support\n")).unwrap());
         prop_assert_eq!(supporting.status, SolveStatus::Solved);
     }
 }

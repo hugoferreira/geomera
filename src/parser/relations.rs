@@ -253,14 +253,6 @@ impl OperandReader<'_> {
         }
     }
 
-    fn supporting_locus(&self, name: &str) -> Result<Locus, Diagnostic> {
-        match self.entities.get(name) {
-            Some(Entity::Arc(index)) => Ok(Locus::SupportingArc(*index)),
-            Some(Entity::Curve(index)) => Ok(Locus::SupportingCurve(*index)),
-            _ => self.supporting_line(name),
-        }
-    }
-
     fn number(&self, text: &str) -> Result<f64, Diagnostic> {
         text.parse::<f64>()
             .ok()
@@ -377,7 +369,16 @@ impl OperandReader<'_> {
                 Measure::Offset(p(a)?, self.supporting_line(b.text())?)
             }
             [Word(K::Distance), a, b] => self.point_span(a, b, None)?,
-            [Word(K::Distance), a, b, Word(K::Along), axis] => self.point_span(a, b, Some(axis))?,
+            [Word(K::Offset), point, Word(K::From), direction] => {
+                Measure::Offset(p(point)?, self.supporting_line(direction.text())?)
+            }
+            [
+                Word(K::Distance | K::Projection),
+                a,
+                b,
+                Word(K::Along),
+                axis,
+            ] => self.point_span(a, b, Some(axis))?,
             [property]
                 if let Some((name, axis @ (Property::Major | Property::Minor))) =
                     Property::split(property.text()) =>
@@ -567,38 +568,15 @@ impl OperandReader<'_> {
         }
     }
 
-    fn contact_pair(
-        &self,
-        operands: &[Token<'_>],
-        tangent: bool,
-    ) -> Result<(Gap, bool), Diagnostic> {
-        let plain = self.pair(operands, tangent, false);
-        let [Word(K::Supporting), rest @ ..] = operands else {
-            return plain;
-        };
-        let legacy = self.pair(rest, tangent, true);
-        match (plain, legacy) {
-            (Ok(_), Ok(_)) => Err(self
-                .error("ambiguous 'supporting' qualifier; use '.support' on the intended operand")),
-            (Ok(pair), _) | (_, Ok(pair)) => Ok(pair),
-            (_, Err(error)) => Err(error),
-        }
-    }
-
-    fn pair(
-        &self,
-        operands: &[Token<'_>],
-        tangent: bool,
-        legacy_support: bool,
-    ) -> Result<(Gap, bool), Diagnostic> {
+    fn pair(&self, operands: &[Token<'_>], tangent: bool) -> Result<(Gap, bool), Diagnostic> {
         let [a, b, modifiers @ ..] = operands else {
             return Err(self.error("expected two lines, circles or arcs"));
         };
         let (a, b) = (self.locus(a.text())?, self.locus(b.text())?);
-        let form = ContactPath::of(a).pair(ContactPath::of(b), tangent, false);
+        let form = ContactPath::of(a).pair(ContactPath::of(b), tangent);
         let line = |locus| match locus {
             Locus::Line(index) => Some((index, false)),
-            Locus::Segment(index) => Some((index, !legacy_support)),
+            Locus::Segment(index) => Some((index, true)),
             _ => None,
         };
         let round = |locus| match locus {
@@ -609,7 +587,6 @@ impl OperandReader<'_> {
         };
         if let Some(((first, _), (second, _))) = line(a).zip(line(b))
             && modifiers.is_empty()
-            && !legacy_support
         {
             if tangent {
                 return Err(self.error("use 'collinear' for two lines"));
@@ -627,14 +604,12 @@ impl OperandReader<'_> {
                 _ => return Err(self.error("expected optional 'left' or 'right'")),
             };
             let pair = match curve {
-                RoundCurve::Circle(circle) if !legacy_support || tangent => {
-                    Gap::LineCircle { line, circle, side }
-                }
+                RoundCurve::Circle(circle) => Gap::LineCircle { line, circle, side },
                 RoundCurve::Arc(arc) => Gap::LineArc {
                     line,
                     arc,
                     side,
-                    supporting: legacy_support,
+                    supporting: false,
                 },
                 RoundCurve::SupportingArc(arc) => Gap::LineArc {
                     line,
@@ -642,7 +617,6 @@ impl OperandReader<'_> {
                     side,
                     supporting: true,
                 },
-                _ => return Err(self.error("'supporting' gap requires an arc")),
             };
             return Ok((pair, bounded));
         }
@@ -660,24 +634,19 @@ impl OperandReader<'_> {
                 }
             };
             let pair = match (first, second) {
-                (RoundCurve::Circle(first), RoundCurve::Circle(second)) if !legacy_support => {
-                    Gap::Circles {
-                        first,
-                        second,
-                        branch,
-                    }
-                }
-                (RoundCurve::Circle(_), RoundCurve::Circle(_)) => {
-                    return Err(self.error("'supporting' requires a line or arc"));
-                }
+                (RoundCurve::Circle(first), RoundCurve::Circle(second)) => Gap::Circles {
+                    first,
+                    second,
+                    branch,
+                },
                 _ => Gap::Curves {
                     first,
                     second,
                     branch,
-                    supporting: legacy_support,
+                    supporting: false,
                 },
             };
-            return Ok((pair, !legacy_support));
+            return Ok((pair, true));
         }
         Err(self.error("expected a compatible pair of distinct lines, circles or arcs"))
     }
@@ -687,7 +656,7 @@ impl OperandReader<'_> {
             [rest @ .., Word(K::At), point] => (rest, Some(self.point_ref(point.text())?)),
             tokens => (tokens, None),
         };
-        let (pair, bounded) = self.contact_pair(operands, true)?;
+        let (pair, bounded) = self.pair(operands, true)?;
         Ok(Planar::Tangent {
             pair,
             contact,
@@ -878,9 +847,7 @@ impl OperandReader<'_> {
             )));
         }
         let subject = match lhs {
-            [Word(K::Gap), operands @ ..] => {
-                BoundSubject::Gap(self.contact_pair(operands, false)?.0)
-            }
+            [Word(K::Gap), operands @ ..] => BoundSubject::Gap(self.pair(operands, false)?.0),
             _ => BoundSubject::Measure(self.measure(lhs)?),
         };
         let target = if starts_measure(rhs)
@@ -927,12 +894,16 @@ impl OperandReader<'_> {
             match lhs {
                 [Word(K::Gap), _, ..] => {
                     return Ok(Relation::Planar(Planar::Gap(
-                        self.contact_pair(&lhs[1..], false)?.0,
+                        self.pair(&lhs[1..], false)?.0,
                         self.scalar(rhs, QuantityKind::Length)?,
                     )));
                 }
                 [Word(K::Angle), _, ..] => return self.angle_relation(lhs, rhs),
-                [Word(K::Length) | Word(K::Distance), _, ..] => {
+                [
+                    Word(K::Length | K::Distance | K::Offset | K::Projection),
+                    _,
+                    ..,
+                ] => {
                     return self.measure_relation(lhs, rhs);
                 }
                 [property] if Property::measured_size(property.text()).is_some() => {
@@ -1205,9 +1176,6 @@ impl OperandReader<'_> {
             [Word(operation @ (K::Along | K::Continue)), operands @ ..] => {
                 self.guided(*operation, operands)?
             }
-            [Word(K::On), point, Word(K::Supporting), name] => {
-                Planar::On(p(point)?, self.supporting_locus(name.text())?)
-            }
             [axis @ (Word(K::Horizontal) | Word(K::Vertical)), a, b] => {
                 Planar::CoordinateDifference(
                     if matches!(axis, Word(K::Horizontal)) {
@@ -1250,7 +1218,11 @@ impl OperandReader<'_> {
 
 fn starts_measure(tokens: &[Token<'_>]) -> bool {
     match tokens {
-        [Word(K::Length | K::Distance), operand, ..] => !matches!(operand, Punct(_)),
+        [
+            Word(K::Length | K::Distance | K::Offset | K::Projection),
+            operand,
+            ..,
+        ] => !matches!(operand, Punct(_)),
         [property, ..] => Property::measured_size(property.text()).is_some(),
         [] => false,
     }

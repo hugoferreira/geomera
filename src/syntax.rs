@@ -89,6 +89,8 @@ spellings!(pub(super) Keyword {
     Perpendicular => "perpendicular",
     Length => "length",
     Distance => "distance",
+    Offset => "offset",
+    Projection => "projection",
     Diameter => DIAMETER,
     Angle => "angle",
     Gap => "gap",
@@ -112,7 +114,6 @@ spellings!(pub(super) Keyword {
     Below => "below",
     Internal => "internal",
     External => "external",
-    Supporting => "supporting",
     About => "about",
     Around => "around",
     Reversed => "reversed",
@@ -206,7 +207,7 @@ impl Keyword {
             ),
             Self::From | Self::To => (
                 "ellipse Rim = Bore from P to Q",
-                "Give the ordered endpoints of a trim on the full ellipse.",
+                "Give the ordered endpoints of a path taken from a guide.",
             ),
             Self::Construction => (
                 "construction line Guide = A -- B",
@@ -289,12 +290,20 @@ impl Keyword {
                 "Measure the length along a segment or circular arc.",
             ),
             Self::Distance => (
-                "distance A B = 10\ndistance A B along X = 8",
-                "Measure a distance between points, a signed offset from a line, or a projection along a direction.",
+                "distance A B = 10",
+                "Measure unsigned distance between two points. Omit the second point to measure from the origin.",
             ),
             Self::Diameter => (
                 "dimension diameter Lower Upper along Y right",
                 "Draw an unsigned diameter across a section between two opposite points.",
+            ),
+            Self::Offset => (
+                "offset P from Edge = -5",
+                "Measure signed perpendicular distance from a directed supporting line or axis. Left is positive.",
+            ),
+            Self::Projection => (
+                "projection A B along X = -5",
+                "Measure the signed component from A to B along a directed line or axis.",
             ),
             Self::Angle => (
                 "angle AB CD = 30\nangle Edge Cap at P = -90",
@@ -375,10 +384,6 @@ impl Keyword {
             Self::External => (
                 "tangent A B external",
                 "Use the contact or clearance configuration on the outside of both round curves.",
-            ),
-            Self::Supporting => (
-                "on P AB.support",
-                "Use the whole supporting line or circle. The .support suffix makes the intended operand explicit.",
             ),
             Self::About => (
                 "symmetric A B about X",
@@ -773,17 +778,57 @@ pub fn source_keyword_help(line: &str, byte: usize) -> Option<SourceKeywordHelp>
             ),
             (
                 Some(Token::Word(Keyword::Dimension)),
-                Keyword::Length | Keyword::Distance | Keyword::Angle,
+                Keyword::Length
+                | Keyword::Distance
+                | Keyword::Offset
+                | Keyword::Projection
+                | Keyword::Angle,
             ) => (
-                "dimension length Edge above\ndimension distance A B along X\ndimension angle Edge Cap at P",
+                "dimension length Edge above\ndimension projection A B along X\ndimension angle Edge Cap at P",
                 "Choose a solved measurement to annotate in the drawing.",
             ),
+            (Some(Token::Word(Keyword::Offset)), Keyword::From) => Keyword::Offset.help(),
+            (_, Keyword::From | Keyword::To)
+                if matches!(
+                    parts.as_slice(),
+                    [Token::Word(Keyword::Line), ..]
+                        | [
+                            Token::Word(Keyword::Construction),
+                            Token::Word(Keyword::Line),
+                            ..
+                        ]
+                ) =>
+            {
+                (
+                    "line Edge = Guide from A to B",
+                    "Place the ordered endpoints on the supporting line. Either endpoint can extend past the guide.",
+                )
+            }
+            (_, Keyword::From | Keyword::To)
+                if matches!(
+                    parts.as_slice(),
+                    [Token::Word(Keyword::Arc), ..]
+                        | [
+                            Token::Word(Keyword::Construction),
+                            Token::Word(Keyword::Arc),
+                            ..
+                        ]
+                ) =>
+            {
+                (
+                    "arc Kept = Guide from P to Q",
+                    "Keep the bounded portion of the guide arc from P to Q, in the guide's direction.",
+                )
+            }
             (Some(Token::Word(Keyword::Cutline)), Keyword::Left | Keyword::Right) => (
                 "cutline B Bottom Top left",
                 "Point both arrows to this side as you travel from the first point to the second.",
             ),
-            (Some(Token::Word(Keyword::Distance | Keyword::Dimension)), Keyword::Along) => (
-                "distance A B along X = 10",
+            (
+                Some(Token::Word(Keyword::Distance | Keyword::Projection | Keyword::Dimension)),
+                Keyword::Along,
+            ) => (
+                "projection A B along X = 10",
                 "Project the displacement onto the named direction.",
             ),
             _ => keyword.help(),
@@ -1211,9 +1256,24 @@ fn keyword_indices(tokens: &[Token<'_>]) -> SmallVec<[usize; 8]> {
             Word(K::Reference),
             _,
             Punct(Symbol::Equal),
-            Word(K::Length | K::Distance | K::Angle | K::Area | K::Perimeter),
+            Word(
+                K::Length
+                | K::Distance
+                | K::Offset
+                | K::Projection
+                | K::Angle
+                | K::Area
+                | K::Perimeter,
+            ),
             ..,
-        ] => modifier(3),
+        ] => {
+            modifier(3);
+            match &statement[3..] {
+                [Word(K::Distance | K::Projection), _, _, Word(K::Along), _] => modifier(6),
+                [Word(K::Offset), _, Word(K::From), _] => modifier(5),
+                _ => {}
+            }
+        }
         [
             Word(K::Ellipse),
             _,
@@ -1223,7 +1283,7 @@ fn keyword_indices(tokens: &[Token<'_>]) -> SmallVec<[usize; 8]> {
             ..,
         ] => modifier(4),
         [
-            Word(K::Ellipse),
+            Word(K::Line | K::Arc | K::Ellipse | K::Spline),
             _,
             Punct(Symbol::Equal),
             _,
@@ -1272,19 +1332,6 @@ fn keyword_indices(tokens: &[Token<'_>]) -> SmallVec<[usize; 8]> {
             Word(K::Spline),
             _,
             Punct(Symbol::Equal),
-            _,
-            Word(K::From),
-            _,
-            Word(K::To),
-            _,
-        ] => {
-            modifier(4);
-            modifier(6);
-        }
-        [
-            Word(K::Spline),
-            _,
-            Punct(Symbol::Equal),
             Word(K::Controls),
             ..,
         ] => {
@@ -1325,8 +1372,7 @@ fn keyword_indices(tokens: &[Token<'_>]) -> SmallVec<[usize; 8]> {
         ] => modifier(3),
         [Word(K::On), _, _, Word(K::At), ..] => modifier(3),
         [Word(K::Before), _, _, Word(K::On), _] => modifier(3),
-        [Word(K::On), _, Word(K::Supporting), _]
-        | [Word(K::Left | K::Right), _, Word(K::Of), _] => modifier(2),
+        [Word(K::Left | K::Right), _, Word(K::Of), _] => modifier(2),
         [Word(K::Dimensions), Word(K::On | K::Off)] => modifier(1),
         [Word(K::Cutline), _, _, _, Word(K::Left | K::Right)] => modifier(4),
         [Word(K::Hatch), _, settings @ ..] => {
@@ -1346,13 +1392,26 @@ fn keyword_indices(tokens: &[Token<'_>]) -> SmallVec<[usize; 8]> {
         [Word(K::Dimension), measurement @ ..] => {
             if matches!(
                 measurement.first(),
-                Some(Word(K::Length | K::Distance | K::Angle | K::Diameter))
+                Some(Word(
+                    K::Length | K::Distance | K::Offset | K::Projection | K::Angle | K::Diameter
+                ))
             ) {
                 modifier(1);
             }
             let side = match measurement {
                 [Word(K::Length), _, ..] => 3,
-                [Word(K::Distance | K::Diameter), _, _, Word(K::Along), _, ..] => {
+                [Word(K::Offset), _, Word(K::From), _, ..] => {
+                    modifier(3);
+                    5
+                }
+                [
+                    Word(K::Distance | K::Diameter | K::Projection),
+                    _,
+                    _,
+                    Word(K::Along),
+                    _,
+                    ..,
+                ] => {
                     modifier(4);
                     6
                 }
@@ -1389,7 +1448,15 @@ fn keyword_indices(tokens: &[Token<'_>]) -> SmallVec<[usize; 8]> {
                 .unwrap_or(operands.len());
             contact_modifiers(&operands[..limit], &mut modifier);
         }
-        [Word(K::Distance), _, _, Word(K::Along), _, ..] => modifier(3),
+        [
+            Word(K::Distance | K::Projection),
+            _,
+            _,
+            Word(K::Along),
+            _,
+            ..,
+        ] => modifier(3),
+        [Word(K::Offset), _, Word(K::From), _, ..] => modifier(2),
         [Word(K::Angle), _, _, Word(K::At), _, ..] => modifier(3),
         [_, Punct(Symbol::Equal), Word(K::Origin)] => modifier(2),
         [
@@ -1404,7 +1471,9 @@ fn keyword_indices(tokens: &[Token<'_>]) -> SmallVec<[usize; 8]> {
     // A measurement on the right-hand side has the same meaning as on the left.
     let measurement = matches!(
         statement.first(),
-        Some(Word(K::Length | K::Distance | K::Angle | K::Gap))
+        Some(Word(
+            K::Length | K::Distance | K::Offset | K::Projection | K::Angle | K::Gap
+        ))
     ) && !matches!(statement.get(1), Some(Punct(Symbol::Equal)));
     if (measurement
         || statement
@@ -1420,14 +1489,30 @@ fn keyword_indices(tokens: &[Token<'_>]) -> SmallVec<[usize; 8]> {
         };
         if matches!(
             rhs.get(factor..),
-            Some([Word(K::Length | K::Distance | K::Angle), _, ..])
+            Some([
+                Word(K::Length | K::Distance | K::Offset | K::Projection | K::Angle),
+                _,
+                ..
+            ])
         ) {
             modifier(equal + 1 + factor);
             if matches!(
                 rhs.get(factor..),
-                Some([Word(K::Distance), _, _, Word(K::Along), _, ..])
+                Some([
+                    Word(K::Distance | K::Projection),
+                    _,
+                    _,
+                    Word(K::Along),
+                    _,
+                    ..
+                ])
             ) {
                 modifier(equal + 4 + factor);
+            } else if matches!(
+                rhs.get(factor..),
+                Some([Word(K::Offset), _, Word(K::From), _, ..])
+            ) {
+                modifier(equal + 3 + factor);
             }
         }
     }
@@ -1442,22 +1527,8 @@ fn contact_modifiers(tokens: &[Token<'_>], mark: &mut impl FnMut(usize)) {
         [pair @ .., Word(K::At), _] if pair.len() >= 2 => (pair, Some(pair.len() + 1)),
         tokens => (tokens, None),
     };
-    match pair {
-        [
-            Word(K::Supporting),
-            _,
-            _,
-            Word(K::Left | K::Right | K::Internal | K::External),
-        ] => {
-            mark(1);
-            mark(4);
-        }
-        [
-            first,
-            _,
-            Word(K::Left | K::Right | K::Internal | K::External),
-        ] if *first != Word(K::Supporting) => mark(3),
-        _ => {}
+    if let [_, _, Word(K::Left | K::Right | K::Internal | K::External)] = pair {
+        mark(3);
     }
     if let Some(at) = at {
         mark(at);
@@ -1778,7 +1849,10 @@ mod tests {
         assert!(at("    distance = length", "length").is_none());
         assert!(at("    length AB = 2*length CD+5", "length CD").is_some());
         assert!(at("    angle AB Cap at P = 30", "at P").is_some());
-        assert!(at("    tangent supporting AB left", "left").is_none());
+        assert!(at("    tangent supporting AB left", "supporting").is_none());
+        assert!(at("    offset P from Edge = -5", "from").is_some());
+        assert!(at("    reference span = projection A B along X", "along").is_some());
+        assert!(at("    line Kept = Guide from A to B", "from").is_some());
         assert!(at("    tangent AB H left at P", "left").is_some());
         assert!(at("    tangent AB H left at P", "at P").is_some());
         assert!(at("    construction off", "off").is_some());

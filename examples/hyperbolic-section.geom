@@ -8,8 +8,8 @@ sketch hyperbolic_section
     constrain
         O = origin
         A.y = 0
-        distance O A along X >= 1
-        distance O B along Y >= 1
+        projection O A along X >= 1
+        projection O B along Y >= 1
         Rim.transverse = 3
         Rim.conjugate = 2
         P.y = -2

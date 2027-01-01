@@ -211,7 +211,7 @@ fn supports_bounded_incidence_and_same_coordinate_constraints() {
 
     let outside = sketch.replace("C.x=2", "C.x=5");
     assert!(!solve_source(&outside).status.is_feasible());
-    let extension = outside.replace("on P AB", "on P supporting AB");
+    let extension = outside.replace("on P AB", "on P AB.support");
     assert!(solve_source(&extension).status.is_feasible());
     let boundary = sketch.replace("vertical P C", "prefer P=A");
     assert_eq!(solve_source(&boundary).degrees_of_freedom, Some(1));
@@ -248,10 +248,9 @@ fn composes_midpoint_collinearity_and_reflection() {
 
 #[test]
 fn invalid_operand_types_are_rejected_at_the_statement_line() {
-    let diagnostic = parse(
-        "sketch wrong\n    point A\n    circle H\n    constrain\n        on A supporting H\n",
-    )
-    .unwrap_err();
+    let diagnostic =
+        parse("sketch wrong\n    point A\n    circle H\n    constrain\n        on A H.support\n")
+            .unwrap_err();
     assert_eq!(diagnostic.line, Some(5));
     assert!(diagnostic.message.contains("declared line"));
 }
@@ -268,7 +267,7 @@ fn incidence_on_a_short_support_checks_its_full_offset() {
         B=(0.00000001,0)
         P=(0,10000)
         H.diameter=1000000000
-        on P supporting L
+        on P L.support
 ",
     );
     if let Some(geometry) = report.geometry {
@@ -476,7 +475,7 @@ fn line_tangency_chooses_a_side_and_checks_the_contact() {
     assert_eq!(either.alternatives.len(), 1);
     let outside = source.replace("H.center.x=2", "H.center.x=7");
     assert!(!solve_source(&outside).status.is_feasible());
-    let extended = outside.replace("tangent AB", "tangent supporting AB");
+    let extended = outside.replace("tangent AB", "tangent AB.support");
     near(
         solve_source(&extended).geometry.unwrap().points[2]
             .position
@@ -859,4 +858,28 @@ fn impossible_shortest_turn_ranges_are_inconsistent(#[case] bounds: &str) {
     ));
     assert_eq!(report.status, SolveStatus::Inconsistent);
     assert!(report.diagnostics[0].line.is_some());
+}
+
+#[rstest]
+#[case("(2, 2) -- (7, 7)", true)]
+#[case("(-2, -2) -- (14, 14)", true)]
+#[case("(14, 14) -- (7, 7)", true)]
+#[case("(2, 3) -- (7, 7)", false)]
+fn guided_line_can_trim_or_extend_in_endpoint_order(#[case] span: &str, #[case] feasible: bool) {
+    let source = format!(
+        "sketch span
+    point A, B, P, Q
+    line Edge = Guide from P to Q
+    construction line Guide = A -- B
+    constrain
+        Guide = (0, 0) -- (10, 10)
+        Edge = {span}"
+    );
+    let (sketch, map) = parse_with_source_map(&source).unwrap();
+    assert_eq!(
+        map.constraints()[0].entities,
+        [SourceEntity::Line(1), SourceEntity::Line(0)]
+    );
+    assert_eq!(solve(&sketch).status.is_feasible(), feasible);
+    assert!(parse(&source.replace("= Guide from", "= Edge from")).is_err());
 }

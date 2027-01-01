@@ -363,7 +363,6 @@ fn concentric_gap_requires_a_shared_ray_for_bounded_arcs() {
         "gap Outer.support Inner internal = 2",
         "gap Outer Inner.support internal = 2",
         "gap Outer.support Inner.support internal = 2",
-        "gap supporting Outer Inner internal = 2",
     ] {
         assert!(
             solve_source(&format!("{setup}    {relation}"))
@@ -376,18 +375,23 @@ fn concentric_gap_requires_a_shared_ray_for_bounded_arcs() {
 }
 
 #[test]
-fn ambiguous_legacy_support_is_rejected_instead_of_rebound() {
+fn supporting_is_an_ordinary_name_and_old_qualifiers_are_rejected() {
     let source = "sketch qualifiers
   point A, B, C, D, O
   line right = A -- B
   arc Cap = C -- D around O
   constrain
     gap supporting Cap right = 3";
-    assert!(parse(source).is_ok());
+    for relation in [
+        "gap supporting Cap right = 3",
+        "on C supporting right",
+        "tangent supporting right Cap",
+    ] {
+        assert!(parse(&source.replace("gap supporting Cap right = 3", relation)).is_err());
+    }
     let with_name = source.replace("  arc Cap", "  line supporting = A -- B\n  arc Cap");
-    let error = parse(&with_name).unwrap_err();
-    assert!(error.message.contains("ambiguous 'supporting'"));
-    let explicit = with_name.replace("supporting Cap right", "Cap.support right");
+    assert!(parse(&with_name).is_ok());
+    let explicit = source.replace("supporting Cap right", "Cap.support right");
     assert!(parse(&explicit).is_ok());
 }
 
@@ -409,16 +413,11 @@ fn tangency_extends_only_the_operands_marked_support() {
                 .is_feasible()
         );
     }
-    for relation in [
-        "tangent Base.support Cap.support",
-        "tangent supporting Base Cap",
-    ] {
-        assert!(
-            solve_source(&format!("{source}    {relation}"))
-                .status
-                .is_feasible()
-        );
-    }
+    assert!(
+        solve_source(&format!("{source}    tangent Base.support Cap.support"))
+            .status
+            .is_feasible()
+    );
 }
 
 #[test]
@@ -603,4 +602,23 @@ fn bounds_excluding_all_valid_sweeps_are_inconsistent(#[case] bounds: &str) {
     let report = solve(&sketch);
     assert_eq!(report.status, SolveStatus::Inconsistent);
     assert!(report.diagnostics[0].line.is_some());
+}
+
+#[rstest]
+#[case("(-2, 0)", true)]
+#[case("(0, -2)", false)]
+fn guided_arc_uses_the_bounded_sweep(#[case] end: &str, #[case] feasible: bool) {
+    let source = format!(
+        "sketch slice
+    point A, B, O, P, Q
+    arc Slice = Guide from P to Q
+    construction arc Guide = A -- B around O
+    constrain
+        Guide = (2, 0) -- (-2, 0) around (0, 0)
+        Guide.sweep = -180
+        P = (0, 2)
+        Q = {end}"
+    );
+    let report = solve_source(&source);
+    assert_eq!(report.status.is_feasible(), feasible, "{report:?}");
 }

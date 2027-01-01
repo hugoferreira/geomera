@@ -15,5 +15,5 @@ sketch fixed_dimensions
     render
         dimension length First below 6
         dimension length Second below 6
-        dimension distance A C along X below 14
+        dimension projection A C along X below 14
         dimension length Right right 8

@@ -34,4 +34,4 @@ sketch stepped_section
         centerline AxisStart AxisEnd
         dimension diameter A H along Y left 12
         dimension diameter D E right 11
-        dimension distance A D along X below 16
+        dimension projection A D along X below 16
