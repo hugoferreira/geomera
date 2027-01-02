@@ -1,6 +1,8 @@
 //! Intrinsic and relational constraints on parametric curves.
 use super::*;
-use crate::curve_geometry::{CurveDefinition, Ellipse, Hyperbola, Parabola, Spline, full_ellipse};
+use crate::curve_geometry::{
+    CurveDefinition, Ellipse, Hyperbola, MAX_SKETCH_SPLINE_DEGREE, Parabola, Spline, full_ellipse,
+};
 use smallvec::SmallVec;
 use std::f64::consts::TAU;
 
@@ -320,7 +322,7 @@ impl Evaluation<'_> {
 
     fn with_spline<T>(&self, index: usize, use_spline: impl FnOnce(Spline<'_>) -> T) -> T {
         let source = spline_source(self.sketch, index);
-        let points: Vec<_> = source
+        let points: SmallVec<[Position; MAX_SKETCH_SPLINE_DEGREE + 1]> = source
             .controls
             .iter()
             .map(|&i| self.curve_point(i))

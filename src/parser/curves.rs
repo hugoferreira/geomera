@@ -1,6 +1,6 @@
 //! Declaration resolution for analytic and parametric curves.
 use super::*;
-use crate::curve_geometry::{Curve, CurveDefinition};
+use crate::curve_geometry::{Curve, CurveDefinition, MAX_SKETCH_SPLINE_DEGREE};
 use smallvec::SmallVec;
 
 #[derive(Clone)]
@@ -399,8 +399,15 @@ pub(super) fn resolve(
                         .as_target(parameters::QuantityKind::Scalar, line)
                     };
                     let degree = value(&[explicit.degree])?;
-                    if degree.fract() != 0.0 || !(1.0..=8.0).contains(&degree) {
-                        return Err(syntax(line, "spline degree must be an integer from 1 to 8"));
+                    if degree.fract() != 0.0
+                        || !(1.0..=MAX_SKETCH_SPLINE_DEGREE as f64).contains(&degree)
+                    {
+                        return Err(syntax(
+                            line,
+                            format!(
+                                "spline degree must be an integer from 1 to {MAX_SKETCH_SPLINE_DEGREE}"
+                            ),
+                        ));
                     }
                     let weights = explicit
                         .weights

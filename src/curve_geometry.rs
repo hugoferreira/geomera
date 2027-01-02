@@ -6,6 +6,8 @@ use std::f64::consts::{PI, TAU};
 mod spline;
 pub(crate) use spline::Spline;
 
+pub(crate) const MAX_SKETCH_SPLINE_DEGREE: usize = 8;
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub(crate) struct Curve {
     pub declaration: Declaration,

@@ -1,6 +1,11 @@
 //! Homogeneous evaluation, knot insertion, and bounded Bézier spans.
 use super::*;
+use smallvec::{Array, SmallVec};
 use std::ops::{Add, Mul, Sub};
+
+type ControlRow = SmallVec<[Weighted; MAX_SKETCH_SPLINE_DEGREE + 1]>;
+// The squared-distance derivative numerator has degree 3p - 1.
+type RootRow = SmallVec<[f64; 3 * MAX_SKETCH_SPLINE_DEGREE]>;
 
 #[derive(Clone, Copy)]
 struct Weighted {
@@ -54,23 +59,12 @@ impl Mul<f64> for Weighted {
 #[derive(Clone)]
 struct Span {
     domain: [f64; 2],
-    points: Vec<Weighted>,
+    points: ControlRow,
 }
 
 impl Span {
     fn split(&self, t: f64) -> (Self, Self) {
-        let mut row = self.points.clone();
-        let mut first = Vec::with_capacity(row.len());
-        let mut second = Vec::with_capacity(row.len());
-        while let Some(&start) = row.first() {
-            first.push(start);
-            second.push(*row.last().unwrap());
-            for i in 0..row.len() - 1 {
-                row[i] = row[i] * (1.0 - t) + row[i + 1] * t;
-            }
-            row.pop();
-        }
-        second.reverse();
+        let [first, second] = subdivide(self.points.clone(), |a, b| a * (1.0 - t) + b * t);
         let [start, end] = self.domain;
         let mid = start + (end - start) * t;
         (
@@ -107,14 +101,9 @@ impl Span {
         bernstein(&self.points, t).point()
     }
 
-    fn speed(&self, t: f64) -> f64 {
+    fn speed(&self, t: f64, differences: &[Weighted]) -> f64 {
         let point = bernstein(&self.points, t);
-        let differences: Vec<_> = self
-            .points
-            .windows(2)
-            .map(|pair| (pair[1] - pair[0]) * (self.points.len() - 1) as f64)
-            .collect();
-        let derivative = bernstein(&differences, t);
+        let derivative = bernstein(differences, t);
         (derivative.xy.minus(point.point().scaled(derivative.w))).norm() / point.w
     }
 
@@ -225,24 +214,35 @@ fn isolate_roots(values: &[f64], a: f64, b: f64, depth: usize, roots: &mut Vec<f
         roots.push(midpoint);
         return;
     }
-    let mut work = values.to_vec();
-    let mut left = Vec::with_capacity(values.len());
-    let mut right = Vec::with_capacity(values.len());
-    while let Some(&value) = work.first() {
-        left.push(value);
-        right.push(*work.last().unwrap());
-        for i in 0..work.len() - 1 {
-            work[i] = (work[i] + work[i + 1]) * 0.5;
-        }
-        work.pop();
-    }
-    right.reverse();
+    let [left, right] = subdivide(RootRow::from_slice(values), |a, b| (a + b) * 0.5);
     isolate_roots(&left, a, midpoint, depth + 1, roots);
     isolate_roots(&right, midpoint, b, depth + 1, roots);
 }
 
+fn subdivide<A: Array>(
+    mut work: SmallVec<A>,
+    blend: impl Fn(A::Item, A::Item) -> A::Item,
+) -> [SmallVec<A>; 2]
+where
+    A::Item: Copy,
+{
+    let mut left = SmallVec::with_capacity(work.len());
+    let mut right = SmallVec::with_capacity(work.len());
+    let work = work.as_mut_slice();
+    for width in (0..work.len()).rev() {
+        left.push(work[0]);
+        right.push(work[width]);
+        for i in 0..width {
+            work[i] = blend(work[i], work[i + 1]);
+        }
+    }
+    right.reverse();
+    [left, right]
+}
+
 fn bernstein(values: &[Weighted], t: f64) -> Weighted {
-    let mut row = values.to_vec();
+    let mut work = ControlRow::from_slice(values);
+    let row = work.as_mut_slice();
     for width in (1..row.len()).rev() {
         for i in 0..width {
             row[i] = row[i] * (1.0 - t) + row[i + 1] * t;
@@ -263,25 +263,40 @@ impl Spline<'_> {
         [self.knots[self.degree], self.knots[self.controls.len()]]
     }
 
-    fn homogeneous(&self) -> Vec<Weighted> {
+    fn homogeneous(&self) -> impl Iterator<Item = Weighted> {
         self.controls
             .iter()
             .zip(self.weights)
             .map(|(&p, &w)| Weighted::new(p, w))
-            .collect()
     }
 
     pub(crate) fn point(&self, t: f64) -> Position {
-        de_boor(&self.homogeneous(), self.knots, self.degree, t, true).point()
+        de_boor(
+            self.controls.len().min(self.weights.len()),
+            |i| Weighted::new(self.controls[i], self.weights[i]),
+            self.knots,
+            self.degree,
+            t,
+            true,
+        )
+        .point()
     }
 
     pub(crate) fn derivatives(&self, t: f64, from_right: bool) -> (Position, Position) {
-        let controls = self.homogeneous();
+        let controls: ControlRow = self.homogeneous().collect();
         let p = self.degree;
         let first = differentiate(&controls, self.knots, p);
-        let position = de_boor(&controls, self.knots, p, t, from_right);
+        let position = de_boor(
+            controls.len(),
+            |i| controls[i],
+            self.knots,
+            p,
+            t,
+            from_right,
+        );
         let velocity = de_boor(
-            &first,
+            first.len(),
+            |i| first[i],
             &self.knots[1..self.knots.len() - 1],
             p - 1,
             t,
@@ -295,7 +310,8 @@ impl Spline<'_> {
             let derivative_knots = &self.knots[1..self.knots.len() - 1];
             let second = differentiate(&first, derivative_knots, p - 1);
             de_boor(
-                &second,
+                second.len(),
+                |i| second[i],
                 &self.knots[2..self.knots.len() - 2],
                 p - 2,
                 t,
@@ -316,7 +332,7 @@ impl Spline<'_> {
     }
 
     fn spans(&self, [start, end]: [f64; 2]) -> Vec<Span> {
-        let mut points = self.homogeneous();
+        let mut points: Vec<_> = self.homogeneous().collect();
         let mut knots = self.knots.to_vec();
         let [min, max] = self.domain();
         let mut interior = Vec::new();
@@ -349,7 +365,7 @@ impl Spline<'_> {
             .filter_map(|i| {
                 Span {
                     domain: [knots[i], knots[i + 1]],
-                    points: points[i - degree..=i].to_vec(),
+                    points: ControlRow::from_slice(&points[i - degree..=i]),
                 }
                 .clipped([start.min(end), start.max(end)])
             })
@@ -519,7 +535,8 @@ impl Spline<'_> {
                     .map(|(a, b)| a.point().minus(b.point()).norm())
                     .sum::<f64>()
                     * 1e-10;
-                integrate(&|t| span.speed(t), 0.0, 1.0, tolerance)
+                let differences = bezier_derivative(&span.points);
+                integrate(&|t| span.speed(t, &differences), 0.0, 1.0, tolerance)
             })
             .sum()
     }
@@ -528,15 +545,12 @@ impl Spline<'_> {
         self.spans(interval)
             .iter()
             .map(|span| {
-                let local: Vec<_> = span
+                let local: ControlRow = span
                     .points
                     .iter()
                     .map(|p| Weighted::new(p.point().minus(origin), p.w))
                     .collect();
-                let differences: Vec<_> = local
-                    .windows(2)
-                    .map(|w| (w[1] - w[0]) * (local.len() - 1) as f64)
-                    .collect();
+                let differences = bezier_derivative(&local);
                 let scale = local
                     .iter()
                     .map(|point| point.point().norm())
@@ -556,7 +570,14 @@ impl Spline<'_> {
     }
 }
 
-fn differentiate(points: &[Weighted], knots: &[f64], degree: usize) -> Vec<Weighted> {
+fn bezier_derivative(points: &[Weighted]) -> ControlRow {
+    points
+        .windows(2)
+        .map(|pair| (pair[1] - pair[0]) * (points.len() - 1) as f64)
+        .collect()
+}
+
+fn differentiate(points: &[Weighted], knots: &[f64], degree: usize) -> ControlRow {
     points
         .windows(2)
         .enumerate()
@@ -573,18 +594,20 @@ fn differentiate(points: &[Weighted], knots: &[f64], degree: usize) -> Vec<Weigh
 }
 
 fn de_boor(
-    points: &[Weighted],
+    count: usize,
+    control: impl Fn(usize) -> Weighted,
     knots: &[f64],
     degree: usize,
     t: f64,
     from_right: bool,
 ) -> Weighted {
-    let t = t.clamp(knots[degree], knots[points.len()]);
+    let t = t.clamp(knots[degree], knots[count]);
     let span = knots
         .partition_point(|&value| value < t || from_right && value == t)
         .saturating_sub(1)
-        .clamp(degree, points.len() - 1);
-    let mut work = points[span - degree..=span].to_vec();
+        .clamp(degree, count - 1);
+    let mut row: ControlRow = (span - degree..=span).map(control).collect();
+    let work = row.as_mut_slice();
     for step in 1..=degree {
         for j in (step..=degree).rev() {
             let i = span - degree + j;

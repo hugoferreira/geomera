@@ -292,3 +292,41 @@ fn explicit_endpoint_parameters_do_not_hide_an_ambiguous_trim() {
         "{report:?}"
     );
 }
+
+#[test]
+fn public_curve_shapes_support_degrees_above_the_sketch_limit() {
+    use geomera::{CurveShape, Position, SolvedCurve};
+
+    let degree = 10;
+    let curve = SolvedCurve {
+        name: "Straight spline".into(),
+        construction: false,
+        endpoints: None,
+        shape: CurveShape::Spline {
+            degree,
+            controls: (0..=degree)
+                .map(|index| Position {
+                    x: index as f64,
+                    y: 2.0 * index as f64,
+                })
+                .collect(),
+            weights: vec![1.0; degree + 1],
+            knots: [vec![0.0; degree + 1], vec![1.0; degree + 1]].concat(),
+            start: 0.75,
+            end: 0.25,
+        },
+    };
+
+    let middle = curve.point_at(0.5);
+    near(middle.x, 5.0);
+    near(middle.y, 10.0);
+    let tangent = curve.tangent_at(0.5);
+    assert!(tangent.x < 0.0);
+    near(tangent.y / tangent.x, 2.0);
+    let bounds = curve.bounds();
+    near(bounds.min.x, 2.5);
+    near(bounds.max.y, 15.0);
+    near(curve.length(), 5.0 * 5.0_f64.sqrt());
+    assert_eq!(curve.polyline(1e-8).len(), 2);
+    near(curve.parameter_near(middle, true).unwrap(), 0.5);
+}
