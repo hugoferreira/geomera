@@ -14,6 +14,9 @@ from urllib.parse import unquote, urlsplit
 
 from markdown_it import MarkdownIt
 
+from drawings import Exporter
+from pages import gallery, homepage
+
 ROOT = Path(__file__).resolve().parents[1]
 SITE = ROOT / "site"
 REPO = "https://github.com/hugoferreira/geomera"
@@ -80,9 +83,10 @@ def text_content(tokens):
 
 
 class Site:
-    def __init__(self, path, base):
+    def __init__(self, path, base, native):
         self.path = path
         self.base = base
+        self.native = Exporter(native)
         self.revision = git("rev-parse", "--short", "HEAD")
         self.markdown = MarkdownIt("commonmark", {"html": False}).enable("table")
         self.markdown.renderer.rules["fence"] = self.fence
@@ -282,16 +286,10 @@ class Site:
         self.write(".nojekyll", "")
 
     def special_pages(self):
-        # Stage-specific pages are provided by the drawing pipeline.
-        self.page(Page("", "Mermaid for geometry", "Sketch precise geometry in text.", "", ""),
-                  '<h1>Mermaid for geometry</h1>', wide=True, home=True)
-        self.page(Page("examples/", "Example gallery", "Drawings and reusable sketch source.", "", "development"),
-                  "", wide=True)
-        for file in sorted((ROOT / "examples").glob("*.geom")):
-            self.page(Page(f"examples/{file.stem}/", file.stem.replace("-", " ").title(), "Example sketch.", "", "development"),
-                      self.code(file.read_text(), "geom"), wide=True)
-        for file in sorted((ROOT / "examples/previews").glob("*.svg")):
-            self.copy(file, f"drawings/{file.name}")
+        entries, cards = gallery(self, ROOT, Page)
+        homepage(self, Page, entries, cards)
+        self.page(Page("playground/", "Playground", "Open a development sketch in the browser.", "", "development"),
+                  f'<p><a href="{self.href("examples/")}">Browse all solved sketches</a></p>', wide=True)
 
 
 class SearchText(HTMLParser):
@@ -379,6 +377,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=ROOT / "target/pages/geomera")
     parser.add_argument("--base", default="/geomera/")
+    parser.add_argument("--cli", type=Path, default=ROOT / "target/debug/geomera")
     args = parser.parse_args()
     args.out = args.out.resolve()
     if not re.fullmatch(r"/(?:[A-Za-z0-9_-]+/)*", args.base):
@@ -388,7 +387,7 @@ def main():
             parser.error("--out must be a new directory or a previous site build")
         shutil.rmtree(args.out)
     args.out.mkdir(parents=True)
-    Site(args.out, args.base).build()
+    Site(args.out, args.base, args.cli.resolve()).build()
     validate(args.out, args.base)
 
 
