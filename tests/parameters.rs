@@ -11,8 +11,8 @@ fn forward_parameters_drive_geometry_in_sketch_units() {
     circle H
     constrain
         A = origin
-        angle Edge = quarter
-        length Edge = width
+        angle(X, Edge) = quarter
+        Edge.length = width
         H.center = A
         H.diameter = hole
     param width = 80 mm
@@ -38,8 +38,8 @@ fn bare_parameters_follow_the_target_units_and_support_compact_arithmetic() {
     param factor = 2
     constrain
         A = origin
-        angle Edge = 0
-        length Edge = factor*length Ref+run-1
+        angle(X, Edge) = 0
+        Edge.length = factor*Ref.length+run-1
         Ref = (0, 10) -- (run, 10)
     units cm";
     let report = solve(&parse(source).unwrap());
@@ -88,11 +88,11 @@ fn parameter_driven_annotations_show_the_target_without_an_editable_literal() {
     line Edge = A -- B
     constrain
         Edge = (0, 0) -- (12, 0)
-        prefer length Edge = width
-        prefer angle Edge = turn
+        prefer Edge.length = width
+        prefer angle(X, Edge) = turn
     render
-        dimension length Edge
-        dimension angle Edge
+        dimension Edge.length
+        dimension angle(X, Edge)
 ";
     let (sketch, map) = parse_with_source_map(source).unwrap();
     let target = map
@@ -104,7 +104,7 @@ fn parameter_driven_annotations_show_the_target_without_an_editable_literal() {
     assert!(target.literal.is_none());
     let target_text = &source.lines().nth(target.value.line).unwrap()[target.value.bytes.clone()];
     assert_eq!(target_text, "width");
-    let from_literal = source.replace("prefer length Edge = width", "prefer length Edge = 14");
+    let from_literal = source.replace("prefer Edge.length = width", "prefer Edge.length = 14");
     let (_, literal_map) = parse_with_source_map(&from_literal).unwrap();
     let literal = literal_map
         .dimension(DimensionId::Annotation(11))
@@ -186,21 +186,21 @@ fn invalid_definitions_identify_the_source_line(
 }
 
 #[rstest]
-#[case("param width = 90 deg", "length Edge = width", "expected a length")]
-#[case("param width = 10 cm", "angle Edge = width", "expected an angle")]
+#[case("param width = 90 deg", "Edge.length = width", "expected a length")]
+#[case("param width = 10 cm", "angle(X, Edge) = width", "expected an angle")]
 #[case(
     "param width = 0",
-    "length Edge = width",
+    "Edge.length = width",
     "dimensions must be at least"
 )]
 #[case(
     "param width = -1",
-    "distance A B = width",
+    "distance(A, B) = width",
     "point distance must be nonnegative"
 )]
 #[case(
     "param width = 0",
-    "length Edge >= width",
+    "Edge.length >= width",
     "dimensions must be at least"
 )]
 fn targets_preserve_dimension_validation(

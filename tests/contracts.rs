@@ -19,7 +19,7 @@ fn entities_cannot_shadow_builtin_references(#[case] declaration: &str, #[case] 
 #[rstest]
 #[case("sketch X", 1, "sketch")]
 #[case("sketch axes\n    param X = 10", 2, "parameter")]
-#[case("sketch axes\n    reference Y = length Edge", 2, "reference")]
+#[case("sketch axes\n    reference Y = Edge.length", 2, "reference")]
 fn axis_words_are_reserved_as_names(#[case] source: &str, #[case] line: usize, #[case] kind: &str) {
     let error = parse(source).unwrap_err();
     assert_eq!(error.line, Some(line));
@@ -37,7 +37,7 @@ fn legacy_axis_spellings_are_ordinary_names() {
 #[test]
 fn builtin_references_work_with_contextual_and_mixed_case_names() {
     let sketch = parse(
-        "sketch origin\n    point Origin, parallel\n    constrain\n        Origin = origin\n        on parallel Y\n        distance parallel origin = 10\n",
+        "sketch origin\n    point Origin, parallel\n    constrain\n        Origin = origin\n        on parallel Y\n        distance(parallel, origin) = 10\n",
     )
     .unwrap();
     let report = solve(&sketch);
@@ -114,7 +114,7 @@ fn a_line_named_grid_allows_compact_arithmetic(#[case] offset: &str, #[case] exp
     line Target = C -- D
     constrain
         grid = (0, 0) -- (8, 0)
-        length Target = length grid{offset}"
+        Target.length = grid.length{offset}"
     );
     let report = solve(&parse(&source).unwrap());
     let geometry = report.geometry.unwrap();
@@ -152,12 +152,12 @@ fn line_declarations_keep_style_and_construction_independent(
 }
 
 #[rstest]
-#[case::compact("2*length radius+5", 13.0)]
-#[case::spaced("2 * length radius + 5", 13.0)]
-#[case::mixed("2*length radius -1e-3", 7.999)]
-#[case::scientific("2e+0*length radius-1e-3", 7.999)]
-#[case::signed_offset("2*length radius- -1e-3", 8.001)]
-#[case::compact_signed_offset("2*length radius--1e-3", 8.001)]
+#[case::compact("2*radius.length+5", 13.0)]
+#[case::spaced("2 * radius.length + 5", 13.0)]
+#[case::mixed("2*radius.length -1e-3", 7.999)]
+#[case::scientific("2e+0*radius.length-1e-3", 7.999)]
+#[case::signed_offset("2*radius.length- -1e-3", 8.001)]
+#[case::compact_signed_offset("2*radius.length--1e-3", 8.001)]
 fn dimension_arithmetic_accepts_compact_and_spaced_operators(
     #[case] target: &str,
     #[case] length: f64,
@@ -170,8 +170,8 @@ fn dimension_arithmetic_accepts_compact_and_spaced_operators(
     constrain
         A = (+1e-2,-2)
         B = (4.01,-2)
-        angle Measured=0
-        length Measured={target}
+        angle(X, Measured)=0
+        Measured.length={target}
 "
     );
     let report = solve(&parse(&source).unwrap());

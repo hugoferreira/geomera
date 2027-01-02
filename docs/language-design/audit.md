@@ -6,10 +6,13 @@ clockwise-positive, and a hard sweep can choose the opposite direction.
 
 ## Baseline grammar
 
-`NAME` is a contextual ASCII identifier. `X`, `Y` and `origin` are built-ins.
+`NAME` is a contextual ASCII identifier. `X` and `Y` are reserved throughout. `origin` is reserved for body names
+and accepted as a sketch name. Entities, parameters and references share a
+namespace.
 EOL terminates a statement. Indentation delimits blocks. Brackets mean
 optional syntax, braces mean repetition, and quoted text is literal.
 Typed operand names describe validation after declarations have been collected.
+The rational spline degree resolves to a unitless integer from 1 to 8.
 
 ```ebnf
 document   = "sketch" NAME INDENT { body EOL } DEDENT
@@ -29,7 +32,7 @@ entity     = "point" names
            | "hyperbola" NAME "=" frame interval
            | "parabola" NAME "=" NAME "focus" NAME interval
            | "spline" NAME "=" (guided | "controls" names
-                                      ["degree" integer "weights" values "knots" values])
+                                      ["degree" scalar-atom "weights" values "knots" values])
 names      = NAME { "," NAME }
 values     = signed-atom { "," signed-atom }
 frame      = NAME "axes" NAME NAME
@@ -95,8 +98,10 @@ measurement is a supported linear measure, a point-span diameter, a
 directional or contact angle, or a circular sweep. Property and operation
 availability depends on the entity and statement. For example, an
 elliptical sweep can be a named reference and an equality target. Its
-parameter angle has no graphical arc-sweep annotation. A line or arc
+parameter angle has no graphical arc-sweep annotation. A circle or arc
 radius/diameter leader and angular annotation use automatic placement.
+The baseline direct dimension parser requires both distance operands.
+A one-point distance works through a named reference.
 Spline incidence with `at` takes an authored knot parameter. Tangency
 and gap validate operand pairs and their branch options. Only a fixed
 circle size appears in a rigid group, together with its center.

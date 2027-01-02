@@ -5,8 +5,9 @@ use super::{Entity, midpoint_call, syntax};
 use crate::curve_geometry::CurveDefinition;
 use crate::dimensions::AngularMeasure;
 use crate::syntax::{
-    Keyword as K, Property, Symbol as S, Token,
+    Keyword as K, MeasurementArguments, Property, Symbol as S, Token,
     Token::{Punct, Word},
+    measurement_arguments,
 };
 use crate::{Diagnostic, Grid, GridShape, Planar, Position, Relation, Sketch, planar};
 use planar::{
@@ -16,6 +17,12 @@ use planar::{
 use std::collections::{HashMap, HashSet};
 
 mod annotations;
+
+struct MeasurementCall<'source, 'tokens> {
+    operation: K,
+    operands: smallvec::SmallVec<[Token<'source>; 3]>,
+    tail: &'tokens [Token<'source>],
+}
 
 pub(super) struct OperandReader<'a> {
     pub(super) entities: &'a HashMap<String, Entity>,
@@ -358,31 +365,112 @@ impl OperandReader<'_> {
         }
     }
 
-    fn measure(&self, tokens: &[Token<'_>]) -> Result<Measure, Diagnostic> {
-        let p = |name: &Token<'_>| self.point_ref(name.text());
-        Ok(match tokens {
-            [Word(K::Length), name] => match self.entities.get(name.text()) {
-                Some(Entity::Arc(index)) => Measure::ArcLength(*index),
-                _ => Measure::Length(self.segment(name.text())?),
-            },
-            [Word(K::Distance), point] => Measure::Distance(PointRef::Origin, p(point)?),
-            [Word(K::Distance), a, b]
-                if matches!(self.entities.get(b.text()), Some(Entity::Line(_)))
-                    || matches!(b, Word(K::XAxis | K::YAxis)) =>
+    fn call<'source, 'tokens>(
+        &self,
+        tokens: &'tokens [Token<'source>],
+    ) -> Result<MeasurementCall<'source, 'tokens>, Diagnostic> {
+        let [Word(operation), args @ ..] = tokens else {
+            return Err(self.error("expected a measurement"));
+        };
+        if let MeasurementArguments::Complete(operands, rest) =
+            measurement_arguments(*operation, args)
+        {
+            return Ok(MeasurementCall {
+                operation: *operation,
+                operands,
+                tail: rest,
+            });
+        }
+        let (signature, _) = operation
+            .measurement_signature()
+            .ok_or_else(|| self.error("expected a measurement"))?;
+        let replacement = self.legacy_measurement(tokens);
+        Err(self.error(match replacement {
+            Some(replacement) => format!("use '{replacement}' for this measurement"),
+            None => format!("expected {signature}"),
+        }))
+    }
+
+    fn legacy_measurement(&self, tokens: &[Token<'_>]) -> Option<String> {
+        if matches!(tokens.get(1), Some(Punct(S::Open))) {
+            return None;
+        }
+        let name = |token: &Token<'_>| token.text().to_owned();
+        Some(match tokens {
+            [Word(K::Length), path, ..] => format!("{}.length", name(path)),
+            [Word(K::Distance), a, b, Word(K::Along), axis, ..]
+            | [Word(K::Projection), a, b, Word(K::Along), axis, ..] => {
+                format!("projection({}, {}, {})", name(a), name(b), name(axis))
+            }
+            [Word(K::Distance), point, direction, ..]
+                if matches!(direction, Word(K::XAxis | K::YAxis))
+                    || matches!(self.entities.get(direction.text()), Some(Entity::Line(_))) =>
             {
-                Measure::Offset(p(a)?, self.supporting_line(b.text())?)
+                format!("offset({}, {})", name(point), name(direction))
             }
-            [Word(K::Distance), a, b] => self.point_span(a, b, None)?,
-            [Word(K::Offset), point, Word(K::From), direction] => {
-                Measure::Offset(p(point)?, self.supporting_line(direction.text())?)
+            [Word(K::Offset), point, Word(K::From), direction, ..] => {
+                format!("offset({}, {})", name(point), name(direction))
             }
-            [
-                Word(K::Distance | K::Projection),
-                a,
-                b,
-                Word(K::Along),
-                axis,
-            ] => self.point_span(a, b, Some(axis))?,
+            [Word(K::Distance), a, b, ..] => format!("distance({}, {})", name(a), name(b)),
+            [Word(K::Distance), point] => format!("distance(origin, {})", name(point)),
+            [Word(K::Angle), a, b, Word(K::At), point, ..] => {
+                format!("angle({}, {}, {})", name(a), name(b), name(point))
+            }
+            [Word(K::Angle), a, b] => format!("angle({}, {})", name(a), name(b)),
+            [Word(K::Angle), direction] => format!("angle(X, {})", name(direction)),
+            [Word(K::Gap), a, b, branch, ..] => {
+                format!("gap({}, {}, {})", name(a), name(b), name(branch))
+            }
+            [Word(K::Gap), a, b] => format!("gap({}, {})", name(a), name(b)),
+            [Word(K::Diameter), a, b, Word(K::Along), axis, ..] => {
+                format!("diameter({}, {}, {})", name(a), name(b), name(axis))
+            }
+            [Word(K::Diameter), a, b, ..] => format!("diameter({}, {})", name(a), name(b)),
+            [Word(op @ (K::Area | K::Perimeter)), path, ..] => {
+                format!("{}({})", op.spelling(), name(path))
+            }
+            _ => return None,
+        })
+    }
+
+    fn measure(&self, tokens: &[Token<'_>]) -> Result<Measure, Diagnostic> {
+        if let [Word(op), next, ..] = tokens {
+            if *op == K::Length && !matches!(next, Punct(_)) {
+                return Err(self.error(format!("use '{}.length' for path length", next.text())));
+            }
+            let MeasurementCall {
+                operation,
+                operands,
+                tail,
+            } = self.call(tokens)?;
+            if !tail.is_empty() {
+                return Err(self.error("unexpected text after measurement"));
+            }
+            return match (operation, operands.as_slice()) {
+                (K::Distance, [a, b]) => {
+                    if self.supporting_line(b.text()).is_ok() {
+                        return Err(self.error(format!(
+                            "distance requires two point references; use 'offset({}, {})' for a signed offset",
+                            a.text(), b.text()
+                        )));
+                    }
+                    self.point_span(a, b, None)
+                }
+                (K::Offset, [point, direction]) => Ok(Measure::Offset(
+                    self.point_ref(point.text())?,
+                    self.supporting_line(direction.text())?,
+                )),
+                (K::Projection, [a, b, axis]) => self.point_span(a, b, Some(axis)),
+                _ => Err(self.error("expected a linear driving measurement")),
+            };
+        }
+        Ok(match tokens {
+            [property] if let Some((name, Property::Length)) = Property::split(property.text()) => {
+                match self.entities.get(name) {
+                    Some(Entity::Arc(index)) => Measure::ArcLength(*index),
+                    _ => Measure::Length(self.segment(name)?),
+                }
+            }
             [property]
                 if let Some((name, axis @ (Property::Major | Property::Minor))) =
                     Property::split(property.text()) =>
@@ -530,22 +618,23 @@ impl OperandReader<'_> {
         Ok(Relation::Planar(Planar::Measure(measure, target)))
     }
 
-    fn angle(&self, tokens: &[Token<'_>]) -> Result<Angle, Diagnostic> {
-        let (from, to) = match tokens {
-            [Word(K::Angle), to] => (Locus::XAxis, to),
-            [Word(K::Angle), from, to] => (self.supporting_line(from.text())?, to),
-            _ => return Err(self.error("expected an angle with one or two directions")),
-        };
+    fn angle(&self, from: Token<'_>, to: Token<'_>) -> Result<Angle, Diagnostic> {
         Ok(Angle {
-            from,
+            from: self.supporting_line(from.text())?,
             to: self.supporting_line(to.text())?,
         })
     }
 
     fn angle_relation(&self, lhs: &[Token<'_>], rhs: &[Token<'_>]) -> Result<Relation, Diagnostic> {
         let target = match rhs {
-            [Word(K::Angle), direction, ..] if !matches!(direction, Punct(_)) => {
-                AngleTarget::Angle(self.angle(rhs)?)
+            tokens if starts_angle(tokens) => {
+                let MeasurementCall { operands, tail, .. } = self.call(tokens)?;
+                let ([from, to], []) = (operands.as_slice(), tail) else {
+                    return Err(
+                        self.error("an angle target needs two directions in 'angle(FROM, TO)'")
+                    );
+                };
+                AngleTarget::Angle(self.angle(*from, *to)?)
             }
             tokens => {
                 AngleTarget::Degrees((-self.scalar(tokens, QuantityKind::Angle)?).rem_euclid(360.0))
@@ -562,14 +651,24 @@ impl OperandReader<'_> {
     }
 
     fn angular_measure(&self, tokens: &[Token<'_>]) -> Result<AngularMeasure, Diagnostic> {
-        match tokens {
-            [Word(K::Angle), a, b, Word(K::At), p] => Ok(AngularMeasure::Contact(
+        let MeasurementCall { operands, tail, .. } = self.call(tokens)?;
+        match (operands.as_slice(), tail) {
+            ([a, b, point], []) => Ok(AngularMeasure::Contact(
                 self.locus(a.text())?,
                 self.locus(b.text())?,
-                self.point_ref(p.text())?,
+                self.point_ref(point.text())?,
             )),
-            _ => self.angle(tokens).map(AngularMeasure::Angle),
+            ([from, to], []) => self.angle(*from, *to).map(AngularMeasure::Angle),
+            _ => Err(self.error("unexpected text after angle measurement")),
         }
+    }
+
+    fn gap(&self, tokens: &[Token<'_>]) -> Result<Gap, Diagnostic> {
+        let MeasurementCall { operands, tail, .. } = self.call(tokens)?;
+        if !tail.is_empty() {
+            return Err(self.error("unexpected text after gap measurement"));
+        }
+        self.pair(&operands, false).map(|(gap, _)| gap)
     }
 
     fn pair(&self, operands: &[Token<'_>], tangent: bool) -> Result<(Gap, bool), Diagnostic> {
@@ -851,7 +950,7 @@ impl OperandReader<'_> {
             )));
         }
         let subject = match lhs {
-            [Word(K::Gap), operands @ ..] => BoundSubject::Gap(self.pair(operands, false)?.0),
+            [Word(K::Gap), _next, ..] => BoundSubject::Gap(self.gap(lhs)?),
             _ => BoundSubject::Measure(self.measure(lhs)?),
         };
         let target = if starts_measure(rhs)
@@ -898,7 +997,7 @@ impl OperandReader<'_> {
             match lhs {
                 [Word(K::Gap), _, ..] => {
                     return Ok(Relation::Planar(Planar::Gap(
-                        self.pair(&lhs[1..], false)?.0,
+                        self.gap(lhs)?,
                         self.scalar(rhs, QuantityKind::Length)?,
                     )));
                 }
@@ -1226,8 +1325,12 @@ fn starts_measure(tokens: &[Token<'_>]) -> bool {
             Word(K::Length | K::Distance | K::Offset | K::Projection),
             operand,
             ..,
-        ] => !matches!(operand, Punct(_)),
+        ] => !matches!(operand, Punct(symbol) if *symbol != S::Open),
         [property, ..] => Property::measured_size(property.text()).is_some(),
         [] => false,
     }
+}
+
+fn starts_angle(tokens: &[Token<'_>]) -> bool {
+    matches!(tokens, [Word(K::Angle), operand, ..] if !matches!(operand, Punct(symbol) if *symbol != S::Open))
 }

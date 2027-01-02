@@ -4,7 +4,7 @@ sketch drag_coupled_lines
     line Rise = B -- C
     line Top = C -- D
     line Side = D -- A
-    reference material = area Base
+    reference material = area(Base)
     constrain
         A = origin
         B = (4, 0)
@@ -12,7 +12,7 @@ sketch drag_coupled_lines
         perpendicular Base Rise
         parallel Base Top
         parallel Side Rise
-        distance A D along Y >= 1
-        length Side >= 1
+        projection(A, D, Y) >= 1
+        Side.length >= 1
     render
         hatch Base angle 35 spacing 0.2

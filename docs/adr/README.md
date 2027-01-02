@@ -15,7 +15,7 @@
 | [0011 Section hatching](0011-section-hatching.md) | Proposed |
 | [0012 Incremental solving](0012-incremental-solving.md) | Proposed |
 | [0013 Grid constraints and editor snapping](0013-grid-constraints-and-editor-snapping.md) | Accepted |
-| [0014 Measurement properties and calls](0014-measurement-properties-and-calls.md) | Proposed |
+| [0014 Measurement properties and calls](0014-measurement-properties-and-calls.md) | Accepted |
 
 Use the [record template](template.md) and [Geomera vocabulary](../vocabulary.md)
 for new decisions.

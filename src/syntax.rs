@@ -125,6 +125,20 @@ impl Keyword {
         matches!(self, Self::XAxis | Self::YAxis)
     }
 
+    pub(super) fn measurement_signature(self) -> Option<(&'static str, Range<usize>)> {
+        Some(match self {
+            Self::Distance => ("distance(A, B)", 2..3),
+            Self::Offset => ("offset(P, DIRECTION)", 2..3),
+            Self::Projection => ("projection(A, B, DIRECTION)", 3..4),
+            Self::Angle => ("angle(FROM, TO) or angle(FIRST, SECOND, POINT)", 2..4),
+            Self::Gap => ("gap(FIRST, SECOND) or gap(FIRST, SECOND, BRANCH)", 2..4),
+            Self::Diameter => ("diameter(A, B) or diameter(A, B, DIRECTION)", 2..4),
+            Self::Area => ("area(OUTER_PATH)", 1..2),
+            Self::Perimeter => ("perimeter(OUTER_PATH)", 1..2),
+            _ => return None,
+        })
+    }
+
     fn help(self) -> (&'static str, &'static str) {
         match self {
             Self::Sketch => ("sketch bracket", "Start a sketch and give it a name."),
@@ -133,15 +147,15 @@ impl Keyword {
                 "Name a value or arithmetic expression for reuse in dimensional constraints.",
             ),
             Self::Reference => (
-                "reference span = length Edge",
+                "reference span = Edge.length",
                 "Name a read-only measurement of the solved sketch.",
             ),
             Self::Area => (
-                "reference material = area Plate",
+                "reference material = area(Plate)",
                 "Measure material area inside a closed profile, excluding its holes.",
             ),
             Self::Perimeter => (
-                "reference perimeter = perimeter Plate",
+                "reference perimeter = perimeter(Plate)",
                 "Measure the length of a profile's outer boundary and hole boundaries.",
             ),
             Self::Units => (
@@ -222,7 +236,7 @@ impl Keyword {
                 "Start a block of drawing options, annotations, and hatching.",
             ),
             Self::Dimension => (
-                "dimension length AB above",
+                "dimension AB.length above",
                 "Annotate one solved measurement. A dimension row adds no constraint.",
             ),
             Self::Dimensions => (
@@ -255,7 +269,7 @@ impl Keyword {
             ),
             Self::Off => ("dimensions off", "Hide the selected rendering option."),
             Self::Disabled => (
-                "disabled length AB = 80",
+                "disabled AB.length = 80",
                 "Keep a constraint in the source without applying it to the sketch.",
             ),
             Self::Prefer => (
@@ -286,31 +300,31 @@ impl Keyword {
                 "Make the directions of two segments meet at a right angle.",
             ),
             Self::Length => (
-                "length AB = 80",
+                "AB.length = 80",
                 "Measure the length along a segment or circular arc.",
             ),
             Self::Distance => (
-                "distance A B = 10",
-                "Measure unsigned distance between two points. Omit the second point to measure from the origin.",
+                "distance(A, B) = 10",
+                "Measure unsigned distance between two points. Use origin as an operand to measure from it.",
             ),
             Self::Diameter => (
-                "dimension diameter Lower Upper along Y right",
+                "dimension diameter(Lower, Upper, Y) right",
                 "Draw an unsigned diameter across a section between two opposite points.",
             ),
             Self::Offset => (
-                "offset P from Edge = -5",
+                "offset(P, Edge) = -5",
                 "Measure signed perpendicular distance from a directed supporting line or axis. Left is positive.",
             ),
             Self::Projection => (
-                "projection A B along X = -5",
+                "projection(A, B, X) = -5",
                 "Measure the signed component from A to B along a directed line or axis.",
             ),
             Self::Angle => (
-                "angle AB CD = 30\nangle Edge Cap at P = -90",
+                "angle(AB, CD) = 30\nangle(Edge, Cap, P) = -90",
                 "Measure a turn in degrees. Positive angles turn clockwise. In a hatch row, angle sets the stroke direction.",
             ),
             Self::Gap => (
-                "gap AB H right = 3",
+                "gap(AB, H, right) = 3",
                 "Measure boundary clearance or the signed offset between parallel supporting lines.",
             ),
             Self::Refract | Self::Across | Self::Ratio => (
@@ -362,19 +376,19 @@ impl Keyword {
                 "Name the directed supporting line for a point's side constraint.",
             ),
             Self::Left => (
-                "dimension length Edge left",
+                "dimension Edge.length left",
                 "Choose the left side of a directed contact line or the negative X side of a dimension.",
             ),
             Self::Right => (
-                "dimension length Edge right",
+                "dimension Edge.length right",
                 "Choose the right side of a directed contact line or the positive X side of a dimension.",
             ),
             Self::Above => (
-                "dimension length AB above 12",
+                "dimension AB.length above 12",
                 "Place the dimension on the positive Y side. An optional number fixes the perpendicular offset in sketch units.",
             ),
             Self::Below => (
-                "dimension length AB below",
+                "dimension AB.length below",
                 "Place the dimension on the negative Y side. An optional number fixes the perpendicular offset in sketch units.",
             ),
             Self::Internal => (
@@ -426,6 +440,7 @@ spellings!(pub Property {
     Center => "center",
     Radius => RADIUS,
     Diameter => DIAMETER,
+    Length => "length",
     Sweep => "sweep",
     Major => "major",
     Minor => "minor",
@@ -448,6 +463,7 @@ impl Property {
                 property,
                 Self::Radius
                     | Self::Diameter
+                    | Self::Length
                     | Self::Major
                     | Self::Minor
                     | Self::Focal
@@ -480,6 +496,48 @@ impl<'a> Token<'a> {
             Self::Word(keyword) => keyword.spelling(),
             Self::Punct(symbol) => symbol.spelling(),
             Self::Text(text) => text,
+        }
+    }
+}
+
+/// Read a measurement call or the prefix of one in an unfinished source row.
+/// Measurement operands are references or branch names, each one token.
+pub(super) enum MeasurementArguments<'source, 'tokens> {
+    Complete(SmallVec<[Token<'source>; 3]>, &'tokens [Token<'source>]),
+    Incomplete(SmallVec<[Token<'source>; 3]>),
+    Invalid,
+}
+
+pub(super) fn measurement_arguments<'source, 'tokens>(
+    operation: Keyword,
+    tokens: &'tokens [Token<'source>],
+) -> MeasurementArguments<'source, 'tokens> {
+    use MeasurementArguments::{Complete, Incomplete, Invalid};
+    use Token::Punct;
+    let Some((_, arity)) = operation.measurement_signature() else {
+        return Invalid;
+    };
+    let [Punct(Symbol::Open), remaining @ ..] = tokens else {
+        return Invalid;
+    };
+    let mut remaining = remaining;
+    let mut operands = SmallVec::new();
+    loop {
+        match remaining {
+            [] => return Incomplete(operands),
+            [operand, tail @ ..] if !matches!(operand, Punct(_)) => {
+                operands.push(*operand);
+                match tail {
+                    [Punct(Symbol::Close), tail @ ..] if arity.contains(&operands.len()) => {
+                        return Complete(operands, tail);
+                    }
+                    [Punct(Symbol::Comma), tail @ ..] if operands.len() + 1 < arity.end => {
+                        remaining = tail;
+                    }
+                    _ => return Invalid,
+                }
+            }
+            _ => return Invalid,
         }
     }
 }
@@ -754,7 +812,11 @@ pub struct SourceKeywordHelp {
 
 /// Spellings recognized as sketch language keywords.
 pub fn source_keywords() -> impl Iterator<Item = &'static str> {
-    Keyword::ALL.iter().copied().map(Keyword::spelling)
+    Keyword::ALL
+        .iter()
+        .copied()
+        .filter(|keyword| *keyword != Keyword::Length)
+        .map(Keyword::spelling)
 }
 
 /// Spellings recognized after an entity name and a dot.
@@ -776,18 +838,6 @@ pub fn source_keyword_help(line: &str, byte: usize) -> Option<SourceKeywordHelp>
                 "hatch Wall angle 45 spacing 2",
                 "Set the hatch direction in degrees. Positive angles turn clockwise.",
             ),
-            (
-                Some(Token::Word(Keyword::Dimension)),
-                Keyword::Length
-                | Keyword::Distance
-                | Keyword::Offset
-                | Keyword::Projection
-                | Keyword::Angle,
-            ) => (
-                "dimension length Edge above\ndimension projection A B along X\ndimension angle Edge Cap at P",
-                "Choose a solved measurement to annotate in the drawing.",
-            ),
-            (Some(Token::Word(Keyword::Offset)), Keyword::From) => Keyword::Offset.help(),
             (_, Keyword::From | Keyword::To)
                 if matches!(
                     parts.as_slice(),
@@ -824,13 +874,6 @@ pub fn source_keyword_help(line: &str, byte: usize) -> Option<SourceKeywordHelp>
                 "cutline B Bottom Top left",
                 "Point both arrows to this side as you travel from the first point to the second.",
             ),
-            (
-                Some(Token::Word(Keyword::Distance | Keyword::Projection | Keyword::Dimension)),
-                Keyword::Along,
-            ) => (
-                "projection A B along X = 10",
-                "Project the displacement onto the named direction.",
-            ),
             _ => keyword.help(),
         };
         return Some(SourceKeywordHelp {
@@ -850,6 +893,10 @@ pub fn source_keyword_help(line: &str, byte: usize) -> Option<SourceKeywordHelp>
             Property::Center => (
                 "H.center = A",
                 "Use the center of a circle, arc, ellipse, or hyperbola as a point.",
+            ),
+            Property::Length => (
+                "Edge.length = 20",
+                "Measure or drive the length along a line or circular arc.",
             ),
             Property::Radius => ("H.radius = 5", "Measure or set the radius in sketch units."),
             Property::Diameter => (
@@ -1202,12 +1249,6 @@ fn keyword_indices(tokens: &[Token<'_>]) -> SmallVec<[usize; 8]> {
         mark(start);
     }
 
-    let is_comparison = |token: &Token<'_>| {
-        matches!(
-            token,
-            Punct(Symbol::Equal | Symbol::AtLeast | Symbol::AtMost)
-        )
-    };
     let mut modifier = |index| mark(start + index);
     match statement {
         [
@@ -1250,28 +1291,6 @@ fn keyword_indices(tokens: &[Token<'_>]) -> SmallVec<[usize; 8]> {
             modifier(3);
             if matches!(rest, [Word(K::Reversed)]) {
                 modifier(5);
-            }
-        }
-        [
-            Word(K::Reference),
-            _,
-            Punct(Symbol::Equal),
-            Word(
-                K::Length
-                | K::Distance
-                | K::Offset
-                | K::Projection
-                | K::Angle
-                | K::Area
-                | K::Perimeter,
-            ),
-            ..,
-        ] => {
-            modifier(3);
-            match &statement[3..] {
-                [Word(K::Distance | K::Projection), _, _, Word(K::Along), _] => modifier(6),
-                [Word(K::Offset), _, Word(K::From), _] => modifier(5),
-                _ => {}
             }
         }
         [
@@ -1390,39 +1409,24 @@ fn keyword_indices(tokens: &[Token<'_>]) -> SmallVec<[usize; 8]> {
             }
         }
         [Word(K::Dimension), measurement @ ..] => {
-            if matches!(
-                measurement.first(),
-                Some(Word(
-                    K::Length | K::Distance | K::Offset | K::Projection | K::Angle | K::Diameter
-                ))
-            ) {
-                modifier(1);
-            }
-            let side = match measurement {
-                [Word(K::Length), _, ..] => 3,
-                [Word(K::Offset), _, Word(K::From), _, ..] => {
-                    modifier(3);
-                    5
+            let end = match measurement {
+                [Word(op), args @ ..]
+                    if *op != K::Angle
+                        && op.measurement_signature().is_some()
+                        && let MeasurementArguments::Complete(_, tail) =
+                            measurement_arguments(*op, args) =>
+                {
+                    statement.len() - tail.len()
                 }
-                [
-                    Word(K::Distance | K::Diameter | K::Projection),
-                    _,
-                    _,
-                    Word(K::Along),
-                    _,
-                    ..,
-                ] => {
-                    modifier(4);
-                    6
-                }
-                [Word(K::Distance | K::Diameter), _, _, ..] => 4,
-                _ => return marked,
+                [Punct(Symbol::Open), _, Punct(Symbol::Close), ..] => 4,
+                [property, ..] if Property::measured_size(property.text()).is_some() => 2,
+                _ => statement.len(),
             };
             if matches!(
-                statement.get(side),
+                statement.get(end),
                 Some(Word(K::Above | K::Below | K::Left | K::Right))
             ) {
-                modifier(side);
+                modifier(end);
             }
         }
         [
@@ -1441,23 +1445,6 @@ fn keyword_indices(tokens: &[Token<'_>]) -> SmallVec<[usize; 8]> {
             modifier(7);
         }
         [Word(K::Tangent), operands @ ..] => contact_modifiers(operands, &mut modifier),
-        [Word(K::Gap), operands @ ..] => {
-            let limit = operands
-                .iter()
-                .position(is_comparison)
-                .unwrap_or(operands.len());
-            contact_modifiers(&operands[..limit], &mut modifier);
-        }
-        [
-            Word(K::Distance | K::Projection),
-            _,
-            _,
-            Word(K::Along),
-            _,
-            ..,
-        ] => modifier(3),
-        [Word(K::Offset), _, Word(K::From), _, ..] => modifier(2),
-        [Word(K::Angle), _, _, Word(K::At), _, ..] => modifier(3),
         [_, Punct(Symbol::Equal), Word(K::Origin)] => modifier(2),
         [
             _,
@@ -1468,52 +1455,27 @@ fn keyword_indices(tokens: &[Token<'_>]) -> SmallVec<[usize; 8]> {
         ] => modifier(2),
         _ => {}
     }
-    // A measurement on the right-hand side has the same meaning as on the left.
-    let measurement = matches!(
-        statement.first(),
-        Some(Word(
-            K::Length | K::Distance | K::Offset | K::Projection | K::Angle | K::Gap
-        ))
-    ) && !matches!(statement.get(1), Some(Punct(Symbol::Equal)));
-    if (measurement
-        || statement
-            .first()
-            .is_some_and(|token| Property::measured_size(token.text()).is_some()))
-        && let Some(equal) = statement.iter().position(is_comparison)
-    {
-        let rhs = &statement[equal + 1..];
-        let factor = if matches!(rhs, [_, Punct(Symbol::Multiply), ..]) {
-            2
-        } else {
-            0
+    for (index, pair) in statement.windows(2).enumerate() {
+        let [Word(op), Punct(Symbol::Open)] = pair else {
+            continue;
         };
-        if matches!(
-            rhs.get(factor..),
-            Some([
-                Word(K::Length | K::Distance | K::Offset | K::Projection | K::Angle),
+        if op.measurement_signature().is_none() {
+            continue;
+        }
+        if index != 0 {
+            modifier(index);
+        }
+        if *op == K::Gap
+            && let [
                 _,
-                ..
-            ])
-        ) {
-            modifier(equal + 1 + factor);
-            if matches!(
-                rhs.get(factor..),
-                Some([
-                    Word(K::Distance | K::Projection),
-                    _,
-                    _,
-                    Word(K::Along),
-                    _,
-                    ..
-                ])
-            ) {
-                modifier(equal + 4 + factor);
-            } else if matches!(
-                rhs.get(factor..),
-                Some([Word(K::Offset), _, Word(K::From), _, ..])
-            ) {
-                modifier(equal + 3 + factor);
-            }
+                Punct(Symbol::Comma),
+                _,
+                Punct(Symbol::Comma),
+                Word(K::Left | K::Right | K::External | K::Internal),
+                ..,
+            ] = &statement[index + 2..]
+        {
+            modifier(index + 6);
         }
     }
     marked
@@ -1574,17 +1536,16 @@ mod tests {
 
     #[test]
     fn highlights_keywords_and_comments_without_reserving_point_names() {
-        let spans = source_highlights("    prefer distance A B=2 # check").collect::<Vec<_>>();
-        assert_eq!(
-            spans,
-            [
-                SourceHighlight::Keyword(4..10),
-                SourceHighlight::Keyword(11..19),
-                SourceHighlight::Operator(23..24),
-                SourceHighlight::Number(24..25),
-                SourceHighlight::Comment(26..33)
-            ]
-        );
+        let line = "    prefer distance(A, B)=2 # check";
+        let words: Vec<_> = source_highlights(line)
+            .filter_map(|highlight| match highlight {
+                SourceHighlight::Keyword(bytes) | SourceHighlight::Comment(bytes) => {
+                    Some(&line[bytes])
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(words, ["prefer", "distance", "# check"]);
         assert_eq!(
             source_highlights("    distance = origin").collect::<Vec<_>>(),
             [
@@ -1603,7 +1564,7 @@ mod tests {
     #[test]
     fn highlights_only_builtin_origin_references_as_origin() {
         for source in [
-            "distance P origin = 2",
+            "distance(P, origin) = 2",
             "sketch = origin",
             "origin.x = 0",
             "origin.y = 0",
@@ -1707,7 +1668,7 @@ mod tests {
         for (line, name) in [
             ("sketch sample", "sample"),
             ("param span = 20", "span"),
-            ("reference perimeter = length AB", "perimeter"),
+            ("reference perimeter = AB.length", "perimeter"),
         ] {
             let names: Vec<_> = source_highlights(line)
                 .filter_map(|span| match span {
@@ -1803,14 +1764,14 @@ mod tests {
 
     #[test]
     fn section_diameter_help_distinguishes_the_modifier_from_point_names() {
-        let line = "    dimension diameter diameter B along Y right 6";
+        let line = "    dimension diameter(diameter, B, Y) right 6";
         let keywords: Vec<_> = source_highlights(line)
             .filter_map(|span| match span {
                 SourceHighlight::Keyword(bytes) => Some(&line[bytes]),
                 _ => None,
             })
             .collect();
-        assert_eq!(keywords, ["dimension", "diameter", "along", "right"]);
+        assert_eq!(keywords, ["dimension", "diameter", "right"]);
         let first = line.find("diameter").unwrap();
         let second = line.rfind("diameter").unwrap();
         assert!(
@@ -1844,14 +1805,14 @@ mod tests {
         assert!(source_keyword_help(hatch, hatch.find("hatch hatch").unwrap() + 6).is_none());
         assert!(source_keyword_help(hatch, hatch.rfind("angle").unwrap()).is_none());
         assert!(at("    line angle = A -- B", "angle").is_none());
-        assert!(at("    dimension angle AB left", "left").is_none());
-        assert!(at("    dimension length AB left", "left").is_some());
+        assert!(at("    dimension angle(X, AB) left", "left").is_none());
+        assert!(at("    dimension AB.length left", "left").is_some());
         assert!(at("    distance = length", "length").is_none());
-        assert!(at("    length AB = 2*length CD+5", "length CD").is_some());
-        assert!(at("    angle AB Cap at P = 30", "at P").is_some());
+        assert!(at("    AB.length = 2*CD.length+5", "length+5").is_some());
+        assert!(at("    angle(AB, Cap, P) = 30", "angle").is_some());
         assert!(at("    tangent supporting AB left", "supporting").is_none());
-        assert!(at("    offset P from Edge = -5", "from").is_some());
-        assert!(at("    reference span = projection A B along X", "along").is_some());
+        assert!(at("    offset(P, Edge) = -5", "offset").is_some());
+        assert!(at("    reference span = projection(A, B, X)", "projection").is_some());
         assert!(at("    line Kept = Guide from A to B", "from").is_some());
         assert!(at("    tangent AB H left at P", "left").is_some());
         assert!(at("    tangent AB H left at P", "at P").is_some());
@@ -1879,8 +1840,8 @@ mod tests {
     #[test]
     fn bound_rows_highlight_both_operands_and_contact_modifiers() {
         for (source, expected) in [
-            ("length Rail<=length Guide", &["length", "length"][..]),
-            ("gap Rail Hole left>=3", &["gap", "left"][..]),
+            ("Rail.length<=offset(P, Guide)", &["offset"][..]),
+            ("gap(Rail, Hole, left)>=3", &["gap", "left"][..]),
             ("right P of Rail", &["right", "of"][..]),
         ] {
             let words: Vec<_> = source_highlights(source)

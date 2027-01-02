@@ -36,19 +36,19 @@ impl Builtin {
                 "Origin",
                 "Built-in point reference",
                 "The origin is the point (0, 0) where the X and Y axes cross. Use it as a point reference without declaring it.",
-                "A = origin\ndistance A origin = 10",
+                "A = origin\ndistance(A, origin) = 10",
             ),
             Self::XAxis => (
                 "X axis",
                 "Built-in sketch axis",
                 "The horizontal axis through the origin. Points on X have Y coordinate 0. Positive X points right.",
-                "on P X\ndistance A B along X = 10\nsymmetric A B about X",
+                "on P X\nprojection(A, B, X) = 10\nsymmetric A B about X",
             ),
             Self::YAxis => (
                 "Y axis",
                 "Built-in sketch axis",
                 "The vertical axis through the origin. Points on Y have X coordinate 0. Positive Y points up.",
-                "on P Y\ndistance A B along Y = 10\nsymmetric A B about Y",
+                "on P Y\nprojection(A, B, Y) = 10\nsymmetric A B about Y",
             ),
         };
         Card {
@@ -154,7 +154,7 @@ mod tests {
             ("    A = B # origin", "origin", None),
             ("    on P X", "X", Some(XAxis)),
             ("    on P Y", "Y", Some(YAxis)),
-            ("    distance A B along X = 10", "X", Some(XAxis)),
+            ("    projection(A, B, X) = 10", "X", Some(XAxis)),
             ("    symmetric A B about Y", "Y", Some(YAxis)),
             ("    A.x = 0", "x", None),
             ("sketch X", "X", None),

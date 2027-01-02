@@ -148,7 +148,7 @@ results from an earlier gesture.
   that the free endpoint gets a grab cursor and adds a horizontal position
   preference. Check Escape, one-step undo and redo, ambiguous targets,
   and a subsequent save through the normal editor command.
-- Open the bracket and edit `length AB = 80` through its canvas label.
+- Open the bracket and edit `AB.length = 80` through its canvas label.
   Check that the literal changes and the new solve updates the drawing.
   Check a signed dimension, invalid input, an infeasible edit that
   publishes diagnostics, and a computed label that reveals its source.

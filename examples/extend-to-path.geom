@@ -11,4 +11,4 @@ sketch extend_to_path
 
     render
         construction on
-        dimension length Tail below
+        dimension Tail.length below

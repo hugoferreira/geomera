@@ -103,7 +103,7 @@ fn contact_tangency_and_contact_angle_read_bounded_ellipse_geometry() {
     let source = TRIM
         .replace("point O, A, B", "point O, A, B, L, R")
         .replace("line Base", "construction line Edge = L -- R\n    line Base")
-        .replace("Rim.sweep = -90", "Rim.sweep = -90\n        Edge = (4, -1) -- (4, 1)\n        tangent Edge Rim at A\n        angle Edge Rim at A = 0");
+        .replace("Rim.sweep = -90", "Rim.sweep = -90\n        Edge = (4, -1) -- (4, 1)\n        tangent Edge Rim at A\n        angle(Edge, Rim, A) = 0");
     let report = solve_source(&source);
     assert_eq!(report.status, SolveStatus::Solved, "{report:?}");
 }
@@ -140,7 +140,7 @@ fn a_large_independent_dimension_does_not_allow_swapped_semiaxes() {
         B = (0, 0.5)
         L = origin
         R = (1000000000, 0)
-        length Long = 1000000000";
+        Long.length = 1000000000";
     assert!(!solve_source(source).status.is_feasible());
 }
 
@@ -166,7 +166,7 @@ fn incidence_uses_actual_axes_when_the_sketch_scale_is_large() {
         P = (0.000001, 0)
         L = origin
         R = (1000000000, 0)
-        length Long = 1000000000
+        Long.length = 1000000000
         on P Bore";
     let report = solve_source(source);
     assert_eq!(report.status, SolveStatus::Inconsistent);

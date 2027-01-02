@@ -22,4 +22,4 @@ sketch section
         Island = (8, 8) radius 1
     render
         hatch Base
-        dimension length Base below
+        dimension Base.length below

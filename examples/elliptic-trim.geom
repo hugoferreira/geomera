@@ -5,7 +5,7 @@ sketch elliptic_trim
     ellipse Rim = Guide from A to B
     line Base = O -- A
     line Side = B -- O
-    reference material = area Rim
+    reference material = area(Rim)
     reference turn = Rim.sweep
     constrain
         O = origin

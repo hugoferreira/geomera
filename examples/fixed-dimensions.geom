@@ -13,7 +13,7 @@ sketch fixed_dimensions
         D = (60, 22)
         E = (0, 22)
     render
-        dimension length First below 6
-        dimension length Second below 6
-        dimension projection A C along X below 14
-        dimension length Right right 8
+        dimension First.length below 6
+        dimension Second.length below 6
+        dimension projection(A, C, X) below 14
+        dimension Right.length right 8

@@ -8,7 +8,7 @@ sketch contact_angle
         Cap.sweep = 270
         Edge = (-24, 0) -- (-7, 0)
         P = (-16, 0)
-        angle Edge Cap at P >= -100
-        angle Edge Cap at P <= -80
+        angle(Edge, Cap, P) >= -100
+        angle(Edge, Cap, P) <= -80
     render
-        dimension angle Edge Cap at P
+        dimension angle(Edge, Cap, P)

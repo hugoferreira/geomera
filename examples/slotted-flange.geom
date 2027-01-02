@@ -28,8 +28,8 @@ sketch slotted_flange
     render
         construction on
         hatch Base angle 45 spacing 2.5
-        dimension length Top above
-        dimension length SlotBase below
+        dimension Top.length above
+        dimension SlotBase.length below
         dimension Left.radius
         dimension Right.radius
         dimension MountL.diameter

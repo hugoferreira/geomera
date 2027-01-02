@@ -744,30 +744,52 @@ fn parse_sketch(
             line,
         };
         let operands = &tokens[1..];
-        let mut dimension = match reader.dimension_annotation(operands) {
-            Ok(mut dimension) => {
-                dimension.driver = unique_dimension_target(&dimension_targets, dimension.measure)
-                    .map(|target| target.driver());
-                dimension
-            }
-            Err(error) => {
-                let Some(measure) = operands
-                    .first()
-                    .and_then(|token| reference_sources.get(token.text()))
-                else {
-                    return Err(error);
-                };
+        let mut dimension = match operands {
+            [Punct(S::Open), name, Punct(S::Close), placement @ ..] => {
+                let measure = reference_sources.get(name.text()).ok_or_else(|| {
+                    syntax(
+                        line,
+                        format!("unknown reference measurement '{}'", name.text()),
+                    )
+                })?;
                 if matches!(measure.first(), Some(Word(K::Area | K::Perimeter))) {
                     return Err(syntax(
                         line,
                         "profile reference values do not have graphical dimension notation",
                     ));
                 }
-                let expanded: Vec<_> = measure.iter().chain(&operands[1..]).copied().collect();
+                let expanded: Vec<_> = measure.iter().chain(placement).copied().collect();
                 let mut dimension = reader.dimension_annotation(&expanded)?;
                 dimension.named_reference = true;
                 dimension
             }
+            _ => match reader.dimension_annotation(operands) {
+                Ok(mut dimension) => {
+                    dimension.driver =
+                        unique_dimension_target(&dimension_targets, dimension.measure)
+                            .map(|target| target.driver());
+                    dimension
+                }
+                Err(error) => {
+                    if let [name, suffix @ ..] = operands
+                        && matches!(
+                            suffix,
+                            [] | [Word(K::Above | K::Below | K::Left | K::Right), ..]
+                        )
+                        && reference_sources.contains_key(name.text())
+                        && !reader.legacy_unary_dimension(operands)
+                    {
+                        return Err(syntax(
+                            line,
+                            format!(
+                                "use 'dimension ({})' to draw this named reference",
+                                name.text()
+                            ),
+                        ));
+                    }
+                    return Err(error);
+                }
+            },
         };
         if let Some(driver) = dimension.driver.filter(|driver| driver.literal.is_none())
             && let Some(constraint) = sketch

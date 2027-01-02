@@ -12,6 +12,7 @@
 | Path | A declared line, circle, arc, conic, or spline. | [Sketch language](language.md#entities), `SourceEntityKind::Path` in [source syntax](../src/syntax.rs) |
 | Path reference | A use of a declared path name, such as `H` in `H.center`. | `SourceHighlight::Path` in [source syntax](../src/syntax.rs) |
 | Property | A dot suffix that identifies a feature, coordinate, or measurement, such as `.center`, `.x`, or `.radius`. | `SourceProperty` in [the library](../src/lib.rs) |
+| Measurement call | A named measurement with its operands in parentheses, such as `distance(A, B)` or `angle(X, Rail)`. | [Dimensions and angles](language.md#dimensions-and-angles) |
 | Line | The finite segment between two named points. | [Sketch language](language.md#entities) |
 | Curve | A curved path, such as a circle, arc, conic, or spline. The typed IR stores conics and splines in its `curves` collection. | [Curve geometry](../src/curve_geometry.rs) |
 | Circular arc | A bounded portion of a circle between named endpoints, with a named center and counterclockwise travel by default. | [Sketch language](language.md#entities) |

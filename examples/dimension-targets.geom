@@ -8,9 +8,9 @@ sketch dimension_targets
         Edge = (0, 0) -- (12, 0)
         Gauge = (0, 6) -- (5, 6)
         H = (12, 6) radius 2
-        prefer length Edge = 2*length Gauge+4
+        prefer Edge.length = 2*Gauge.length+4
         prefer H.radius = 3
     render
-        dimension length Edge below
-        dimension length Gauge above
+        dimension Edge.length below
+        dimension Gauge.length above
         dimension H.radius

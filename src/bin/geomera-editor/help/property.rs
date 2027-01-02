@@ -77,6 +77,13 @@ static PROPERTIES: &[Property] = &[
         )
     },
     Property::new(
+        SourceProperty::Length,
+        ".length",
+        "Measure or drive the length along a line or circular arc.",
+        "Edge.length = 20",
+        Length,
+    ),
+    Property::new(
         SourceProperty::Radius,
         ".radius",
         "Measure or constrain the distance from a circle or circular arc's center to its edge.",

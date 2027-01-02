@@ -1,5 +1,7 @@
 # Sketch language
 
+See the [formal grammar](language-grammar.md) and the [measurement migration guide](language-migration.md).
+
 ## Start with a segment
 
 ```geomera
@@ -8,8 +10,8 @@ sketch edge
     line Edge = A -- B
     constrain
         A = origin
-        angle Edge = 0
-        length Edge = 20
+        angle(X, Edge) = 0
+        Edge.length = 20
 ```
 
 Save this as `edge.geom` and run
@@ -68,7 +70,7 @@ sketch rail
     constrain
         A = origin
         horizontal AB
-        length AB = 10
+        AB.length = 10
         snap B
 ```
 
@@ -200,7 +202,7 @@ curve and its sweep convention.
 
 `on P Rim` checks the bounded trim including endpoints. `Rim.support`
 opens the full ellipse to incidence and contact. Use `tangent Edge Rim at P`
-or `angle Edge Rim at P = 90` for contact at a named point. Mark the guide
+or `angle(Edge, Rim, P) = 90` for contact at a named point. Mark the guide
 as construction geometry when only its trim should appear in the profile.
 [Full ellipse example](../examples/oblique-bore.geom) ·
 [Trimmed ellipse example](../examples/elliptic-trim.geom)
@@ -269,8 +271,8 @@ a trim endpoint, use the derivative from inside the retained interval.
 | `A = origin` or `A = (3, -2)` | Fix the coordinates of a point. |
 | `horizontal AB` or `vertical AB` | Align the segment with a sketch axis. |
 | `parallel AB CD` or `perpendicular AB BC` | Constrain the segment directions. |
-| `length AB = 80` | Set a segment length. |
-| `length AB >= 80` | Set a lower bound on a segment length. |
+| `AB.length = 80` | Set a segment length. |
+| `AB.length >= 80` | Set a lower bound on a segment length. |
 | `H.center = A` | Center a circle on a point. |
 | `H.center = midpoint(A, C)` | Center a circle halfway between two points. |
 | `H.diameter = 10` | Set a circle diameter. |
@@ -348,37 +350,38 @@ Lengths and distances use sketch units. Projection follows the named line
 from start to end, or the positive direction of `X` or `Y`.
 Angles are in degrees, clockwise when positive and counterclockwise when negative.
 They run from the first direction to the second.
-With one direction, the first direction is the sketch's positive X axis.
+Use `angle(X, Edge)` to measure a bearing from the positive X axis.
 
-Read `length Edge` as the length along an entity. Properties such as
-`Corner.radius` and `Corner.sweep` refer to a single entity. `distance A B`
-measures unsigned point-to-point distance. `offset P from Edge` measures
+Read `Edge.length` as the length along the line or circular arc. Properties such as
+`Corner.radius` and `Corner.sweep` refer to a single entity. Use a call
+with comma-separated operands for a measurement involving multiple references. `distance(A, B)`
+measures unsigned point-to-point distance. `offset(P, Edge)` measures
 signed perpendicular distance, with the left side of `Edge` positive.
-`projection A B along Edge` measures the signed component from `A` to
+`projection(A, B, Edge)` measures the signed component from `A` to
 `B` along the direction of `Edge`. Both signed forms also accept `X` or `Y`.
 
 | Entry | Effect |
 | --- | --- |
-| `distance A B = 10` or `distance A = 10` | Set a point-to-point or point-to-origin distance. A zero target matches both coordinates. Use point equality to join topology. |
-| `offset P from AB = -5` | Set signed perpendicular distance from the supporting line of `AB` to `P`. The left side of the directed line is positive. |
-| `projection A B along X = -5` | Set the signed projection of `B - A`. Use `Y` or a named line for other directions. |
-| `length AB = length CD` | Set two lengths equal. The same comparison works for distances, radii, and diameters. |
-| `length AB = 2*length CD+5` | Compare one measurement with a scaled or offset measurement. Spaces around `*`, `+`, and `-` are optional. The multiplier has no units. |
+| `distance(A, B) = 10` or `distance(origin, A) = 10` | Set a point-to-point or point-to-origin distance. A zero target matches both coordinates. Use point equality to join topology. |
+| `offset(P, AB) = -5` | Set signed perpendicular distance from the supporting line of `AB` to `P`. The left side of the directed line is positive. |
+| `projection(A, B, X) = -5` | Set the signed projection of `B - A`. Use `Y` or a named line for other directions. |
+| `AB.length = CD.length` | Set two lengths equal. The same comparison works for distances, radii, and diameters. |
+| `AB.length = 2*CD.length+5` | Compare one measurement with a scaled or offset measurement. Spaces around `*`, `+`, and `-` are optional. The multiplier has no units. |
 | `H.radius = 5` or `H.radius = Cap.radius` | Set a radius or relate circle and arc radii. The `.diameter` property uses the same comparison form. |
 | `Cap.sweep = -90` or `Cap.sweep = 90` | Drive a counterclockwise or clockwise quarter turn. The magnitude must be strictly between 0 and 360 degrees. |
-| `length Cap = 2 * length AB` | Compare the length along the curved arc with a segment or another arc. Use `distance Cap.start Cap.end` to measure the chord. |
-| `angle AB = 30` or `angle AB CD = -45` | Set the bearing or angle between directions. Use 0° for the same heading and 180° for opposite headings. |
-| `angle AB CD = angle EF GH` | Require two directed angles to agree. |
+| `Cap.length = 2 * AB.length` | Compare the length along the curved arc with a segment or another arc. Use `distance(Cap.start, Cap.end)` to measure the chord. |
+| `angle(X, AB) = 30` or `angle(AB, CD) = -45` | Set the bearing or angle between directions. Use 0° for the same heading and 180° for opposite headings. |
+| `angle(AB, CD) = angle(EF, GH)` | Require two directed angles to agree. |
 
 A length target has one of two forms.
 
 | Target | How it is evaluated |
 | --- | --- |
 | `(width + 2 mm) / 2` | A unit-checked expression evaluated before solving. Here `width` is declared with length units, as in `param width = 4 cm`. |
-| `scale * length CD + 5 mm` | One geometric measurement evaluated during solving, with an optional multiplier and offset. The multiplier is a single unitless number or parameter name. The offset is a length expression evaluated before solving. |
+| `scale * CD.length + 5 mm` | One geometric measurement evaluated during solving, with an optional multiplier and offset. The multiplier is a single unitless number or parameter name. The offset is a length expression evaluated before solving. |
 
-For example, `length AB = 2e0 * length CD - 1e-3` uses scientific
-notation in both positions. A sum such as `length CD + length EF`
+For example, `AB.length = 2e0 * CD.length - 1e-3` uses scientific
+notation in both positions. A sum such as `CD.length + EF.length`
 requires two geometric measurements and is outside the target grammar.
 
 #### Bounds
@@ -390,9 +393,9 @@ length equality. Meeting a bound leaves the local equality degrees of
 freedom unchanged. A gap between two lines still requires parallel lines.
 
 ```geomera
-length Rail >= minimum
-length Rail <= 24
-gap Rail Hole left >= 3
+Rail.length >= minimum
+Rail.length <= 24
+gap(Rail, Hole, left) >= 3
 ```
 
 `left P of Rail` and `right P of Rail` constrain a point to a half-plane of
@@ -404,7 +407,7 @@ a direction. [Clearance and bounds example](../examples/clearance-bounds.geom)
 Bearing and contact-angle bounds use the signed shortest turn in degrees,
 with clockwise positive and opposite headings reported as +180°. A contact
 angle bound still places the named point on both operands. For example,
-`angle Rail Ramp at Joint >= -45` limits the turn at the joint.
+`angle(Rail, Ramp, Joint) >= -45` limits the turn at the joint.
 
 Arc sweep bounds use signed clockwise degrees. An explicit sign-selecting
 bound can override the default direction, as in `Cap.sweep >= 0` for
@@ -429,8 +432,8 @@ sketch bearing
     circle Hole
     constrain
         A = origin
-        angle Edge = 0
-        length Edge = width
+        angle(X, Edge) = 0
+        Edge.length = width
         Hole.center = midpoint(A, B)
         Hole.diameter = bore
 ```
@@ -452,7 +455,7 @@ as a multiplier or offset around one geometric measurement.
 Parameters can refer to other parameters anywhere in the sketch. The
 parser reports unknown names and cycles even in unused definitions.
 Parameter expressions use known values before solving. Use measurement
-comparisons such as `length AB = length CD` for relationships that depend
+comparisons such as `AB.length = CD.length` for relationships that depend
 on solved geometry. A position tuple can use a parameter name in each
 coordinate slot, as in `A = (width, 0)`.
 [Parametric bracket example](../examples/parametric-bracket.geom)
@@ -465,9 +468,6 @@ endpoints, order the endpoints for the desired counterclockwise arc or specify
 an explicit clockwise sweep. Add `along` if a guided arc relied on the guide’s
 endpoints bounding its travel.
 
-Older sketches can still use `distance P Edge` for a signed offset and
-`distance A B along X` for a signed projection.
-
 ### Named reference measurements
 
 Declare a reference in the sketch body to read a value from the selected
@@ -475,9 +475,9 @@ solution. Constants and parameters can drive dimensions. References get
 their value after the solve and cannot be used as driving targets.
 
 ```geomera
-reference span = length Base
-reference material = area Base
-reference boundary = perimeter Base
+reference span = Base.length
+reference material = area(Base)
+reference boundary = perimeter(Base)
 ```
 
 Reference values are included in the solve report and CAD sketch JSON,
@@ -487,10 +487,10 @@ measurements, name a path on the outer boundary. Area subtracts holes,
 and perimeter includes their boundaries. The value is unavailable when
 that path belongs to no closed material profile in the selected solution.
 
-Named references also accept `reference clearance = offset P from Rail`
-and `reference reach = projection A B along X`.
+Named references also accept `reference clearance = offset(P, Rail)`
+and `reference reach = projection(A, B, X)`.
 
-Use `dimension span below` in the render block to draw the reference span
+Use `dimension (span) below` in the render block to draw the reference span
 in parentheses. Named references never edit a driving target. Measurements
 without graphical notation, such as profile area, are available in the
 solve report. [Reference measurements example](../examples/reference-measurements.geom)
@@ -499,21 +499,21 @@ solve report. [Reference measurements example](../examples/reference-measurement
 
 | Entry | Effect |
 | --- | --- |
-| `angle AB Cap at P = 90` | Put `P` on both entities and set a clockwise quarter turn from the line's direction to the arc tangent at `P`. The arc tangent follows its solved sweep. A circle's tangent is counterclockwise. A line refers to its bounded segment. |
+| `angle(AB, Cap, P) = 90` | Put `P` on both entities and set a clockwise quarter turn from the line's direction to the arc tangent at `P`. The arc tangent follows its solved sweep. A circle's tangent is counterclockwise. A line refers to its bounded segment. |
 | `tangent AB H` | Make a circle tangent to a line segment on either side. |
 | `tangent AB H left at P` | Require the circle center on the left of AB and name the contact point. `right` selects the opposite side. Both qualifiers are optional. |
 | `tangent AB.support H` | Allow contact anywhere on the supporting line. |
 | `tangent Cap H external` or `tangent Cap H internal` | Select round-curve contact with center distance equal to the radii sum or difference. For internal contact, the first supporting circle encloses the second. Use `at Cap.start` or `at P` for a specific contact point. |
-| `gap AB CD = -3` | Make two supporting lines parallel and set the signed offset of CD from AB. Left of AB is positive. |
-| `gap AB H right = 3` | Set the clearance between the supporting line and the circle. The optional side limits the circle center to that half-plane. Zero is contact and negative clearance crosses the line. |
-| `gap H J external = 3` or `gap H J internal = 3` | Set the boundary clearance in the selected configuration. External clearance is center distance minus both radii. Internal clearance is the first radius minus the second radius and the center distance. |
+| `gap(AB, CD) = -3` | Make two supporting lines parallel and set the signed offset of CD from AB. Left of AB is positive. |
+| `gap(AB, H, right) = 3` | Set the clearance between the supporting line and the circle. The optional side limits the circle center to that half-plane. Zero is contact and negative clearance crosses the line. |
+| `gap(H, J, external) = 3` or `gap(H, J, internal) = 3` | Set the boundary clearance in the selected configuration. External clearance is center distance minus both radii. Internal clearance is the first radius minus the second radius and the center distance. |
 
 Tangency accepts arcs with lines, other arcs, or circles. It checks each
 bounded operand at the contact. Apply `.support` to each operand that may
 extend, as in `tangent AB.support Cap.support`. The same suffix works with
 a contact angle. Clearance with an arc uses the same
 signed rules as clearance with a circle. Its normal or center-line witness
-must fall on the arc's sweep. `gap AB Cap.support = 3` uses the supporting
+must fall on the arc's sweep. `gap(AB, Cap.support) = 3` uses the supporting
 circle directly. Clearance with a line uses the line's supporting direction.
 
 To update a sketch that used the `supporting` qualifier, attach `.support`
@@ -567,11 +567,11 @@ radius or diameter. For an arc, give its start, end, and center references.
             H.center = (10, 5)
             H.radius = 2
         A = origin
-        angle AB = -30
+        angle(X, AB) = -30
 ```
 
 The assignments inside `rigid` describe only the reference pose. `A = origin`
-and `angle AB = -30` outside the block place it on the sketch plane.
+and `angle(X, AB) = -30` outside the block place it on the sketch plane.
 See the complete [rigid bracket example](../examples/rigid-bracket.geom).
 
 ### Disabled constraints
@@ -581,7 +581,7 @@ try another configuration. This also works with `prefer` and whole
 `rigid` groups.
 
 ```geomera
-disabled length Rail = 80
+disabled Rail.length = 80
 disabled prefer P = (12, 8)
 ```
 
@@ -613,40 +613,40 @@ that set automatically. Use `dimensions off` to hide the set temporarily.
 
 ```geomera
     render
-        dimension length Top above
-        dimension length Bottom below
+        dimension Top.length above
+        dimension Bottom.length below
         dimension Right.radius
         dimension Left.radius
 ```
 
 These rows apply to the [rounded slot](../examples/rounded-slot.geom).
 Linear annotations accept line lengths, point-to-point distances, signed
-offsets such as `dimension offset P from Rail left`, and projections such
-as `dimension projection A B along X above`. A bare row uses automatic
+offsets such as `dimension offset(P, Rail) left`, and projections such
+as `dimension projection(A, B, X) above`. A bare row uses automatic
 placement. Use `above`, `below`, `left`, or `right` to choose the side
 of the span in drawing coordinates.
 With only a side, placement is automatic when that side is parallel to the
 span. Add a positive number after the side to fix the perpendicular offset
-in sketch units, as in `dimension length Top above 12`. A projected span
+in sketch units, as in `dimension Top.length above 12`. A projected span
 uses the line through its first point parallel to the named axis as the
 offset datum. A fixed annotation needs a span direction and a side that
 selects one of its normals. A zero projected span can still use its named
 direction. See [fixed dimensions](../examples/fixed-dimensions.geom).
 Properties such as `dimension Hole.diameter` use automatic leaders. To
-show a diameter across a section, use `dimension diameter Lower Upper`
-or add `along Y` to project the span. These rows use linear dimension
+show a diameter across a section, use `dimension diameter(Lower, Upper)`
+or `dimension diameter(Lower, Upper, Y)` to project the span. These rows use linear dimension
 lines and display an unsigned `Ø` value. A projected row keeps the same
 first-point placement datum as a projected distance. Use opposite points
 of the section feature as the operands.
 [Stepped section example](../examples/stepped-section.geom)
 
-Use `dimension angle Top`
+Use `dimension angle(X, Top)`
 for the bearing of a line from the positive X axis, or
-`dimension angle Top Bottom` for the turn between two line directions.
+`dimension angle(Top, Bottom)` for the turn between two line directions.
 The shortest signed turn is positive clockwise and negative
 counterclockwise. Opposite directions display as 180°. Use
 `dimension Right.sweep` for the arc's full directed sweep, including turns
-larger than 180°. Use `dimension angle Edge Cap at P` to draw the angle
+larger than 180°. Use `dimension angle(Edge, Cap, P)` to draw the angle
 between the line direction and the arc tangent at `P`. A circle's tangent
 runs counterclockwise. An arc's tangent follows its solved sweep.
 The contact dimension appears on branches where `P` lies on both operands.

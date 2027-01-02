@@ -793,8 +793,8 @@ mod tests {
         C = (20, 0)
         horizontal AB
         horizontal CD
-        length AB = 1
-        length CD = 50
+        AB.length = 1
+        CD.length = 50
 ";
         let ctx = egui::Context::default();
         let mut editor = Editor::new(source.into(), None, &ctx);
@@ -807,7 +807,7 @@ mod tests {
         editor.branch = branch;
         editor.branch_chosen = true;
         let retained = editor.geometry().unwrap().points[3].position;
-        let new = source.replace("length AB = 1", "length AB = 2");
+        let new = source.replace("AB.length = 1", "AB.length = 2");
         let revision = editor.source.set_text(None, &new, "test").unwrap();
         let (sketch, map) = geomera::parse_with_source_map(&new).unwrap();
         let mut updated = editor.preview_solver.solve(sketch);
@@ -921,9 +921,9 @@ mod tests {
     #[case("    line AB = A -- B", "line", &["Line", "Path declaration", "line Edge = A -- B", "A", "B"])]
     #[case("    circle H", "circle", &["Circle", "Path declaration", "circle H, J", "H.center", "H.radius"])]
     #[case("    point A, B, C, D", "point", &["Point declaration", "point A, B", "A", "B"])]
-    #[case("        A = origin", "origin", &["Origin", "Built-in point reference", "distance A origin = 10", "(0, 0)"])]
-    #[case("        on A X", "X", &["X axis", "Built-in sketch axis", "distance A B along X = 10", "(0, 0)"])]
-    #[case("        on A Y", "Y", &["Y axis", "Built-in sketch axis", "distance A B along Y = 10", "(0, 0)"])]
+    #[case("        A = origin", "origin", &["Origin", "Built-in point reference", "distance(A, origin) = 10", "(0, 0)"])]
+    #[case("        on A X", "X", &["X axis", "Built-in sketch axis", "projection(A, B, X) = 10", "(0, 0)"])]
+    #[case("        on A Y", "Y", &["Y axis", "Built-in sketch axis", "projection(A, B, Y) = 10", "(0, 0)"])]
     #[case("        A = origin", "A", &["Fixed geometry", "Before", "After"])]
     #[case("        horizontal AB", "horizontal", &["Horizontal", "horizontal <segment>",
         "horizontal <point-ref> <point-ref>", "Before", "After"])]

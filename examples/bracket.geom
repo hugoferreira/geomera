@@ -12,8 +12,8 @@ sketch bracket
         vertical BC
         parallel AB CD
         parallel BC DA
-        length AB = 80
-        length BC = 40
+        AB.length = 80
+        BC.length = 40
         H.center = midpoint(A, C)
         H.diameter = 10
     render

@@ -34,7 +34,9 @@ names expose what an engineer is declaring, even with forward references.
 
 Use the same measurement spelling across constraints, reference
 measurements and dimension annotations wherever the operation is
-supported. Supported targets depend on the evaluation phase and what
+supported. Use `dimension (span)` to draw a named reference. The grouping makes a
+reference name visibly distinct from an inline measurement. Supported
+targets depend on the evaluation phase and what
 the solver and dimension renderer can represent.
 
 ## C. Use calls for construction and relations
@@ -43,7 +45,9 @@ Use typed declarations with function-like constructors and use calls for
 predicates. A segment and arc become `line Edge = through(A, B)` and
 `arc Cap = through(A, B, O)`. Use `span(Guide, P, Q)` for a guided
 declaration. Keep dotted properties and measurement calls, as in B.
-Use calls for drafting commands, with adjoined key/value options.
+Use calls for drafting commands, with adjoined key/value options. The
+third argument of `through(A, B, O)` is the arc center. Measurement
+calls retain B’s positional operands.
 Reserve one indentation form for grouping statements and nested poses.
 
 C gives nearly every row a common delimiter and makes argument lists
@@ -58,21 +62,26 @@ to expect unsupported guide kinds. It has the widest migration surface.
 | --- | --- | --- | --- |
 | Fundamental measurement forms | Prefix clauses and dot properties | Dot properties and calls | Dot properties and calls |
 | Measurement operand boundaries | Per operation | Shared closing parenthesis, typed role per position | Shared closing parenthesis, typed role per position |
-| Prefix measurement patterns needing distinct annotation boundaries | Seven | Zero | Zero |
+| Annotation operand boundaries | Seven shape cases | Two generic boundaries | One call boundary |
 | Legacy distance spellings retired | Three | Three | Three |
 | Implicit bearing form retired | One | One | One |
+| Active keyword spellings | 83 | 82 | Depends on constructor and modifier vocabulary |
+| Changed rows across the 13 sketches | 4 of 293 in 3 sketches | 32 of 293 in 11 sketches | 134 of 293 in 13 sketches |
 | Path readability | Construction cues remain visible | Construction cues remain visible | Parentheses delimit operands while roles depend on position |
 | Guide semantics | Type and interval remain visible | Type and interval remain visible | One span constructor suggests greater uniformity than the solver offers |
 | Editing and completion | Minimal disruption, continued arity duplication | Canonical delimiters and role-aware calls | Shared call slots throughout, major completion rewrite |
 | Implementation and migration | Lowest | Change measurement syntax through parser, editor and docs | Rewrite most declarations, predicates, rendering and editor surfaces |
 | Extension | Every clause needs a boundary rule | New measurement calls reuse argument boundaries | New operations reuse call syntax, with pressure to overload constructor names |
 
-The seven old annotation boundary cases are path length, offset,
+The seven old annotation shape cases are path length, offset,
 two-point spans, projected spans, dot sizes, ordinary angles, and
 contact angles. Diameter shares a span case, and sweep shares the one-token
-property boundary. These counts describe the grammar the author sees and
+property boundary. B uses a single token for a property and a closing
+parenthesis for either an inline call or a named reference. These counts describe the grammar the author sees and
 the boundary logic the renderer needs. They do not measure solver feature
-count or total word count.
+count or total word count. B moves `length` from the active keyword
+inventory into the property inventory. The lexer still recognizes the
+old word for migration diagnostics. B introduces no reserved names.
 
 ## Selected design
 
@@ -104,6 +113,23 @@ Counterexamples checked during selection:
   doubled connector at the cost of another clause and a source migration.
   The connector is kept as a diagrammatic stroke cue. Construction still
   uses the same prefix on every entity kind.
+- `dimension length below` could mean the length of a line named `below`
+  or a drawing of a reference named `length`. Explicit `dimension below.length`
+  and `dimension (length) below` select their meanings independently of
+  surrounding declarations.
 - Labels such as `at`, `along` and `angle` can appear as names inside a
   call. Commas and parentheses mark roles without inspecting which names
   happen to be declared elsewhere.
+
+## Verification
+
+The 32 checked-in examples produced byte-identical solve JSON to the
+baseline. SVG, DXF and CAD sketch JSON matched across all 36 sampled
+solution branches. The default, library-only and all-features test
+suites passed, along with formatting and all-targets Clippy checks.
+
+In the native macOS editor, clicking the bracket's driving dimension
+selected its source target. Changing 80 mm to 90 mm updated the sketch
+and its dimensions. The contact-angle example drew its −90° annotation,
+and the reference-measurement example drew the parenthesized 30 mm
+span with hatching clipped around the bore.

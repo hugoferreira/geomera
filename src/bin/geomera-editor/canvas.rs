@@ -1331,7 +1331,7 @@ mod tests {
     fn clicking_dimension_labels_reveals_their_measurement_source() {
         let source = include_str!("../../../examples/rounded-slot.geom").replace(
             "dimensions on",
-            "dimension length Top above\n        dimension length Bottom below\n        dimension Left.radius",
+            "dimension Top.length above\n        dimension Bottom.length below\n        dimension Left.radius",
         );
         let ctx = egui::Context::default();
         let mut editor = editor_with_preview(&ctx, &source);
@@ -1377,7 +1377,7 @@ mod tests {
         for ((id, pos), expected) in
             targets
                 .into_iter()
-                .zip(["30", "length Top", "dimension Left.radius"])
+                .zip(["30", "Top.length", "dimension Left.radius"])
         {
             let press = |pressed| egui::Event::PointerButton {
                 pos,

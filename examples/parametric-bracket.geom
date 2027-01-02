@@ -11,15 +11,15 @@ sketch parametric_bracket
     circle Hole
     constrain
         A = origin
-        angle AB = 0
-        angle AB BC = -quarter
+        angle(X, AB) = 0
+        angle(AB, BC) = -quarter
         parallel AB CD
         parallel BC DA
-        length AB = width
-        length BC = depth
+        AB.length = width
+        BC.length = depth
         Hole.center = midpoint(A, C)
         Hole.diameter = bore
     render
-        dimension length AB below
-        dimension length BC right
+        dimension AB.length below
+        dimension BC.length right
         dimension Hole.diameter

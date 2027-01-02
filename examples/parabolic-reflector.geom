@@ -3,12 +3,12 @@ sketch parabolic_reflector
     point V, F, P, Q
     parabola Reflector = V focus F from P to Q
     line Chord = Q -- P
-    reference material = area Reflector
-    reference outline = perimeter Reflector
+    reference material = area(Reflector)
+    reference outline = perimeter(Reflector)
     constrain
         V = origin
         F.x = 0
-        projection V F along Y >= 0.5
+        projection(V, F, Y) >= 0.5
         Reflector.focal = 1
         P.x = -2
         Q.x = 2

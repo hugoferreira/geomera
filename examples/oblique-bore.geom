@@ -3,12 +3,12 @@ sketch oblique_bore
     point O, A, B
     ellipse Bore = O axes A B
     circle Hole
-    reference material = area Bore
+    reference material = area(Bore)
     constrain
         O = origin
         horizontal O A
-        projection O A along X >= 1
-        projection O B along Y >= 1
+        projection(O, A, X) >= 1
+        projection(O, B, Y) >= 1
         Bore.major = 4
         Bore.minor = 2
         Hole.center = Bore.center

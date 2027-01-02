@@ -54,32 +54,32 @@ annotations in either mode. The following entries apply to the rounded slot.
 
 ```geomera
     render
-        dimension length Top above
-        dimension length Bottom below
+        dimension Top.length above
+        dimension Bottom.length below
         dimension Right.radius
         dimension Left.radius
 ```
 
 Reuse typed measurement operands from constraints. For example,
-`dimension distance A B along X above` requests a projected span.
+`dimension projection(A, B, X) above` requests a projected span.
 A bare measurement uses automatic placement. `above` and `below` use
 positive and negative Y in the drawing. `right` and `left` use positive
 and negative X. These qualifiers select a side and let layout choose the
 lane. An automatic lane may choose a normal when the requested side is
 parallel to the solved span. A positive number after the side fixes the
-perpendicular distance in sketch units, as in `dimension length Top above 12`.
+perpendicular distance in sketch units, as in `dimension Top.length above 12`.
 For a projected span, measure the offset from the projection line through the
 first operand. If a fixed annotation has no span direction or its side is
 parallel to the span, omit it from that branch's drawing and report the source
 row. A zero projected span has its named direction. Reject side qualifiers
 on radial measurements during parsing.
-Angular and radial placement use automatic layout. `dimension angle Top`
-uses the positive X axis as its reference and `dimension angle Top Bottom`
+Angular and radial placement use automatic layout. `dimension angle(X, Top)`
+uses the positive X axis as its reference and `dimension angle(Top, Bottom)`
 measures the shortest signed turn between directions. `dimension Right.sweep`
 shows the solved signed sweep even when it exceeds 180° in magnitude.
 Angular graphics can use a translated reference ray for parallel or nearly
 parallel lines so their annotations remain near the geometry.
-The contact form `dimension angle Edge Cap at P` uses the tangents at the
+The contact form `dimension angle(Edge, Cap, P)` uses the tangents at the
 named point. It appears only when the branch places that point on both
 operands. The `.support` qualifier includes extensions beyond bounded
 segments or sweeps. Missing contact contributes no zoom-hidden label.
@@ -113,7 +113,7 @@ presentation forms over typed measurement references.
 | Included groove angle | Choose the rays that bound the physical opening, including extensions of separated flanks. Place the arc on the chosen interior side and retain the existing signed direction semantics for ordinary angle rows. |
 | Axial chain and overall dimensions | Allow shared baselines and explicit offsets for chained spans and place overall spans on their own lanes. Keep the ordering and alignment stable in fixed-scale exports. |
 
-Use `dimension diameter Lower Upper along Y right 8` for a section
+Use `dimension diameter(Lower, Upper, Y) right 8` for a section
 diameter. Omit `along Y` to measure the aligned span. The diameter
 label uses the magnitude of the measured or driving value. The graphics
 keep the directed span and its first-point projection datum. A unique

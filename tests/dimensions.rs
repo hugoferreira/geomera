@@ -11,12 +11,12 @@ use support::{solve_source, solved};
 #[rstest]
 #[case("", 0)]
 #[case("    render\n        dimensions on\n", 5)]
-#[case("    render\n        dimension length AB\n", 1)]
-#[case("    render\n        dimensions on\n        dimension length AB\n", 1)]
-#[case("    render\n        dimensions off\n        dimension length AB\n", 0)]
-#[case("    render\n        dimension length AB\n        dimensions off\n", 0)]
+#[case("    render\n        dimension AB.length\n", 1)]
+#[case("    render\n        dimensions on\n        dimension AB.length\n", 1)]
+#[case("    render\n        dimensions off\n        dimension AB.length\n", 0)]
+#[case("    render\n        dimension AB.length\n        dimensions off\n", 0)]
 #[case(
-    "    render\n        dimensions on\n        dimension length AB\n    render\n        dimensions on\n",
+    "    render\n        dimensions on\n        dimension AB.length\n    render\n        dimensions on\n",
     1
 )]
 fn rows_select_dimensions_and_the_toggle_controls_visibility(
@@ -35,7 +35,7 @@ fn rows_select_dimensions_and_the_toggle_controls_visibility(
     );
     assert_eq!(
         geometry.dimension_annotations.len(),
-        usize::from(render.contains("dimension length"))
+        usize::from(render.contains("dimension AB.length"))
     );
 }
 
@@ -65,8 +65,8 @@ fn opposing_render_switches_report_both_settings(
 fn explicit_dimensions_resolve_forward_and_keyword_named_operands() {
     let source = "sketch placements
     render
-        dimension length above above
-        dimension distance left B along X below
+        dimension above.length above
+        dimension projection(left, B, X) below
         dimension H.radius
     point A, B, left
     line above = B -- A
@@ -98,9 +98,9 @@ fn unsupported_operands_fail_on_the_annotation_row() {
     render
 ";
     for row in [
-        "dimension length Cap",
+        "dimension Cap.length",
         "dimension H.radius above",
-        "dimension distance A",
+        "dimension distance(A)",
     ] {
         let error = parse(&format!("{setup}        {row}")).unwrap_err();
         assert_eq!(error.line, Some(6));
@@ -117,7 +117,7 @@ fn a_zero_projection_displays_unsigned_zero() {
         B = origin
         Axis = (1, 0) -- (0, 0)
     render
-        dimension distance A B along Axis
+        dimension projection(A, B, Axis)
 ";
     let geometry = solved(source);
     let drawings = dimension_drawings(&geometry, 1.0, |_| (4.0, 1.0));
@@ -143,7 +143,7 @@ fn contact_annotations_respect_the_selected_arc_direction_and_explicit_support(
     let source = format!("{source}{sweep}");
     let baseline = solve_source(&source);
     let source = format!(
-        "{source}    render\n        dimension angle Edge Cap at P\n        dimension angle Edge Cap.support at P"
+        "{source}    render\n        dimension angle(Edge, Cap, P)\n        dimension angle(Edge, Cap.support, P)"
     );
     let result = solve_source(&source);
     assert_eq!(result.degrees_of_freedom, baseline.degrees_of_freedom);
@@ -182,9 +182,9 @@ fn contact_annotations_link_matching_constraint_and_point_references() {
         Edge = (-4, 0) -- (4, 0)
         H = (0, 0) radius 2
         at = (2, 0)
-        angle Edge H at at = -90
+        angle(Edge, H, at) = -90
     render
-        dimension angle Edge H at at
+        dimension angle(Edge, H, at)
 ";
     let (sketch, map) = parse_with_source_map(source).unwrap();
     let dimension = map.dimension(DimensionId::Annotation(11)).unwrap();
@@ -212,8 +212,8 @@ fn only_line_support_extends_a_contact_beyond_the_segment() {
         Edge = (0, 2) -- (1, 1)
         P = (2, 0)
     render
-        dimension angle Edge X at P
-        dimension angle Edge.support X at P
+        dimension angle(Edge, X, P)
+        dimension angle(Edge.support, X, P)
 ";
     let geometry = solved(source);
     let drawings = dimension_drawings(&geometry, 0.25, |_| (1.2, 0.25));
@@ -231,8 +231,8 @@ fn contact_tolerance_scales_with_small_geometry() {
         Tiny = (0, 0) -- (0.00000002, 0)
         P = (0, 0.00000002)
     render
-        dimension angle Tiny Y at P
-        dimension angle Tiny Y at A
+        dimension angle(Tiny, Y, P)
+        dimension angle(Tiny, Y, A)
 ";
     let geometry = solved(source);
     let drawings = dimension_drawings(&geometry, 1e-9, |_| (5e-9, 1e-9));
@@ -271,10 +271,13 @@ fn labels_distinguish_reference_measurements_and_unmet_targets() {
 #[test]
 fn angle_expression_targets_follow_the_selected_branch() {
     let source = include_str!("../examples/linkage-branches.geom")
-        .replace("prefer Joint.y = 18", "prefer angle Base = angle LeftArm")
         .replace(
-            "dimension length Base\n        dimension length LeftArm",
-            "dimension angle Base",
+            "prefer Joint.y = 18",
+            "prefer angle(X, Base) = angle(X, LeftArm)",
+        )
+        .replace(
+            "dimension Base.length\n        dimension LeftArm.length",
+            "dimension angle(X, Base)",
         );
     let report = solve_source(&source);
     assert_eq!(report.status, SolveStatus::Solved);
@@ -297,10 +300,10 @@ fn solver_noise_on_zero_projection_does_not_create_a_second_value() {
     line Edge = A -- B
     constrain
         A = origin
-        length Edge = 12
-        distance A B along X = 0
+        Edge.length = 12
+        projection(A, B, X) = 0
     render
-        dimension distance A B along X
+        dimension projection(A, B, X)
 ";
     let geometry = solved(source);
     let drawing = &dimension_drawings(&geometry, 0.4, |_| (2.0, 0.4))[0];
@@ -320,9 +323,9 @@ fn fixed_dimensions_keep_shared_and_separate_baselines_across_zoom() {
         Top = (24, 3) -- (0, 3)
         C = (42, 8)
     render
-        dimension length Top above 12
-        dimension distance B C along X above 12
-        dimension distance C B along Y right 20
+        dimension Top.length above 12
+        dimension projection(B, C, X) above 12
+        dimension projection(C, B, Y) right 20
 ";
     let geometry = solved(source);
     let bounds = Bounds {
@@ -358,8 +361,8 @@ fn fixed_zero_projection_uses_its_axis_and_parallel_side_is_diagnosed() {
     constrain
         Edge = (2, 0) -- (2, 8)
     render
-        dimension distance A B along X above 12
-        dimension length Edge above 12
+        dimension projection(A, B, X) above 12
+        dimension Edge.length above 12
 ";
     let geometry = solved(source);
     let drawings = dimension_drawings(&geometry, 0.25, |_| (1.2, 0.25));
@@ -378,9 +381,9 @@ fn fixed_zero_projection_uses_its_axis_and_parallel_side_is_diagnosed() {
 }
 
 #[rstest]
-#[case("dimension length Edge above 0")]
-#[case("dimension length Edge above -2")]
-#[case("dimension length Edge 12")]
+#[case("dimension Edge.length above 0")]
+#[case("dimension Edge.length above -2")]
+#[case("dimension Edge.length 12")]
 #[case("dimension H.radius above 12")]
 fn invalid_fixed_dimensions_are_rejected_on_the_render_row(#[case] row: &str) {
     let source = format!(
@@ -396,10 +399,10 @@ fn section_diameters_keep_projected_placement_and_show_unsigned_values() {
     constrain
         A = (2, 12)
         B = (6, 0)
-        prefer distance A B along Y = -14
+        prefer projection(A, B, Y) = -14
     render
-        dimension diameter A B along Y right 6
-        dimension diameter B A along Y right 6
+        dimension diameter(A, B, Y) right 6
+        dimension diameter(B, A, Y) right 6
 ";
     let (sketch, map) = parse_with_source_map(source).unwrap();
     let solved = solve(&sketch);
@@ -426,9 +429,9 @@ fn aligned_section_diameters_reuse_reversed_distance_targets() {
     constrain
         A = (0, 0)
         B = (8, 0)
-        distance A B = 8
+        distance(A, B) = 8
     render
-        dimension diameter B A above
+        dimension diameter(B, A) above
 ";
     let (sketch, map) = parse_with_source_map(source).unwrap();
     let geometry = solve(&sketch).geometry.unwrap();
@@ -444,7 +447,7 @@ fn aligned_section_diameters_reuse_reversed_distance_targets() {
         Some(8.0)
     );
     assert!(render_svg(&geometry).contains(">Ø8 mm</text>"));
-    assert!(parse(&source.replace("distance A B = 8", "diameter A B = 8")).is_err());
+    assert!(parse(&source.replace("distance(A, B) = 8", "diameter(A, B) = 8")).is_err());
 }
 
 #[test]
@@ -452,15 +455,15 @@ fn signed_measurement_forms_share_constraints_references_and_dimensions() {
     let source = "sketch signed_dimensions
     point A, B, P
     line Rail = A -- B
-    reference clearance = offset P from Rail
-    reference reach = projection A P along X
+    reference clearance = offset(P, Rail)
+    reference reach = projection(A, P, X)
     constrain
         Rail = (0, 0) -- (10, 0)
-        offset P from Rail = -5
-        projection A P along X = 2 * offset P from Rail + 14
+        offset(P, Rail) = -5
+        projection(A, P, X) = 2 * offset(P, Rail) + 14
     render
-        dimension offset P from Rail left
-        dimension projection A P along X below";
+        dimension offset(P, Rail) left
+        dimension projection(A, P, X) below";
     let geometry = solved(source);
     assert!((geometry.reference_measurements[0].value.unwrap() + 5.0).abs() < 1e-6);
     assert!((geometry.reference_measurements[1].value.unwrap() - 4.0).abs() < 1e-6);

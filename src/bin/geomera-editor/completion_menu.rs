@@ -403,6 +403,7 @@ fn accept(source: &EditorState, menu: &Menu, index: usize) -> Option<(Signal, bo
     source.request_focus();
     let follow = match menu.context {
         Some(MenuContext::Point(_)) => text.ends_with('(') || text.ends_with(", "),
+        Some(MenuContext::Operand(_)) => text.ends_with('('),
         Some(MenuContext::Declaration(..)) => text.ends_with(['(', ' ']),
         _ => false,
     };

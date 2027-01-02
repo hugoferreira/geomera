@@ -78,6 +78,8 @@ enum Operation<'a> {
     Keyword(K),
     Assignment(&'a str, S),
     Derived(K, &'a str),
+    Reference,
+    Dimension,
     RigidMember,
 }
 
@@ -99,7 +101,7 @@ enum OperandSlot {
     SplineLoci,
     Arcs,
     Directions,
-    PointsOrDirections,
+    OuterPaths,
     LinesArcsOrPoints,
     ExtendedTarget,
     Splines,
@@ -109,6 +111,8 @@ enum OperandSlot {
     Keywords(&'static [K]),
     Parameters,
     MeasureTarget { angles: bool },
+    ReadMeasurement { dimension: bool },
+    References,
     FixedPose(K),
     None,
 }
@@ -119,6 +123,7 @@ struct ContactSlot {
     first: Option<ContactPath>,
     suffix: Option<ContactForm>,
     has_curve: bool,
+    allows_branch: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -126,6 +131,7 @@ enum Scope {
     Sketch,
     Constraint,
     Rigid,
+    Render,
 }
 
 /// A grammar completion result independent of any editor widget.
@@ -190,6 +196,8 @@ impl ConstraintOperandSite<'_> {
                 Punct(operator @ (S::Equal | S::AtLeast | S::AtMost)),
                 rest @ ..,
             ] => (Operation::Assignment(target.text(), *operator), rest),
+            [Word(K::Reference), _, Punct(S::Equal), rest @ ..] => (Operation::Reference, rest),
+            [Word(K::Dimension), rest @ ..] => (Operation::Dimension, rest),
             [Word(keyword), rest @ ..] if forms::supports(*keyword) => {
                 (Operation::Keyword(*keyword), rest)
             }
@@ -229,7 +237,6 @@ impl ConstraintOperandSite<'_> {
             slot,
             Slot::Points
                 | Slot::LinesOrPoints
-                | Slot::PointsOrDirections
                 | Slot::LinesArcsOrPoints
                 | Slot::ExtendedTarget
                 | Slot::RigidMembers
@@ -276,8 +283,21 @@ impl ConstraintOperandSite<'_> {
             {
                 push(qualified.into(), Kind::Support);
             }
-            if matches!(slot, Slot::MeasureTarget { angles: false }) {
-                for &property in entity.size_properties() {
+            if matches!(
+                slot,
+                Slot::MeasureTarget { angles: false } | Slot::ReadMeasurement { .. }
+            ) {
+                let properties = entity.size_properties().iter().copied().chain(
+                    matches!(slot, Slot::ReadMeasurement { dimension }
+                        if entity.declaration == K::Arc || !dimension && entity.ellipse_trim)
+                    .then_some(Property::Sweep),
+                );
+                for property in properties {
+                    if matches!(slot, Slot::ReadMeasurement { dimension: true })
+                        && !entity.has_graphical_measurement(property)
+                    {
+                        continue;
+                    }
                     if let Some(qualified) = qualified_match(name, property, self.prefix) {
                         push(qualified.into(), Kind::PointProperty);
                     }
@@ -290,16 +310,38 @@ impl ConstraintOperandSite<'_> {
             }
         }
         let keywords: &[K] = match slot {
-            Slot::Parameters => &[],
-            Slot::MeasureTarget { angles: true, .. } => &[K::Angle],
-            Slot::MeasureTarget { angles: false, .. } => {
-                &[K::Length, K::Distance, K::Offset, K::Projection]
+            Slot::MeasureTarget { angles: true } => &[K::Angle],
+            Slot::MeasureTarget { angles: false } => &[K::Distance, K::Offset, K::Projection],
+            Slot::ReadMeasurement { dimension: true } => {
+                &[K::Distance, K::Offset, K::Projection, K::Angle, K::Diameter]
             }
+            Slot::ReadMeasurement { dimension: false } => &[
+                K::Distance,
+                K::Offset,
+                K::Projection,
+                K::Angle,
+                K::Diameter,
+                K::Area,
+                K::Perimeter,
+            ],
             Slot::Keywords(keywords) => keywords,
             _ => &[],
         };
         for keyword in keywords {
-            push(keyword.spelling().into(), Kind::Keyword);
+            let name = keyword.spelling();
+            let item = if keyword.measurement_signature().is_some()
+                && !matches!(self.following.first(), Some(Punct(S::Open)))
+            {
+                format!("{name}(").into()
+            } else {
+                name.into()
+            };
+            push(item, Kind::Keyword);
+        }
+        if matches!(slot, Slot::References) {
+            for reference in declarations.references {
+                push(reference.as_ref().into(), Kind::PointProperty);
+            }
         }
         if matches!(slot, Slot::Parameters | Slot::MeasureTarget { .. }) {
             for parameter in declarations.parameters {
@@ -498,12 +540,20 @@ impl DeclarationKind {
     fn size_properties(self) -> &'static [Property] {
         use Property::*;
         match self.declaration {
-            K::Circle | K::Arc => &[Radius, Diameter],
+            K::Line => &[Length],
+            K::Circle => &[Radius, Diameter],
+            K::Arc => &[Radius, Diameter, Length],
             K::Ellipse => &[Major, Minor],
             K::Parabola => &[Focal],
             K::Hyperbola => &[Transverse, Conjugate],
             _ => &[],
         }
+    }
+
+    fn has_graphical_measurement(self, property: Property) -> bool {
+        matches!((self.declaration, property), (K::Arc, Property::Sweep))
+            || self.size_properties().contains(&property)
+                && (self.declaration, property) != (K::Arc, Property::Length)
     }
 
     fn point_properties(self) -> &'static [Property] {
@@ -609,11 +659,11 @@ mod tests {
             ("tangent Cap Hole ", &["external", "internal"]),
             ("tangent Cap Hole at ", &[]),
             (
-                "gap AB ",
+                "gap(AB, ",
                 &["CD", "Hole", "Rim", "Cap", "CD.support", "Cap.support"],
             ),
-            ("gap AB CD ", &[]),
-            ("gap AB Hole ", &["left", "right"]),
+            ("gap(AB, CD, ", &[]),
+            ("gap(AB, Hole, ", &["left", "right"]),
         ] {
             assert_eq!(contact_operands(prefix), expected, "{prefix}");
         }
@@ -634,10 +684,8 @@ mod tests {
             ("refract AB CD at P across ", &[]),
             ("left P ", &["of"]),
             ("left P of ", &["AB", "CD", "X", "Y"]),
-            ("distance A B along ", &["AB", "CD", "X", "Y"]),
-            ("projection A B along ", &["AB", "CD", "X", "Y"]),
-            ("offset P ", &["from"]),
-            ("length AB = 2 * offset P from ", &["AB", "CD", "X", "Y"]),
+            ("projection(A, B, ", &["AB", "CD", "X", "Y"]),
+            ("AB.length = 2 * offset(P, ", &["AB", "CD", "X", "Y"]),
             ("symmetric AB ", &["AB", "CD"]),
             ("symmetric A B ", &["about", "around"]),
             ("symmetric AB CD about X ", &["reversed"]),
@@ -646,8 +694,8 @@ mod tests {
             ("Hole = (0, 0) radius ", &["span"]),
             ("A.x = ", &["span"]),
             ("Cap.sweep = ", &["span"]),
-            ("angle AB = ", &["span", "angle"]),
-            ("distance A = length ", &["AB", "CD", "Cap"]),
+            ("angle(X, AB) = ", &["span", "angle("]),
+            ("distance(origin, A) = AB.", &["AB.length"]),
             ("on P Bend ", &["at"]),
         ] {
             assert_eq!(contact_operands(prefix), expected, "{prefix}");
@@ -655,7 +703,79 @@ mod tests {
         assert!(!contact_operands("snap A, ").contains(&"A".to_owned()));
         assert!(contact_operands("snap A, ").contains(&"P".to_owned()));
         assert!(contact_operands("prefer snap ").is_empty());
-        assert!(!contact_operands("angle AB ").contains(&"A".to_owned()));
+        assert!(!contact_operands("angle(AB, ").contains(&"A".to_owned()));
+    }
+
+    #[test]
+    fn completion_uses_existing_argument_delimiters_and_roles() {
+        for (row, prefix, expected) in [
+            ("        angle(R, AB) = 10", "R", &[][..]),
+            ("        angle(, AB) = 10", "", &["AB", "CD", "X", "Y"]),
+            (
+                "        gap(AB, , left) = 3",
+                "",
+                &["Hole", "Rim", "Cap", "Cap.support"],
+            ),
+        ] {
+            let cursor = row.find('(').unwrap()
+                + 1
+                + if row.starts_with("        gap") {
+                    "AB, ".len()
+                } else {
+                    prefix.len()
+                };
+            let site = ConstraintOperandSite::at(row, cursor).unwrap();
+            let completed = site
+                .complete(
+                    &format!("{CONTACT_SOURCE}{row}"),
+                    CONTACT_SOURCE.lines().count(),
+                )
+                .unwrap();
+            let names: Vec<_> = completed
+                .items
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .collect();
+            assert_eq!(names, expected, "{row}");
+            for name in names {
+                let mut statement = row.to_owned();
+                statement.replace_range(completed.replace.clone(), name);
+                assert!(
+                    parse(&format!("{CONTACT_SOURCE}{statement}")).is_ok(),
+                    "{statement}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn annotation_completion_filters_measurements_without_graphical_notation() {
+        let source = CONTACT_SOURCE.replace(
+            "    constrain\n",
+            "    reference length = AB.length
+    reference arclen = Cap.length
+    reference sweep = Cap.sweep
+    reference material = area(AB)
+    render
+",
+        );
+        for (row, expected) in [
+            ("        dimension (", &["length", "sweep"][..]),
+            (
+                "        dimension Cap.",
+                &["Cap.diameter", "Cap.radius", "Cap.sweep"],
+            ),
+        ] {
+            let names: Vec<_> = ConstraintOperandSite::at(row, row.len())
+                .unwrap()
+                .complete(&format!("{source}{row}"), source.lines().count())
+                .unwrap()
+                .items
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect();
+            assert_eq!(names, expected);
+        }
     }
 
     #[test]
@@ -708,7 +828,6 @@ mod tests {
             ("collinear AC ", &["AC"]),
             ("before A C ", &["on"]),
             ("before A C on ", &["Cap"]),
-            ("length ", &["AC", "Cap"]),
         ] {
             assert_eq!(operands(prefix), expected, "{prefix}");
         }
@@ -754,7 +873,7 @@ mod tests {
         );
         assert_eq!(&row[completion.replace], "Route.sup");
         assert!(ConstraintOperandSite::at("        # on A ", 15).is_none());
-        assert!(operands("length AC = 4").is_empty());
+        assert!(operands("AC.length = 4").is_empty());
     }
 
     #[test]
