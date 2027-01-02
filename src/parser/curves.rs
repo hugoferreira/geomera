@@ -21,7 +21,7 @@ enum CurveSource<'a> {
     },
     Spline {
         controls: Vec<&'a str>,
-        explicit: Option<SplineSource<'a>>,
+        explicit: Option<Vec<Token<'a>>>,
     },
     SplineTrim {
         guide: &'a str,
@@ -29,15 +29,6 @@ enum CurveSource<'a> {
         end: &'a str,
     },
 }
-
-#[derive(Clone)]
-struct SplineSource<'a> {
-    degree: Token<'a>,
-    weights: Vec<SplineScalar<'a>>,
-    knots: Vec<SplineScalar<'a>>,
-}
-
-type SplineScalar<'a> = SmallVec<[Token<'a>; 2]>;
 
 pub(super) struct PendingCurve<'a> {
     declaration: Declaration,
@@ -181,25 +172,13 @@ pub(super) fn collect<'source>(
                 }
                 None
             } else {
-                let [Word(K::Degree), degree, Word(K::Weights), rest @ ..] = rest else {
+                let [Word(K::Degree), coefficients @ ..] = rest else {
                     return Err(syntax(
                         line,
                         "expected 'degree N weights ... knots ...' after controls",
                     ));
                 };
-                let (weights, rest) = value_list(rest, line)?;
-                let [Word(K::Knots), rest @ ..] = rest else {
-                    return Err(syntax(line, "expected 'knots' after the spline weights"));
-                };
-                let (knots, trailing) = value_list(rest, line)?;
-                if !trailing.is_empty() {
-                    return Err(syntax(line, "expected comma-separated knot values"));
-                }
-                Some(SplineSource {
-                    degree: *degree,
-                    weights,
-                    knots,
-                })
+                Some(coefficients.to_vec())
             };
             (
                 name.text(),
@@ -367,16 +346,17 @@ pub(super) fn resolve(
                     return Err(syntax(line, "a spline can have at most 96 controls"));
                 }
                 let (degree, mut weights, knots) = if let Some(explicit) = explicit {
-                    let value = |tokens: &[Token<'_>]| {
-                        parameters::evaluate(tokens, sketch.units, line, |name| {
-                            parameters
-                                .get(name)
-                                .copied()
-                                .ok_or_else(|| parameters::unknown(name, line, entities))
-                        })?
-                        .as_target(parameters::QuantityKind::Scalar, line)
+                    let reader = OperandReader {
+                        entities,
+                        parameters,
+                        sketch,
+                        line,
                     };
-                    let degree = value(&[explicit.degree])?;
+                    let (degree, rest) =
+                        reader.scalar_prefix(explicit, parameters::QuantityKind::Scalar)?;
+                    let [Word(K::Weights), rest @ ..] = rest else {
+                        return Err(syntax(line, "expected 'weights' after the spline degree"));
+                    };
                     if degree.fract() != 0.0
                         || !(1.0..=MAX_SKETCH_SPLINE_DEGREE as f64).contains(&degree)
                     {
@@ -387,16 +367,14 @@ pub(super) fn resolve(
                             ),
                         ));
                     }
-                    let weights = explicit
-                        .weights
-                        .iter()
-                        .map(|tokens| value(tokens))
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let knots = explicit
-                        .knots
-                        .iter()
-                        .map(|tokens| value(tokens))
-                        .collect::<Result<Vec<_>, _>>()?;
+                    let (weights, rest) = coefficient_list(&reader, rest)?;
+                    let [Word(K::Knots), rest @ ..] = rest else {
+                        return Err(syntax(line, "expected 'knots' after the spline weights"));
+                    };
+                    let (knots, trailing) = coefficient_list(&reader, rest)?;
+                    if !trailing.is_empty() {
+                        return Err(syntax(line, "expected comma-separated knot expressions"));
+                    }
                     (degree as usize, weights, knots)
                 } else {
                     (
@@ -504,27 +482,18 @@ fn trim_points(
     Ok((start, end))
 }
 
-fn value_list<'a, 't>(
+fn coefficient_list<'a, 't>(
+    reader: &OperandReader<'_>,
     mut tokens: &'t [Token<'a>],
-    line: usize,
-) -> Result<(Vec<SplineScalar<'a>>, &'t [Token<'a>]), Diagnostic> {
+) -> Result<(Vec<f64>, &'t [Token<'a>]), Diagnostic> {
     let mut values = Vec::new();
     loop {
-        let size = match tokens {
-            [Punct(S::Add | S::Subtract), Token::Text(number), ..]
-                if number.parse::<f64>().is_ok() =>
-            {
-                2
-            }
-            [Word(_) | Token::Text(_), ..] => 1,
-            _ => return Err(syntax(line, "expected a scalar value in the spline list")),
-        };
-        let next = &tokens[size..];
-        values.push(SmallVec::from_slice(&tokens[..size]));
-        if let [Punct(S::Comma), following @ ..] = next {
+        let (value, rest) = reader.scalar_prefix(tokens, parameters::QuantityKind::Scalar)?;
+        values.push(value);
+        if let [Punct(S::Comma), following @ ..] = rest {
             tokens = following;
         } else {
-            return Ok((values, next));
+            return Ok((values, rest));
         }
     }
 }

@@ -161,35 +161,29 @@ pub(super) fn evaluate<'source>(
     tokens: &[Token<'source>],
     units: Units,
     line: usize,
-    mut lookup: impl FnMut(&'source str) -> Result<Quantity, Diagnostic>,
+    lookup: impl FnMut(&'source str) -> Result<Quantity, Diagnostic>,
 ) -> Result<Quantity, Diagnostic> {
-    // Connectors can only be subtraction and unary signs inside scalar arithmetic.
-    let normalized: SmallVec<[Token<'source>; 16]>;
-    let tokens = if tokens
-        .iter()
-        .any(|token| matches!(token, Punct(S::Line | S::DashedLine)))
-    {
-        normalized = tokens
-            .iter()
-            .flat_map(|token| match token {
-                Punct(S::Line) => &[Punct(S::Subtract); 2][..],
-                Punct(S::DashedLine) => &[Punct(S::Subtract); 3][..],
-                token => std::slice::from_ref(token),
-            })
-            .copied()
-            .collect();
-        &normalized
-    } else {
-        tokens
-    };
-    let mut reader = Expression {
-        remaining: tokens,
-        units,
-        line,
-        instructions: SmallVec::new(),
-    };
-    reader.sum(0)?;
-    if let Some(token) = reader.remaining.first() {
+    evaluate_expression(tokens, units, line, lookup, true).map(|(value, _)| value)
+}
+
+pub(super) fn evaluate_prefix<'tokens, 'source>(
+    tokens: &'tokens [Token<'source>],
+    units: Units,
+    line: usize,
+    lookup: impl FnMut(&'source str) -> Result<Quantity, Diagnostic>,
+) -> Result<(Quantity, &'tokens [Token<'source>]), Diagnostic> {
+    evaluate_expression(tokens, units, line, lookup, false)
+}
+
+fn evaluate_expression<'tokens, 'source>(
+    original: &'tokens [Token<'source>],
+    units: Units,
+    line: usize,
+    mut lookup: impl FnMut(&'source str) -> Result<Quantity, Diagnostic>,
+    complete: bool,
+) -> Result<(Quantity, &'tokens [Token<'source>]), Diagnostic> {
+    let (instructions, remaining) = read_expression(original, units, line)?;
+    if complete && let Some(token) = remaining.first() {
         return Err(syntax(
             line,
             format!("unexpected '{}' in expression", token.text()),
@@ -199,7 +193,7 @@ pub(super) fn evaluate<'source>(
     // Parse to a flat instruction list before resolving dependencies. This keeps
     // parentheses from multiplying stack depth across chained definitions.
     let mut values = SmallVec::<[Quantity; 8]>::new();
-    for instruction in reader.instructions {
+    for instruction in instructions {
         match instruction {
             Instruction::Literal(value) => values.push(value),
             Instruction::Reference(name) => values.push(lookup(name)?),
@@ -211,7 +205,66 @@ pub(super) fn evaluate<'source>(
             }
         }
     }
-    Ok(values.pop().expect("parsed expression value"))
+    Ok((values.pop().expect("parsed expression value"), remaining))
+}
+
+pub(crate) fn expression_tail<'t, 's>(tokens: &'t [Token<'s>]) -> Option<&'t [Token<'s>]> {
+    read_expression(tokens, Units::default(), 0)
+        .ok()
+        .map(|(_, rest)| rest)
+}
+
+type Instructions<'source> = SmallVec<[Instruction<'source>; 8]>;
+
+fn read_expression<'t, 's>(
+    original: &'t [Token<'s>],
+    units: Units,
+    line: usize,
+) -> Result<(Instructions<'s>, &'t [Token<'s>]), Diagnostic> {
+    // Connectors can only be subtraction and unary signs inside scalar arithmetic.
+    let normalized: SmallVec<[Token<'s>; 16]>;
+    let tokens = if original
+        .iter()
+        .any(|token| matches!(token, Punct(S::Line | S::DashedLine)))
+    {
+        normalized = original
+            .iter()
+            .flat_map(|token| match token {
+                Punct(S::Line) => &[Punct(S::Subtract); 2][..],
+                Punct(S::DashedLine) => &[Punct(S::Subtract); 3][..],
+                token => std::slice::from_ref(token),
+            })
+            .copied()
+            .collect();
+        &normalized
+    } else {
+        original
+    };
+    let mut reader = Expression {
+        remaining: tokens,
+        units,
+        line,
+        instructions: SmallVec::new(),
+    };
+    reader.sum(0)?;
+    let remaining = if tokens.len() == original.len() {
+        &original[original.len() - reader.remaining.len()..]
+    } else {
+        // A connector expands into signs. A successful expression cannot stop
+        // inside one, so translate the unconsumed length back to source tokens.
+        let mut length = reader.remaining.len();
+        let mut remaining = original.len();
+        while length > 0 {
+            remaining -= 1;
+            length -= match original[remaining] {
+                Punct(S::Line) => 2,
+                Punct(S::DashedLine) => 3,
+                _ => 1,
+            };
+        }
+        &original[remaining..]
+    };
+    Ok((reader.instructions, remaining))
 }
 
 enum Instruction<'source> {
@@ -225,7 +278,7 @@ struct Expression<'tokens, 'source> {
     remaining: &'tokens [Token<'source>],
     units: Units,
     line: usize,
-    instructions: SmallVec<[Instruction<'source>; 8]>,
+    instructions: Instructions<'source>,
 }
 
 impl<'source> Expression<'_, 'source> {

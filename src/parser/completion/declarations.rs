@@ -101,40 +101,46 @@ impl DeclarationOperandSite<'_> {
     /// Identify a declaration operand before consulting the rest of the sketch.
     pub fn at(line: &str, byte: usize) -> Option<DeclarationOperandSite<'_>> {
         let mut replace = operand_range(line, byte)?;
-        // A single hyphen is the start of either connector; a completed
-        // connector moves completion on to the endpoint.
-        if replace.is_empty() && line[..byte].ends_with('-') && !line[..byte].ends_with("--") {
-            replace.start -= 1;
-        }
         let tokens = statement_tokens(&line[..replace.start]);
         let body = match tokens.as_slice() {
             [Word(K::Construction), rest @ ..] => rest,
             body => body,
         };
-        let [
-            Word(
-                declaration @ (K::Point
-                | K::Line
-                | K::Arc
-                | K::Ellipse
-                | K::Parabola
-                | K::Hyperbola
-                | K::Spline),
-            ),
-            name,
-            Punct(S::Equal),
-            before @ ..,
-        ] = body
-        else {
-            return None;
+        let (declaration, name, before) = match body {
+            [
+                Word(
+                    declaration @ (K::Point
+                    | K::Line
+                    | K::Arc
+                    | K::Ellipse
+                    | K::Parabola
+                    | K::Hyperbola
+                    | K::Spline
+                    | K::Param),
+                ),
+                name,
+                Punct(S::Equal),
+                before @ ..,
+            ] if identifier(name.text()) && (*declaration != K::Point || before.is_empty()) => {
+                (*declaration, name.text(), before)
+            }
+            [Word(declaration @ (K::Grid | K::Hatch)), before @ ..] => (*declaration, "", before),
+            _ => return None,
         };
-        if !identifier(name.text()) || (*declaration == K::Point && !before.is_empty()) {
-            return None;
-        }
         let mut before = SmallVec::from_slice(before);
+        // A single hyphen between points is the start of a connector.
+        // In scalar expressions the same token starts a signed operand.
+        if matches!(declaration, K::Arc | K::Line)
+            && replace.is_empty()
+            && line[..byte].ends_with('-')
+            && matches!(before.as_slice(), [_, Punct(S::Subtract)])
+        {
+            before.pop();
+            replace.start -= 1;
+        }
         // Once the arc's complete center keyword is typed, the next thing
         // to complete is its operand even before the separating space.
-        if *declaration == K::Arc
+        if declaration == K::Arc
             && byte == replace.end
             && &line[replace.clone()] == K::Around.spelling()
             && matches!(before.as_slice(), [_, Punct(S::Line | S::DashedLine), _])
@@ -143,8 +149,8 @@ impl DeclarationOperandSite<'_> {
             replace.start = byte;
         }
         Some(DeclarationOperandSite {
-            declaration: *declaration,
-            name: name.text(),
+            declaration,
+            name,
             before,
             after: statement_tokens(line[replace.end..].split('#').next().unwrap_or_default()),
             prefix: &line[replace.start..byte],
@@ -160,10 +166,34 @@ impl DeclarationOperandSite<'_> {
     }
 
     pub(super) fn resolve(self, declarations: &Declarations<'_>) -> Option<DeclarationCompletion> {
-        if declarations.scope != Scope::Sketch {
+        let scope = if self.declaration == K::Hatch {
+            Scope::Render
+        } else {
+            Scope::Sketch
+        };
+        if declarations.scope != scope {
             return None;
         }
         let (items, syntax, active_operands) = match (self.declaration, self.before.as_slice()) {
+            (K::Param, values) => (
+                scalar_items(values, declarations),
+                "param <name> = <expression>",
+                &[1][..],
+            ),
+            (K::Grid, values) => (
+                match parameters::expression_tail(values) {
+                    Some([]) => keywords(&[K::Square, K::Triangular, K::Hexagonal]),
+                    _ => scalar_items(values, declarations),
+                },
+                "grid <spacing> square | triangular | hexagonal",
+                &[0][..],
+            ),
+            (K::Hatch, [_, options @ ..]) => (
+                hatch_options(options, declarations),
+                "hatch <outer-path> angle <expression> spacing <expression>",
+                &[][..],
+            ),
+            (K::Hatch, []) => return None,
             (K::Point, []) => (
                 keywords(&[K::Intersection, K::Extended]),
                 "point <name> = intersection(<path>, <path>)\npoint <name> = extended(<guide>, <target>)",
@@ -342,7 +372,6 @@ fn spline_operands(
     // repeated start point at the end of a closed spline.
     let mut controls = 0;
     let mut rest = tail;
-    let scalar = |text: &str| text.parse::<f64>().is_ok() || declarations.parameters.contains(text);
     let (items, syntax, active): (_, _, &'static [usize]) = loop {
         let [control, after @ ..] = rest else {
             let items = if controls < MAX_PARAMETERS {
@@ -375,8 +404,8 @@ fn spline_operands(
                     SPLINE_RATIONAL,
                     &[1],
                 ),
-                [Word(K::Degree), degree, remaining @ ..] if controls >= 2 => {
-                    spline_values(controls, degree.text(), remaining, declarations, scalar)
+                [Word(K::Degree), degree @ ..] if controls >= 2 => {
+                    spline_values(controls, degree, declarations)
                 }
                 _ => (Vec::new(), SPLINE_CONTROLS, &[]),
             };
@@ -387,19 +416,20 @@ fn spline_operands(
 
 fn spline_values(
     controls: usize,
-    degree: &str,
-    remaining: &[Token<'_>],
+    tokens: &[Token<'_>],
     declarations: &Declarations<'_>,
-    scalar: impl Fn(&str) -> bool,
 ) -> Suggestions {
-    let degree = match degree.parse::<f64>() {
-        Ok(value)
-            if value.fract() == 0.0 && (1.0..=8.0).contains(&value) && value < controls as f64 =>
-        {
+    let Some(remaining) = parameters::expression_tail(tokens) else {
+        return (scalar_items(tokens, declarations), SPLINE_RATIONAL, &[1]);
+    };
+    let degree = match &tokens[..tokens.len() - remaining.len()] {
+        [literal] if let Ok(value) = literal.text().parse::<f64>() => {
+            if value.fract() != 0.0 || !(1.0..=8.0).contains(&value) || value >= controls as f64 {
+                return (Vec::new(), SPLINE_RATIONAL, &[]);
+            }
             Some(value as usize)
         }
-        Err(_) if declarations.parameters.contains(degree) => None,
-        _ => return (Vec::new(), SPLINE_RATIONAL, &[]),
+        _ => None,
     };
     let [Word(K::Weights), values @ ..] = remaining else {
         let items = if remaining.is_empty() {
@@ -409,26 +439,56 @@ fn spline_values(
         };
         return (items, SPLINE_RATIONAL, &[]);
     };
-    let Some((weights, rest)) = scalar_list(values, &scalar) else {
-        return (Vec::new(), SPLINE_RATIONAL, &[]);
-    };
-    if weights < controls && rest.is_none() {
-        return (parameter_items(declarations), SPLINE_RATIONAL, &[2]);
-    }
+    let (weights, rest) = scalar_list(values);
     let (items, active): (_, &'static [usize]) = match rest {
-        Some([]) if weights == controls => (keywords(&[K::Knots]), &[]),
-        Some([Word(K::Knots), knots @ ..]) if weights == controls => {
-            if scalar_list(knots, &scalar).is_some_and(|(count, rest)| {
-                rest.is_none() && degree.is_none_or(|degree| count < controls + degree + 1)
-            }) {
-                (parameter_items(declarations), &[3])
-            } else {
-                (Vec::new(), &[])
+        Err(partial) if weights < controls => (scalar_items(partial, declarations), &[2]),
+        Ok([]) if weights == controls => (keywords(&[K::Knots]), &[]),
+        Ok([Word(K::Knots), knots @ ..]) if weights == controls => {
+            let (count, rest) = scalar_list(knots);
+            match rest {
+                Err(partial) if degree.is_none_or(|degree| count < controls + degree + 1) => {
+                    (scalar_items(partial, declarations), &[3])
+                }
+                _ => (Vec::new(), &[]),
             }
         }
         _ => (Vec::new(), &[]),
     };
     (items, SPLINE_RATIONAL, active)
+}
+
+fn hatch_options(
+    mut options: &[Token<'_>],
+    declarations: &Declarations<'_>,
+) -> Vec<(String, Kind)> {
+    let mut keys = SmallVec::<[K; 2]>::new();
+    while let [Word(key @ (K::Angle | K::Spacing)), tokens @ ..] = options {
+        if keys.contains(key) {
+            return Vec::new();
+        }
+        keys.push(*key);
+        let Some(tail) = parameters::expression_tail(tokens) else {
+            return scalar_items(tokens, declarations);
+        };
+        options = tail;
+    }
+    if options.is_empty() {
+        [K::Angle, K::Spacing]
+            .into_iter()
+            .filter(|key| !keys.contains(key))
+            .map(|key| (key.spelling().into(), Kind::Keyword))
+            .collect()
+    } else {
+        Vec::new()
+    }
+}
+
+fn scalar_items(tokens: &[Token<'_>], declarations: &Declarations<'_>) -> Vec<(String, Kind)> {
+    if forms::expects_scalar_operand(tokens) {
+        parameter_items(declarations)
+    } else {
+        Vec::new()
+    }
 }
 
 fn parameter_items(declarations: &Declarations<'_>) -> Vec<(String, Kind)> {
@@ -439,29 +499,20 @@ fn parameter_items(declarations: &Declarations<'_>) -> Vec<(String, Kind)> {
         .collect()
 }
 
-/// The remainder is absent when the cursor is in a value slot, including an
-/// empty list or the position after a comma.
+/// Count completed list elements. An error carries the partial expression.
 fn scalar_list<'a, 't>(
     mut values: &'t [Token<'a>],
-    scalar: &impl Fn(&str) -> bool,
-) -> Option<(usize, Option<&'t [Token<'a>]>)> {
+) -> (usize, Result<&'t [Token<'a>], &'t [Token<'a>]>) {
     let mut count = 0;
     loop {
-        let size = match values {
-            [] => return Some((count, None)),
-            [Punct(S::Add | S::Subtract), Token::Text(number), ..]
-                if number.parse::<f64>().is_ok() =>
-            {
-                2
-            }
-            [value, ..] if scalar(value.text()) => 1,
-            _ => return None,
+        let Some(rest) = parameters::expression_tail(values) else {
+            return (count, Err(values));
         };
         count += 1;
-        if let [Punct(S::Comma), next @ ..] = &values[size..] {
+        if let [Punct(S::Comma), next @ ..] = rest {
             values = next;
         } else {
-            return Some((count, Some(&values[size..])));
+            return (count, Ok(rest));
         }
     }
 }

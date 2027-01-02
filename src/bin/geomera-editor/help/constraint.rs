@@ -15,9 +15,9 @@ struct Content {
 fn content(kind: Kind) -> Content {
     let (description, syntax, example) = match kind {
         Kind::Fixed => (
-            "Fix a point's position or the defining geometry of a line, circle or arc.",
-            "<point-ref> = origin\n<point-ref> = (x, y)\n<line> = (x, y) -- (u, v)\n<circle> = (x, y) radius <value>\n<arc> = (x, y) -- (u, v) around (cx, cy)",
-            "A = origin",
+            "Fix a point or a path's defining geometry. Coordinates and sizes accept length expressions.",
+            "point <name> = (x, y)\n<point-ref> = origin\n<point-ref> = (x, y)\n<line> = (x, y) -- (u, v)\n<circle> = (x, y) radius <value>\n<arc> = (x, y) -- (u, v) around (cx, cy)",
+            "point B = (width / 2, 20 mm)",
         ),
         Kind::Rigid => (
             "Keep the reference shape's distances and handedness. The group can move and rotate as one shape.",

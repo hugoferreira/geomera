@@ -3,6 +3,7 @@ mod completion;
 mod contact_syntax;
 mod curves;
 mod parameters;
+pub(crate) use parameters::expression_tail;
 mod relations;
 
 use crate::SourceEntity as Entity;
@@ -121,6 +122,7 @@ struct PendingArc<'a> {
 
 enum PendingConstraint<'a> {
     Statement(Vec<Token<'a>>),
+    PointPlacement(Vec<Token<'a>>),
     ArcFrom {
         part: &'a str,
         guide: &'a str,
@@ -204,6 +206,7 @@ fn parse_sketch(
     };
     let mut entities = HashMap::new();
     let mut bindings = parameters::Bindings::default();
+    let mut pending_grid = None;
     let mut pending_lines = Vec::new();
     let mut pending_arcs = Vec::new();
     let mut pending_curves = Vec::new();
@@ -375,11 +378,50 @@ fn parse_sketch(
                 }
                 &tokens[..2]
             }
-            [Word(K::Point), _, Punct(S::Equal), ..] => {
-                return Err(syntax(
+            [Word(K::Point), _, Punct(S::Equal), values @ ..] => {
+                if matches!(
+                    values,
+                    [Word(K::Intersection | K::Extended), Punct(S::Open), ..]
+                ) {
+                    return Err(syntax(
+                        line,
+                        "expected 'intersection(FIRST, SECOND)' or 'extended(GUIDE, TARGET)'",
+                    ));
+                }
+                if pending_constraints.len() == MAX_CONSTRAINTS {
+                    return Err(diagnostic(
+                        "sketch_limit",
+                        Some(line),
+                        "the initialized point exceeds the limit of 192 constraints",
+                    ));
+                }
+                if let Some(rows) = &mut mapped_rows {
+                    rows.push(line, indent..text.len(), &spans.tokens[1..]);
+                    // Arithmetic contains no entity references. Collect only
+                    // the point or path operands of the placement itself.
+                    if !matches!(values, [Punct(S::Open), ..]) {
+                        for (index, token) in values.iter().enumerate() {
+                            if !identifier(token.text())
+                                && syntax::Property::split(token.text()).is_none()
+                            {
+                                continue;
+                            }
+                            if index == 0 && midpoint_call(values).is_some() {
+                                continue;
+                            }
+                            if let Some(span) = spans.get(3 + index) {
+                                let name = syntax::Property::split(token.text())
+                                    .map_or(token.text(), |(name, _)| name);
+                                declaration_references.push((name, span));
+                            }
+                        }
+                    }
+                }
+                pending_constraints.push((
                     line,
-                    "expected 'point NAME = intersection(FIRST, SECOND)' or 'point NAME = extended(GUIDE, TARGET)'",
+                    PendingConstraint::PointPlacement(tokens[1..].to_vec()),
                 ));
+                &tokens[..2]
             }
             _ => tokens,
         };
@@ -420,16 +462,10 @@ fn parse_sketch(
                 return Err(syntax(line, "expected 'reference NAME = MEASUREMENT'"));
             }
             [Word(K::Grid), args @ ..] if !construction => {
-                if sketch.grid.is_some() {
+                if pending_grid.is_some() {
                     return Err(syntax(line, "duplicate grid declaration"));
                 }
-                let reader = OperandReader {
-                    entities: &entities,
-                    parameters: &parameters::Values::new(),
-                    sketch: &sketch,
-                    line,
-                };
-                sketch.grid = Some(reader.grid(args)?);
+                pending_grid = Some((line, args.to_vec()));
             }
             [Word(K::Units), unit] if !construction && !seen_units => {
                 seen_units = true;
@@ -679,6 +715,15 @@ fn parse_sketch(
     let mut dimension_targets = Vec::new();
     let mut angle_rows = Vec::new();
     let parameters = bindings.resolve(sketch.units, &entities)?;
+    if let Some((line, tokens)) = pending_grid {
+        let reader = OperandReader {
+            entities: &entities,
+            parameters: &parameters,
+            sketch: &sketch,
+            line,
+        };
+        sketch.grid = Some(reader.grid(&tokens)?);
+    }
     curves::resolve(
         pending_curves,
         &entities,
@@ -706,6 +751,13 @@ fn parse_sketch(
                 };
                 (disabled, soft, reader.relation(body)?, Vec::new(), tokens)
             }
+            PendingConstraint::PointPlacement(tokens) => (
+                false,
+                false,
+                reader.placement(tokens[0].text(), &tokens[2..])?,
+                Vec::new(),
+                tokens,
+            ),
             PendingConstraint::ArcFrom { part, guide } => (
                 false,
                 false,

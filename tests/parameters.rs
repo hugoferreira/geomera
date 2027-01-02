@@ -228,3 +228,310 @@ fn targets_preserve_dimension_validation(
     assert_eq!(error.line, Some(6));
     assert!(error.message.contains(expected), "{error}");
 }
+
+#[test]
+fn one_scalar_grammar_drives_geometry_and_drawing() {
+    let source = "sketch plate
+    grid triangular / 2 triangular
+    point A, B, C, D
+    line Base = A -- B
+    line Right = B -- C
+    line Top = C -- D
+    line Left = D -- A
+    circle Bore
+    constrain
+        A = (-(width / 2), 0)
+        B = (+width / 2, 0)
+        C = (+width / 2, height)
+        D = (-(width / 2), height)
+        Bore = (0, (height / 2)) radius bore / 2
+        disabled prefer A = (-3e1 mm, 0)
+    reference span = Base.length
+    render
+        dimension (span) below (margin + 2 mm)
+        hatch Base spacing spacing / 2 angle (angle - 5 deg)
+    units cm
+    param triangular = 1 cm
+    param width = 8 cm
+    param height = width / 2
+    param bore = 1 cm
+    param margin = width / 10
+    param spacing = 4 mm
+    param angle = 50 deg";
+    let sketch = parse(source).unwrap();
+    let grid = sketch.grid().unwrap();
+    assert_eq!(grid.shape(), geomera::GridShape::Triangular);
+    assert_eq!(grid.spacing(), 0.5);
+    let report = solve(&sketch);
+    assert_eq!(report.status, SolveStatus::Solved);
+    assert_eq!(report.degrees_of_freedom, Some(0));
+    let geometry = report.geometry.unwrap();
+    assert_eq!(geometry.profiles.len(), 1);
+    assert_eq!(geometry.circles[0].radius, 0.5);
+    let as_literal = source.replace("below (margin + 2 mm)", "below 1 cm");
+    let literal = solve(&parse(&as_literal).unwrap()).geometry.unwrap();
+    assert_eq!(
+        geomera::render_svg(&geometry),
+        geomera::render_svg(&literal)
+    );
+    assert_eq!(geometry.hatch_regions.len(), 1);
+    assert!(!geomera::hatch_strokes(&geometry, 0.0).is_empty());
+
+    let before = source.replace("    grid triangular / 2 triangular\n", "");
+    let reordered =
+        format!("{before}\n    grid triangular / 2 triangular\n    param unrelated = 7");
+    let alternative = solve(&parse(&reordered).unwrap()).geometry.unwrap();
+    assert_eq!(
+        geomera::render_svg(&geometry),
+        geomera::render_svg(&alternative)
+    );
+}
+
+#[test]
+fn an_affine_measurement_has_one_measured_value_and_a_scalar_factor() {
+    let source = "sketch affine
+    point A, B, C, D
+    line Edge = A -- B
+    line Gauge = C -- D
+    param stretch = 3
+    constrain
+        A = origin
+        angle(X, Edge) = 0
+        Gauge = (0, 5) -- (10, 5)
+        Edge.length = (stretch - 1) * distance(C, D) + 2 mm
+        Edge.length >= (stretch + 1) / 2 * Gauge.length - 1 mm";
+    let report = solve(&parse(source).unwrap());
+    assert_eq!(report.status, SolveStatus::Solved);
+    assert!((report.geometry.unwrap().points[1].position.x - 22.0).abs() < 1e-8);
+}
+
+#[test]
+fn point_initializers_keep_identity_and_lower_as_hard_placements() {
+    let source = "sketch triangle
+    point A = origin
+    point B = (1 cm, 0)
+    point C = (0, 10)
+    point Alias = A
+    construction point M = midpoint(Base.start, Base.end)
+    point O = Hole.center
+    line Base = A -- B
+    line Right = B -- C
+    line Left = C -- Alias
+    circle Hole
+    constrain
+        Hole.center = (2, 2)
+        Hole.radius = 1";
+    let (sketch, map) = parse_with_source_map(source).unwrap();
+    let report = solve(&sketch);
+    assert_eq!(report.status, SolveStatus::Solved);
+    let geometry = report.geometry.unwrap();
+    assert_eq!(geometry.point_vertices[0], geometry.point_vertices[3]);
+    assert_ne!(geometry.point_vertices[0], geometry.point_vertices[4]);
+    assert_eq!(geometry.profiles.len(), 1);
+    assert!((geometry.points[4].position.x - 5.0).abs() < 1e-8);
+    assert!((geometry.points[5].position.x - 2.0).abs() < 1e-8);
+    let row = source.lines().nth(5).unwrap();
+    let base = row.find("Base.start").unwrap();
+    assert_eq!(map.entity_at(5, base), Some(geomera::SourceEntity::Line(0)));
+    let midpoint = map.constraint_at(5, base..base + 4).unwrap();
+    assert_eq!(midpoint.kind, geomera::ConstraintKind::Midpoint);
+    assert!(!midpoint.soft && !midpoint.disabled);
+
+    let independent = source.replace("point Alias = A", "point Alias = (0, 0)");
+    let coincident_positions = solve(&parse(&independent).unwrap()).geometry.unwrap();
+    assert!(coincident_positions.point_vertices.is_empty());
+    let a = coincident_positions.points[0].position;
+    let alias = coincident_positions.points[3].position;
+    assert!((a.x - alias.x).hypot(a.y - alias.y) < 1e-8);
+    assert!(
+        coincident_positions
+            .profiles
+            .iter()
+            .all(|profile| profile.holes.is_empty())
+    );
+}
+
+#[test]
+fn fixed_and_rigid_poses_share_arithmetic_and_keep_their_distinct_freedom() {
+    let source = "sketch poses
+    param size = 1 cm
+    point A, B, O, U, V, P
+    arc Cap = A -- B around O
+    line Edge = U --- V
+    circle Hole
+    constrain
+        Cap = ((size / 2), 0) -- (0, size / 2) around (0, 0)
+        Edge = (0, -size) -- (size, -size)
+        rigid
+            P = (3e0 mm + 1 mm, --2)
+            Hole.center = (size / 2, 1)
+            Hole.diameter = size / (1 + 1)";
+    let report = solve(&parse(source).unwrap());
+    assert_eq!(report.status, SolveStatus::Underdetermined);
+    assert_eq!(report.degrees_of_freedom, Some(3));
+    let geometry = report.geometry.unwrap();
+    assert_eq!(geometry.points[0].position.x, 5.0);
+    assert!((geometry.circles[0].radius - 2.5).abs() < 1e-7);
+}
+
+#[rstest]
+#[case("grid 4 deg", "expected a length")]
+#[case("grid 1 - 2", "dimensions must be at least")]
+#[case("grid (2 + 3 triangular", "expected ')'")]
+#[case("point P = ((2 + 3), 4, 5)", "unexpected ','")]
+#[case("point P = (1, 2 deg)", "expected a length")]
+#[case("point P = midpoint(A, midpoint(A, B))", "expected midpoint")]
+#[case("point P = intersection(A)", "expected 'intersection")]
+#[case(
+    "spline S = controls A, B, C degree 5 / 2 weights 1, 1, 1 knots 0, 0, 0, 1, 1, 1",
+    "integer"
+)]
+#[case(
+    "spline S = controls A, B, C degree 2 weights 1, 1 - 1, 1 knots 0, 0, 0, 1, 1, 1",
+    "positive weight"
+)]
+#[case("render\n        hatch Edge angle 2 cm", "expected an angle")]
+#[case("render\n        hatch Edge spacing 0 mm", "spacing must be positive")]
+#[case(
+    "render\n        hatch Edge angle 3 deg angle 4 deg",
+    "duplicate hatch angle"
+)]
+#[case(
+    "render\n        dimension Edge.length below 1 deg",
+    "expected a length"
+)]
+#[case(
+    "render\n        dimension Edge.length below 2 - 3",
+    "offset must be positive"
+)]
+#[case(
+    "constrain\n        Edge.length = (2 mm) * Edge.length",
+    "expected a unitless number"
+)]
+fn value_errors_report_their_statement(#[case] statement: &str, #[case] message: &str) {
+    let source =
+        format!("sketch invalid\n    point A, B, C\n    line Edge = A -- B\n    {statement}");
+    let error = parse(&source).unwrap_err();
+    assert_eq!(error.line, Some(source.lines().count()));
+    assert!(error.message.contains(message), "{error}");
+}
+
+proptest::proptest! {
+    #[test]
+    fn tuple_arithmetic_matches_a_literal_in_the_same_units(x in -1000i32..1000, y in -1000i32..1000) {
+        let literal = format!("sketch values\n    point P = ({x}, {y})");
+        let value = format!(
+            "sketch values\n    param both = ({x} + {y})\n    point P = ((both -- -{y}), -(-({y} * 2)) / 2)"
+        );
+        let position = |source| solve(&parse(source).unwrap()).geometry.unwrap().points[0].position;
+        proptest::prop_assert_eq!(position(&literal), position(&value));
+    }
+}
+
+#[test]
+fn completion_offers_values_and_qualifiers_at_expression_boundaries() {
+    use geomera::{CompletionIndex, CompletionQuery, SourceCompletion};
+
+    let start = "sketch complete
+    param pitch = 5
+    param weights = 1
+    point A, B, C
+    line Edge = A -- B
+";
+    let cases = [
+        ("    grid pitch / ", "pitch", " triangular"),
+        ("    grid (pitch / 2) ", "triangular", ""),
+        ("    param size = -", "pitch", ""),
+        ("    point M = ", "midpoint", "(A, B)"),
+        ("    construction point M = midpoint(A, ", "B", ")"),
+        ("    point Q = ((pitch / ", "pitch", "), 0)"),
+        (
+            "    spline S = controls A, B, C degree 1 + ",
+            "weights",
+            " weights 1, 1, 1 knots 0, 0, 0, 1, 1, 1",
+        ),
+        (
+            "    spline S = controls A, B, C degree 1 + weights ",
+            "weights",
+            " 1, 1, 1 knots 0, 0, 0, 1, 1, 1",
+        ),
+        (
+            "    spline S = controls A, B, C degree 2 weights 1, (weights / ",
+            "weights",
+            "), 1 knots 0, 0, 0, 1, 1, 1",
+        ),
+        (
+            "    render\n        hatch Edge angle (45 deg - 5 deg) ",
+            "spacing",
+            " 1 mm",
+        ),
+        (
+            "    render\n        hatch Edge angle 45 deg spacing pitch / ",
+            "pitch",
+            "",
+        ),
+        (
+            "    render\n        dimension Edge.length below (2 * ",
+            "pitch",
+            ")",
+        ),
+        (
+            "    constrain\n        Edge.length = (pitch + 1) * ",
+            "distance(",
+            "A, B)",
+        ),
+    ];
+    // Exercise both the partial source and the actual parser accepting the suggested token.
+    for (row, expected, suffix) in cases {
+        let partial = format!("{start}{row}");
+        let line = partial.lines().last().unwrap();
+        let index = CompletionIndex::from_source(&partial);
+        let completion = CompletionQuery::at(line, line.len())
+            .unwrap()
+            .complete(&index, partial.lines().count() - 1)
+            .unwrap_or_else(|| panic!("no completion for {row:?}"));
+        let names = match completion {
+            SourceCompletion::Point(c) => c
+                .items
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect::<Vec<_>>(),
+            SourceCompletion::Constraint(c) => c.items.into_iter().map(|(name, _)| name).collect(),
+            SourceCompletion::Declaration(c) => c.items.into_iter().map(|(name, _)| name).collect(),
+        };
+        assert!(
+            names.iter().any(|name| name == expected),
+            "{row:?}: {names:?}"
+        );
+        let complete = format!("{partial}{expected}{suffix}");
+        parse(&complete).unwrap_or_else(|error| panic!("{complete}: {error}"));
+    }
+}
+
+#[test]
+fn highlighting_treats_contextual_words_as_names_inside_expressions() {
+    use geomera::{SourceHighlight, source_highlights};
+    for (row, expected) in [
+        (
+            "    grid triangular / 2 triangular",
+            vec!["grid", "triangular"],
+        ),
+        (
+            "        hatch Base angle (spacing - 1 deg) spacing spacing / 2",
+            vec!["hatch", "angle", "spacing"],
+        ),
+        (
+            "    spline S = controls A, B, C degree (weights + 1) weights 1, knots, 1 knots 0, 0, 0, 1, 1, 1",
+            vec!["controls", "degree", "weights", "knots"],
+        ),
+        ("    point M = midpoint(A, B)", vec!["midpoint"]),
+    ] {
+        let keywords: Vec<_> = source_highlights(row)
+            .filter_map(|highlight| match highlight {
+                SourceHighlight::Keyword(bytes) => Some(&row[bytes]),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(keywords, expected, "{row}");
+    }
+}

@@ -1,7 +1,65 @@
 //! Lexical spellings shared by the sketch parser and editor.
 use crate::grid::{HEXAGONAL, SQUARE, TRIANGULAR};
+use crate::parser::expression_tail;
 use smallvec::SmallVec;
 use std::ops::Range;
+
+// Keep tuple boundaries available to the parser, completion, and source
+// rewriting. Expression parsing validates the contents of each coordinate.
+pub(crate) fn coordinate_tuple<'t, 's>(
+    tokens: &'t [Token<'s>],
+) -> Option<([&'t [Token<'s>]; 2], &'t [Token<'s>])> {
+    use Symbol::{Close, Comma, Open};
+    use Token::Punct;
+    let [Punct(Open), body @ ..] = tokens else {
+        return None;
+    };
+    if let [x, Punct(Comma), y, Punct(Close), tail @ ..] = body
+        && !matches!((x, y), (Punct(_), _) | (_, Punct(_)))
+    {
+        return Some(([std::slice::from_ref(x), std::slice::from_ref(y)], tail));
+    }
+    let mut delimiters = top_level_tokens(body);
+    let comma = delimiters.find(|(_, token)| matches!(token, Punct(Comma | Close)))?;
+    if comma.1 != Punct(Comma) {
+        return None;
+    }
+    let (end, _) = delimiters.find(|(_, token)| *token == Punct(Close))?;
+    Some((
+        [&body[..comma.0], &body[comma.0 + 1..end]],
+        &body[end + 1..],
+    ))
+}
+
+pub(crate) fn top_level_tokens<'s>(
+    tokens: &[Token<'s>],
+) -> impl Iterator<Item = (usize, Token<'s>)> {
+    let mut depth: usize = 0;
+    tokens
+        .iter()
+        .copied()
+        .enumerate()
+        .filter(move |&(_, token)| {
+            let top_level = depth == 0;
+            match token {
+                Token::Punct(Symbol::Open) => depth += 1,
+                Token::Punct(Symbol::Close) => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            top_level
+        })
+}
+
+pub(crate) fn measurement_factor<'t, 's>(
+    tokens: &'t [Token<'s>],
+    starts_measure: impl Fn(&[Token<'s>]) -> bool,
+) -> Option<(&'t [Token<'s>], &'t [Token<'s>])> {
+    top_level_tokens(tokens).find_map(|(index, token)| {
+        let rest = &tokens[index + 1..];
+        (index > 0 && token == Token::Punct(Symbol::Multiply) && starts_measure(rest))
+            .then(|| (&tokens[..index], rest))
+    })
+}
 
 macro_rules! spellings {
     ($visibility:vis $name:ident { $($variant:ident => $text:tt),+ $(,)? } $(; $catalog:ident)?) => {
@@ -130,7 +188,7 @@ impl Keyword {
             Self::Sketch => ("sketch bracket", "Start a sketch and give it a name."),
             Self::Param => (
                 "param width = 80",
-                "Name a value or arithmetic expression for reuse in dimensional constraints.",
+                "Give a constant expression a name for reuse in geometry and drawing.",
             ),
             Self::Reference => (
                 "reference span = Edge.length",
@@ -150,7 +208,7 @@ impl Keyword {
             ),
             Self::Grid => (
                 "grid 5",
-                "Set the grid spacing in sketch units. The default shape is square.",
+                "Set the grid spacing with a length expression. The default shape is square.",
             ),
             Self::Snap => (
                 "snap A, B, Hole.center",
@@ -167,7 +225,7 @@ impl Keyword {
             ),
             Self::Point => (
                 "point A, B",
-                "Declare named points. Constraints determine their positions.",
+                "Declare named points. Use an initializer such as point M = midpoint(A, B) to add a hard placement.",
             ),
             Self::Line => (
                 "line AB = A -- B",
@@ -195,7 +253,7 @@ impl Keyword {
             ),
             Self::Degree | Self::Weights | Self::Knots => (
                 "spline Rim = controls A, B, C degree 2 weights 1, 0.7071067811865476, 1 knots 0, 0, 0, 1, 1, 1",
-                "Define the degree, positive control weights, and clamped knot vector.",
+                "Define the degree, positive control weights, and clamped knot vector with unitless expressions.",
             ),
             Self::Smooth | Self::Derivative | Self::Curvature => (
                 "smooth First Next tangent",
@@ -247,7 +305,7 @@ impl Keyword {
             ),
             Self::Spacing => (
                 "hatch Wall spacing 2",
-                "Set the perpendicular distance between hatch strokes in sketch units.",
+                "Set the perpendicular distance between hatch strokes with a positive length expression.",
             ),
             Self::On => (
                 "on P AB",
@@ -1368,14 +1426,19 @@ fn keyword_indices(tokens: &[Token<'_>]) -> SmallVec<[usize; 8]> {
             Word(K::Point),
             _,
             Punct(Symbol::Equal),
-            Word(K::Intersection | K::Extended),
+            Word(K::Intersection | K::Extended | K::Midpoint),
+            Punct(Symbol::Open),
             ..,
         ] => modifier(3),
-        [
-            Word(K::Grid),
-            Token::Text(spacing),
-            Word(K::Square | K::Triangular | K::Hexagonal),
-        ] if spacing.parse::<f64>().is_ok() => modifier(2),
+        [Word(K::Point), _, Punct(Symbol::Equal), Word(K::Origin)] => modifier(3),
+        [Word(K::Grid), args @ ..]
+            if matches!(
+                expression_tail(args),
+                Some([Word(K::Square | K::Triangular | K::Hexagonal)])
+            ) =>
+        {
+            modifier(statement.len() - 1);
+        }
         [
             Word(K::Arc),
             _,
@@ -1468,30 +1531,24 @@ fn keyword_indices(tokens: &[Token<'_>]) -> SmallVec<[usize; 8]> {
             ..,
         ] => {
             modifier(3);
-            let list_end = |mut index: usize| {
-                loop {
-                    if matches!(
-                        statement.get(index),
-                        Some(Punct(Symbol::Add | Symbol::Subtract))
-                    ) {
-                        index += 1;
-                    }
-                    index += 1;
-                    if !matches!(statement.get(index), Some(Punct(Symbol::Comma))) {
-                        break index;
-                    }
-                    index += 1;
-                }
-            };
-            let degree = list_end(4);
-            if matches!(statement.get(degree), Some(Word(K::Degree))) {
-                modifier(degree);
-                let weights = degree + 2;
-                if matches!(statement.get(weights), Some(Word(K::Weights))) {
-                    modifier(weights);
-                    let knots = list_end(weights + 1);
-                    if matches!(statement.get(knots), Some(Word(K::Knots))) {
-                        modifier(knots);
+            let mut end = 4;
+            while matches!(statement.get(end + 1), Some(Punct(Symbol::Comma))) {
+                end += 2;
+            }
+            if let Some([Word(K::Degree), degree @ ..]) = statement.get(end + 1..) {
+                modifier(end + 1);
+                if let Some([Word(K::Weights), weights @ ..]) = expression_tail(degree) {
+                    let mut weights = weights;
+                    modifier(statement.len() - weights.len() - 1);
+                    while let Some(tail) = expression_tail(weights) {
+                        match tail {
+                            [Punct(Symbol::Comma), rest @ ..] => weights = rest,
+                            [Word(K::Knots), ..] => {
+                                modifier(statement.len() - tail.len());
+                                break;
+                            }
+                            _ => break,
+                        }
                     }
                 }
             }
@@ -1508,17 +1565,13 @@ fn keyword_indices(tokens: &[Token<'_>]) -> SmallVec<[usize; 8]> {
         [Word(K::Dimensions), Word(K::On | K::Off)] => modifier(1),
         [Word(K::Cutline), _, _, _, Word(K::Left | K::Right)] => modifier(4),
         [Word(K::Hatch), _, settings @ ..] => {
-            let mut index = 0;
-            while let [Word(K::Angle | K::Spacing), value @ ..] = &settings[index..] {
-                modifier(index + 2);
-                let sign = usize::from(matches!(
-                    value.first(),
-                    Some(Punct(Symbol::Add | Symbol::Subtract))
-                ));
-                if value.len() <= sign {
+            let mut settings = settings;
+            while let [Word(K::Angle | K::Spacing), value @ ..] = settings {
+                modifier(statement.len() - settings.len());
+                let Some(tail) = expression_tail(value) else {
                     break;
-                }
-                index += 2 + sign;
+                };
+                settings = tail;
             }
         }
         [Word(K::Dimension), measurement @ ..] => {

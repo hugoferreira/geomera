@@ -353,13 +353,22 @@ impl SourceMap {
             token.text().parse::<f64>().ok().map(|_| bytes.indices())
         };
         let coordinate_pairs = || {
-            let mut tokens = rhs();
+            let mut remaining = tokens.get(start..).unwrap_or_default();
             std::iter::from_fn(move || {
-                tokens.find(|(token, _)| *token == Token::Punct(Symbol::Open))?;
-                let x = tokens.next()?;
-                tokens.next()?; // comma
-                let y = tokens.next()?;
-                Some([literal(x), literal(y)])
+                let tuple = remaining
+                    .iter()
+                    .position(|token| *token == Token::Punct(Symbol::Open))?;
+                let tuple_start = tokens.len() - remaining.len() + tuple;
+                let ([x, y], tail) = syntax::coordinate_tuple(&tokens[tuple_start..])?;
+                remaining = tail;
+                let literal_at = |value: &[Token<'_>], index| {
+                    let [token] = value else { return None };
+                    literal((*token, spans.get(index)?))
+                };
+                Some([
+                    literal_at(x, tuple_start + 1),
+                    literal_at(y, tuple_start + x.len() + 2),
+                ])
             })
         };
         let mut target = |point, axis, bytes: Option<Range<usize>>| {

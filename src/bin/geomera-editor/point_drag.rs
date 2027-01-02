@@ -501,6 +501,31 @@ mod tests {
     }
 
     #[test]
+    fn dragging_an_initialized_point_preserves_its_expression_and_comment() {
+        let text = "sketch test\n    param width = 80 mm\n    construction point A = ((width / 2), -5) # leave the width alone\n";
+        let map = preview_map(text);
+        assert_eq!(editable_axes(&map, 0), [false, true]);
+        let source = EditorState::new("test", text);
+        let mut drag = PointDrag::new(
+            1,
+            &source,
+            &map,
+            0,
+            Position { x: 40.0, y: -5.0 },
+            Precision::Pointer(2),
+        )
+        .unwrap();
+        assert!(drag.update(Position { x: 120.0, y: 7.0 }));
+        assert!(drag.finish(&source));
+        assert_eq!(source.text(), text.replace("-5)", "7)"));
+        let report = geomera::solve(&geomera::parse(&source.text()).unwrap());
+        assert_eq!(
+            report.geometry.unwrap().points[0].position,
+            Position { x: 40.0, y: 7.0 }
+        );
+    }
+
+    #[test]
     fn an_ambiguous_axis_leaves_the_unique_axis_editable() {
         let text = "sketch example\n    point A\n    constrain\n        A.x = 2\n        prefer A.x = 3\n        prefer A.y = 5 # keep\n";
         let (_, map) = geomera::parse_with_source_map(text).unwrap();

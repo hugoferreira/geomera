@@ -324,12 +324,27 @@ pub(super) fn resolve(
     Some(answer)
 }
 
+pub(super) fn expects_scalar_operand(args: &[Token<'_>]) -> bool {
+    matches!(
+        args.last(),
+        None | Some(Punct(
+            S::Open
+                | S::Add
+                | S::Subtract
+                | S::Line
+                | S::DashedLine
+                | S::Multiply
+                | S::Divide
+                | S::Comma
+        ))
+    )
+}
+
 fn scalar(args: &[Token<'_>]) -> Slot {
-    match args.last() {
-        None | Some(Punct(S::Open | S::Add | S::Subtract | S::Multiply | S::Divide | S::Comma)) => {
-            Slot::Parameters
-        }
-        _ => Slot::None,
+    if expects_scalar_operand(args) {
+        Slot::Parameters
+    } else {
+        Slot::None
     }
 }
 
@@ -340,7 +355,13 @@ fn assignment(
     declarations: &Declarations<'_>,
 ) -> Option<(Kind, Slot)> {
     let entities = declarations.entities;
-    if matches!(declarations.scope, Scope::Sketch | Scope::Render) {
+    if declarations.scope == Scope::Sketch {
+        return (operator == S::Equal
+            && is_point_reference(entities, target)
+            && matches!(args, [Punct(S::Open), ..]))
+        .then(|| (Kind::Fixed, scalar(args)));
+    }
+    if declarations.scope == Scope::Render {
         return None;
     }
     let rigid = declarations.scope == Scope::Rigid;
@@ -396,30 +417,7 @@ fn assignment(
     {
         return Some((
             Kind::Fixed,
-            match (entities[target].declaration, args) {
-                (K::Circle, [Punct(S::Open), _, Punct(S::Comma), _, Punct(S::Close)]) => {
-                    Slot::Keywords(&[K::Radius])
-                }
-                (
-                    K::Arc,
-                    [
-                        Punct(S::Open),
-                        _,
-                        Punct(S::Comma),
-                        _,
-                        Punct(S::Close),
-                        Punct(S::Line),
-                        Punct(S::Open),
-                        _,
-                        Punct(S::Comma),
-                        _,
-                        Punct(S::Close),
-                    ],
-                ) => Slot::Keywords(&[K::Around]),
-                (_, [.., Word(K::Radius)]) => Slot::Parameters,
-                (kind, []) => Slot::FixedPose(kind),
-                _ => scalar(args),
-            },
+            fixed_pose_slot(entities[target].declaration, args),
         ));
     } else {
         return None;
@@ -430,6 +428,21 @@ fn assignment(
         scalar(args)
     };
     Some((kind, slot))
+}
+
+fn fixed_pose_slot(kind: K, args: &[Token<'_>]) -> Slot {
+    match (kind, args, syntax::coordinate_tuple(args)) {
+        (_, [], _) => Slot::FixedPose(kind),
+        (K::Circle, _, Some((_, []))) => Slot::Keywords(&[K::Radius]),
+        (K::Circle, _, Some((_, [Word(K::Radius), radius @ ..]))) => scalar(radius),
+        (K::Arc, _, Some((_, [Punct(S::Line), rest @ ..])))
+            if matches!(syntax::coordinate_tuple(rest), Some((_, []))) =>
+        {
+            Slot::Keywords(&[K::Around])
+        }
+        (_, _, Some((_, [Punct(S::Line) | Word(K::Around)]))) => Slot::None,
+        _ => scalar(args),
+    }
 }
 
 fn split_target<'a, 't>(args: &'t [Token<'a>]) -> (&'t [Token<'a>], Option<(S, &'t [Token<'a>])>) {
@@ -447,9 +460,17 @@ fn measure_target(
     operator: S,
     declarations: &Declarations<'_>,
 ) -> Slot {
-    let args = match args {
-        [_, Punct(S::Multiply), rest @ ..] if !angles => rest,
-        _ => args,
+    let args = if angles {
+        args
+    } else {
+        syntax::measurement_factor(args, |rest| {
+            rest.is_empty()
+                || matches!(rest, [Word(op), ..] if MeasureContext::LinearTarget.accepts(*op))
+                || rest
+                    .first()
+                    .is_some_and(|token| Property::measured_size(token.text()).is_some())
+        })
+        .map_or(args, |(_, measure)| measure)
     };
     let context = if angles {
         MeasureContext::AngleTarget
@@ -478,9 +499,45 @@ fn read_measurement(
     match site.arguments.as_slice() {
         [] => Slot::Measurement(context),
         [Punct(S::Open)] if dimension => Slot::References,
+        [Punct(S::Open), reference, Punct(S::Close), tail @ ..]
+            if dimension && declarations.references.contains(reference.text()) =>
+        {
+            dimension_placement(tail)
+        }
         [Word(op), rest @ ..] if context.accepts(*op) => {
+            if dimension
+                && *op != K::Angle
+                && let MeasurementArguments::Complete(_, tail) = measurement_arguments(*op, rest)
+            {
+                return dimension_placement(tail);
+            }
             measure_operands(*op, rest, &site.following, declarations, false)
         }
+        [property, tail @ ..]
+            if dimension
+                && matches!(
+                    Property::measured_size(property.text()),
+                    Some((
+                        _,
+                        Property::Length
+                            | Property::Major
+                            | Property::Minor
+                            | Property::Focal
+                            | Property::Transverse
+                            | Property::Conjugate
+                    ))
+                ) =>
+        {
+            dimension_placement(tail)
+        }
+        _ => Slot::None,
+    }
+}
+
+fn dimension_placement(tail: &[Token<'_>]) -> Slot {
+    match tail {
+        [] => Slot::Keywords(&[K::Above, K::Below, K::Left, K::Right]),
+        [Word(K::Above | K::Below | K::Left | K::Right), offset @ ..] => scalar(offset),
         _ => Slot::None,
     }
 }

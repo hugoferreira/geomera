@@ -1,15 +1,12 @@
 //! Resolve drafting annotations and reference measurements.
-use super::{Diagnostic, Entity, Measure, MeasurementCall, OperandReader};
+use super::{Diagnostic, Entity, Measure, MeasurementCall, OperandReader, QuantityKind};
 use crate::dimensions::{
     AngularMeasure, DimensionAnnotation, DimensionFormat, DimensionMeasure, DimensionPlacement,
     DimensionSide,
 };
 use crate::drafting::{CutSide, DraftingAnnotation, DraftingFeature};
 use crate::references::ReferenceMeasure;
-use crate::syntax::{
-    Keyword as K, Property, Symbol as S, Token,
-    Token::{Punct, Word},
-};
+use crate::syntax::{Keyword as K, Property, Token, Token::Word};
 use crate::topology::hatching::{HatchAnnotation, HatchBoundary};
 
 impl OperandReader<'_> {
@@ -155,29 +152,19 @@ impl OperandReader<'_> {
         let (mut angle, mut spacing) = (None, None);
         let mut settings = settings;
         while let [key, rest @ ..] = settings {
-            let setting = match key {
-                Word(K::Angle) => &mut angle,
-                Word(K::Spacing) => &mut spacing,
+            let (setting, kind) = match key {
+                Word(K::Angle) => (&mut angle, QuantityKind::Angle),
+                Word(K::Spacing) => (&mut spacing, QuantityKind::Length),
                 _ => return Err(self.error("expected an optional hatch angle or spacing")),
             };
             if setting.is_some() {
                 return Err(self.error(format!("duplicate hatch {}", key.text())));
             }
-            let (sign, value, remaining) = match rest {
-                [Punct(S::Subtract), value, remaining @ ..] => (-1.0, value, remaining),
-                [Punct(S::Add), value, remaining @ ..] | [value, remaining @ ..] => {
-                    (1.0, value, remaining)
-                }
-                [] => return Err(self.error(format!("expected a number after '{}'", key.text()))),
-            };
-            if value.text().starts_with(['+', '-']) {
-                return Err(self.error(format!("expected a single sign for hatch {}", key.text())));
-            }
-            let number = sign * self.number(value.text())?;
-            if matches!(key, Word(K::Spacing)) && number <= 0.0 {
+            let (value, remaining) = self.scalar_prefix(rest, kind)?;
+            if matches!(key, Word(K::Spacing)) && value <= 0.0 {
                 return Err(self.error("hatch spacing must be positive"));
             }
-            *setting = Some(number);
+            *setting = Some(value);
             settings = remaining;
         }
         Ok(HatchAnnotation {
@@ -255,16 +242,14 @@ impl OperandReader<'_> {
                 );
             }
         };
-        let offset = match offset_tokens {
-            [] => None,
-            [number] => {
-                let offset = self.number(number.text())?;
-                if offset <= 0.0 {
-                    return Err(self.error("dimension offset must be positive"));
-                }
-                Some(offset)
+        let offset = if offset_tokens.is_empty() {
+            None
+        } else {
+            let offset = self.scalar(offset_tokens, QuantityKind::Length)?;
+            if offset <= 0.0 {
+                return Err(self.error("dimension offset must be positive"));
             }
-            _ => return Err(self.error("expected a single dimension offset after the side")),
+            Some(offset)
         };
         match measure {
             Measure::Length(_)

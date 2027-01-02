@@ -72,7 +72,12 @@ enum Tool {
 
 impl Tool {
     fn describe(self) -> Value {
-        let mut properties = json!({ "source": { "type": "string" } });
+        let mut properties = json!({
+            "source": {
+                "type": "string",
+                "description": "Complete Geomera sketch source. Constant expressions can supply numeric fields, and point declarations can include a hard placement."
+            }
+        });
         let mut required = vec!["source"];
         let description = match self {
             Self::SolveSketch => {

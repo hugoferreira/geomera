@@ -275,10 +275,6 @@ impl OperandReader<'_> {
             })
     }
 
-    fn dimension(&self, text: &str) -> Result<f64, Diagnostic> {
-        self.positive_dimension(self.number(text)?)
-    }
-
     fn positive_dimension(&self, number: f64) -> Result<f64, Diagnostic> {
         if number < 1e-6 {
             return Err(self.error("dimensions must be at least 0.000001"));
@@ -298,25 +294,42 @@ impl OperandReader<'_> {
             return self.number(token.text());
         }
         parameters::evaluate(tokens, self.sketch.units, self.line, |name| {
-            self.parameters
-                .get(name)
-                .copied()
-                .ok_or_else(|| parameters::unknown(name, self.line, self.entities))
+            self.parameter(name)
         })?
         .as_target(kind, self.line)
     }
 
+    fn parameter(&self, name: &str) -> Result<parameters::Quantity, Diagnostic> {
+        self.parameters
+            .get(name)
+            .copied()
+            .ok_or_else(|| parameters::unknown(name, self.line, self.entities))
+    }
+
+    pub(super) fn scalar_prefix<'t, 's>(
+        &self,
+        tokens: &'t [Token<'s>],
+        kind: QuantityKind,
+    ) -> Result<(f64, &'t [Token<'s>]), Diagnostic> {
+        let (value, rest) =
+            parameters::evaluate_prefix(tokens, self.sketch.units, self.line, |name| {
+                self.parameter(name)
+            })?;
+        Ok((value.as_target(kind, self.line)?, rest))
+    }
+
     pub(super) fn grid(&self, tokens: &[Token<'_>]) -> Result<Grid, Diagnostic> {
-        let (spacing, shape) = match tokens {
-            [spacing] => (spacing, GridShape::Square),
-            [spacing, shape] => {
-                let shape = GridShape::from_source(shape.text())
-                    .ok_or_else(|| self.error("expected square, triangular or hexagonal grid"))?;
-                (spacing, shape)
+        let (spacing, tail) = self.scalar_prefix(tokens, QuantityKind::Length)?;
+        let shape = match tail {
+            [] => GridShape::Square,
+            [shape] if let Some(shape) = GridShape::from_source(shape.text()) => shape,
+            _ => {
+                return Err(
+                    self.error("expected square, triangular or hexagonal after the grid spacing")
+                );
             }
-            _ => return Err(self.error("expected a grid spacing and optional shape")),
         };
-        let spacing = self.dimension(spacing.text())?;
+        let spacing = self.positive_dimension(spacing)?;
         Grid::new(shape, spacing).ok_or_else(|| self.error("invalid grid spacing"))
     }
 
@@ -546,16 +559,17 @@ impl OperandReader<'_> {
         }
     }
 
-    fn target_measure(&self, tokens: &[Token<'_>]) -> Result<MeasureTarget, Diagnostic> {
-        let (tokens, factor) = match tokens {
-            [factor, Punct(S::Multiply), rest @ ..] => (
-                rest,
-                self.scalar(std::slice::from_ref(factor), QuantityKind::Scalar)?,
-            ),
-            _ => (tokens, 1.0),
-        };
-        let offset_at = tokens.iter().position(|token| {
-            matches!(token, Punct(S::Add | S::Subtract | S::Line | S::DashedLine))
+    fn target_measure(
+        &self,
+        tokens: &[Token<'_>],
+        factor: Option<&[Token<'_>]>,
+    ) -> Result<MeasureTarget, Diagnostic> {
+        let factor = factor
+            .map(|tokens| self.scalar(tokens, QuantityKind::Scalar))
+            .transpose()?
+            .unwrap_or(1.0);
+        let offset_at = syntax::top_level_tokens(tokens).find_map(|(index, token)| {
+            matches!(token, Punct(S::Add | S::Subtract | S::Line | S::DashedLine)).then_some(index)
         });
         let (tokens, offset) = if let Some(index) = offset_at {
             (
@@ -578,44 +592,45 @@ impl OperandReader<'_> {
         rhs: &[Token<'_>],
     ) -> Result<Relation, Diagnostic> {
         let measure = self.measure(lhs)?;
-        let target = if starts_measure(rhs)
-            || matches!(rhs, [_, Punct(S::Multiply), rest @ ..] if starts_measure(rest))
-        {
-            self.target_measure(rhs)?
-        } else {
-            let number = self.scalar(rhs, QuantityKind::Length)?;
-            match measure {
-                Measure::Length(line) => {
-                    return Ok(Relation::Length(line, self.positive_dimension(number)?));
+        let target =
+            if let Some((factor, measure)) = syntax::measurement_factor(rhs, starts_measure) {
+                self.target_measure(measure, Some(factor))?
+            } else if starts_measure(rhs) {
+                self.target_measure(rhs, None)?
+            } else {
+                let number = self.scalar(rhs, QuantityKind::Length)?;
+                match measure {
+                    Measure::Length(line) => {
+                        return Ok(Relation::Length(line, self.positive_dimension(number)?));
+                    }
+                    Measure::Diameter(circle) => {
+                        return Ok(Relation::Diameter(circle, self.positive_dimension(number)?));
+                    }
+                    Measure::Radius(circle) => {
+                        return Ok(Relation::Diameter(
+                            circle,
+                            2.0 * self.positive_dimension(number)?,
+                        ));
+                    }
+                    _ => {}
                 }
-                Measure::Diameter(circle) => {
-                    return Ok(Relation::Diameter(circle, self.positive_dimension(number)?));
+                let value = match measure {
+                    Measure::ArcLength(_)
+                    | Measure::ArcRadius(_)
+                    | Measure::ArcDiameter(_)
+                    | Measure::EllipseAxis(..)
+                    | Measure::ConicSize(..) => self.positive_dimension(number)?,
+                    _ => number,
+                };
+                if matches!(measure, Measure::Distance(..)) && value < 0.0 {
+                    return Err(self.error("point distance must be nonnegative"));
                 }
-                Measure::Radius(circle) => {
-                    return Ok(Relation::Diameter(
-                        circle,
-                        2.0 * self.positive_dimension(number)?,
-                    ));
+                MeasureTarget {
+                    measure: None,
+                    factor: 0.0,
+                    offset: value,
                 }
-                _ => {}
-            }
-            let value = match measure {
-                Measure::ArcLength(_)
-                | Measure::ArcRadius(_)
-                | Measure::ArcDiameter(_)
-                | Measure::EllipseAxis(..)
-                | Measure::ConicSize(..) => self.positive_dimension(number)?,
-                _ => number,
             };
-            if matches!(measure, Measure::Distance(..)) && value < 0.0 {
-                return Err(self.error("point distance must be nonnegative"));
-            }
-            MeasureTarget {
-                measure: None,
-                factor: 0.0,
-                offset: value,
-            }
-        };
         Ok(Relation::Planar(Planar::Measure(measure, target)))
     }
 
@@ -768,53 +783,121 @@ impl OperandReader<'_> {
         })
     }
 
-    fn position(&self, x: &Token<'_>, y: &Token<'_>) -> Result<Position, Diagnostic> {
-        let coordinate = |value| self.scalar(std::slice::from_ref(value), QuantityKind::Length);
+    fn position(&self, [x, y]: [&[Token<'_>]; 2]) -> Result<Position, Diagnostic> {
+        let coordinate = |value| self.scalar(value, QuantityKind::Length);
         Ok(Position::new(coordinate(x)?, coordinate(y)?))
     }
 
-    fn fixed_entity(&self, name: &str, values: &[Token<'_>]) -> Result<Planar, Diagnostic> {
-        let mut pose = Pose::default();
-        let (values, center) = match values {
-            [
-                rest @ ..,
-                Word(K::Around),
-                Punct(S::Open),
-                x,
-                Punct(S::Comma),
-                y,
-                Punct(S::Close),
-            ] => (rest, Some(self.position(x, y)?)),
-            _ => (values, None),
+    pub(super) fn placement(
+        &self,
+        target: &str,
+        values: &[Token<'_>],
+    ) -> Result<Relation, Diagnostic> {
+        let p = |name: &Token<'_>| self.point_ref(name.text());
+        let target_point = || self.point_ref(target);
+        let fixed = |point: PointRef, position| match point {
+            PointRef::Point(index) => Relation::Fix(index, position),
+            _ => Relation::Planar(Planar::FixPoint(point, position)),
         };
-        match values {
-            [
-                Punct(S::Open),
-                x,
-                Punct(S::Comma),
-                y,
-                Punct(S::Close),
-                Punct(S::Line),
-                Punct(S::Open),
-                u,
-                Punct(S::Comma),
-                v,
-                Punct(S::Close),
-            ] => {
-                let a = self.position(x, y)?;
-                let b = self.position(u, v)?;
-                let (start, end) = if let Some(center) = center {
-                    let arc = &self.sketch.arcs[self.arc(name)?];
-                    let ra = a.minus(center).norm();
-                    let rb = b.minus(center).norm();
-                    if ra <= 1e-9 || rb <= 1e-9 || (ra - rb).abs() > 1e-8 * ra.max(rb).max(1.0) {
-                        return Err(self.error("fixed arc endpoints must be on the same circle"));
+        let relation = match values {
+            [Word(K::Origin)] => return Ok(fixed(target_point()?, Position::new(0.0, 0.0))),
+            [Punct(S::Open), ..] => {
+                let (position, tail) = syntax::coordinate_tuple(values)
+                    .ok_or_else(|| self.error("expected a coordinate pair '(X, Y)'"))?;
+                if tail.is_empty() {
+                    return Ok(fixed(target_point()?, self.position(position)?));
+                }
+                self.fixed_entity(target, position, tail)?
+            }
+            _ if let Some(arguments) = midpoint_call(values) => match arguments {
+                [a, Punct(S::Comma), b, Punct(S::Close)] => match (target_point()?, p(a)?, p(b)?) {
+                    (PointRef::Center(circle), PointRef::Point(a), PointRef::Point(b)) => {
+                        return Ok(Relation::Midpoint(circle, a, b));
                     }
-                    pose.points.push((PointRef::Point(arc.center), center));
-                    (arc.start, arc.end)
-                } else {
-                    let line = &self.sketch.lines[self.segment(name)?];
-                    (line.start, line.end)
+                    (target, a, b) => Planar::Midpoint(target, a, b),
+                },
+                [arc, Punct(S::Close)] => {
+                    Planar::ArcMidpoint(target_point()?, self.arc(arc.text())?)
+                }
+                _ => return Err(self.error("expected midpoint(POINT, POINT) or midpoint(ARC)")),
+            },
+            [focus_ref]
+                if let Some((name, focus @ (Property::Focus1 | Property::Focus2))) =
+                    Property::split(focus_ref.text()) =>
+            {
+                let index = self.parametric_curve(name)?;
+                if matches!(
+                    self.sketch.curves[index].definition,
+                    CurveDefinition::Parabola { .. }
+                ) {
+                    return Err(self.error("use .focus to refer to the parabola's named focus"));
+                }
+                let first = focus == Property::Focus1;
+                match self.sketch.curves[index].definition {
+                    CurveDefinition::Hyperbola { .. } => {
+                        Planar::HyperbolaFocus(target_point()?, index, first)
+                    }
+                    CurveDefinition::Ellipse { .. } | CurveDefinition::EllipseTrim { .. } => {
+                        Planar::EllipseFocus(target_point()?, index, first)
+                    }
+                    _ => return Err(self.error("numbered foci require an ellipse or hyperbola")),
+                }
+            }
+            [point] => match (target_point()?, p(point)?) {
+                (PointRef::Center(circle), PointRef::Point(point)) => {
+                    return Ok(Relation::Center(circle, point));
+                }
+                (a, b) => Planar::Coincident(a, b),
+            },
+            _ => {
+                return Err(
+                    self.error("expected a point reference, coordinate pair or midpoint call")
+                );
+            }
+        };
+        Ok(Relation::Planar(relation))
+    }
+
+    fn fixed_entity(
+        &self,
+        name: &str,
+        first: [&[Token<'_>]; 2],
+        tail: &[Token<'_>],
+    ) -> Result<Planar, Diagnostic> {
+        let mut pose = Pose::default();
+        let expected = || {
+            self.error(
+                "expected line endpoints, arc endpoints and center, or a circle center and radius",
+            )
+        };
+        let a = self.position(first)?;
+        match tail {
+            [Punct(S::Line), rest @ ..] => {
+                let (second, tail) = syntax::coordinate_tuple(rest).ok_or_else(expected)?;
+                let b = self.position(second)?;
+                let (start, end) = match tail {
+                    [Word(K::Around), rest @ ..] => {
+                        let (center, []) = syntax::coordinate_tuple(rest).ok_or_else(expected)?
+                        else {
+                            return Err(expected());
+                        };
+                        let center = self.position(center)?;
+                        let arc = &self.sketch.arcs[self.arc(name)?];
+                        let ra = a.minus(center).norm();
+                        let rb = b.minus(center).norm();
+                        if ra <= 1e-9 || (ra - rb).abs() > 1e-8 * ra.max(rb).max(1.0) {
+                            return Err(
+                                self.error("fixed arc endpoints must be on the same circle")
+                            );
+                        }
+                        pose.points.push((PointRef::Point(arc.center), center));
+                        (arc.start, arc.end)
+                    }
+                    [] => {
+                        let line = &self.sketch.lines[self.segment(name)?];
+                        (line.start, line.end)
+                    }
+                    _ => return Err(expected()),
                 };
                 if b.minus(a).norm() <= 1e-9 {
                     return Err(self.error("a fixed line or arc must have distinct endpoints"));
@@ -822,24 +905,13 @@ impl OperandReader<'_> {
                 pose.points
                     .extend([(PointRef::Point(start), a), (PointRef::Point(end), b)]);
             }
-            [
-                Punct(S::Open),
-                x,
-                Punct(S::Comma),
-                y,
-                Punct(S::Close),
-                Word(K::Radius),
-                radius,
-            ] if center.is_none() => {
+            [Word(K::Radius), radius @ ..] => {
                 let circle = self.circle(name)?;
-                pose.points
-                    .push((PointRef::Center(circle), self.position(x, y)?));
-                let radius = self.scalar(std::slice::from_ref(radius), QuantityKind::Length)?;
+                pose.points.push((PointRef::Center(circle), a));
+                let radius = self.scalar(radius, QuantityKind::Length)?;
                 pose.radii.push((circle, self.positive_dimension(radius)?));
             }
-            _ => {
-                return Err(self.error("expected line endpoints, arc endpoints and center, or a circle center and radius"));
-            }
+            _ => return Err(expected()),
         }
         Ok(Planar::Fixed(pose))
     }
@@ -857,15 +929,9 @@ impl OperandReader<'_> {
                 ..*self
             };
             match member.as_slice() {
-                [
-                    name,
-                    Punct(S::Equal),
-                    Punct(S::Open),
-                    x,
-                    Punct(S::Comma),
-                    y,
-                    Punct(S::Close),
-                ] => {
+                [name, Punct(S::Equal), tokens @ ..]
+                    if let Some((position, [])) = syntax::coordinate_tuple(tokens) =>
+                {
                     let point = reader.point_ref(name.text())?;
                     if point == PointRef::Origin {
                         return Err(reader.error(
@@ -877,9 +943,9 @@ impl OperandReader<'_> {
                             reader.error(format!("duplicate rigid group point '{}'", name.text()))
                         );
                     }
-                    pose.points.push((point, reader.position(x, y)?));
+                    pose.points.push((point, reader.position(position)?));
                 }
-                [property, Punct(S::Equal), value]
+                [property, Punct(S::Equal), value @ ..]
                     if Property::circle_size(property.text()).is_some() =>
                 {
                     let (name, kind) = Property::circle_size(property.text()).unwrap();
@@ -889,7 +955,7 @@ impl OperandReader<'_> {
                             reader.error(format!("duplicate rigid group size for '{name}'"))
                         );
                     }
-                    let size = reader.scalar(std::slice::from_ref(value), QuantityKind::Length)?;
+                    let size = reader.scalar(value, QuantityKind::Length)?;
                     let size = reader.positive_dimension(size)?;
                     pose.radii.push((
                         circle,
@@ -954,17 +1020,18 @@ impl OperandReader<'_> {
             [Word(K::Gap), _next, ..] => BoundSubject::Gap(self.gap(lhs)?),
             _ => BoundSubject::Measure(self.measure(lhs)?),
         };
-        let target = if starts_measure(rhs)
-            || matches!(rhs, [_, Punct(S::Multiply), rest @ ..] if starts_measure(rest))
-        {
-            self.target_measure(rhs)?
-        } else {
-            MeasureTarget {
-                measure: None,
-                factor: 0.0,
-                offset: self.scalar(rhs, QuantityKind::Length)?,
-            }
-        };
+        let target =
+            if let Some((factor, measure)) = syntax::measurement_factor(rhs, starts_measure) {
+                self.target_measure(measure, Some(factor))?
+            } else if starts_measure(rhs) {
+                self.target_measure(rhs, None)?
+            } else {
+                MeasureTarget {
+                    measure: None,
+                    factor: 0.0,
+                    offset: self.scalar(rhs, QuantityKind::Length)?,
+                }
+            };
         if let BoundSubject::Measure(Measure::Length(line)) = subject
             && direction == BoundDirection::AtLeast
             && target.measure.is_none()
@@ -1050,10 +1117,6 @@ impl OperandReader<'_> {
         }
         let p = |name: &Token<'_>| self.point_ref(name.text());
         let line = |name: &Token<'_>| self.segment(name.text());
-        let fixed = |target: PointRef, position| match target {
-            PointRef::Point(index) => Relation::Fix(index, position),
-            _ => Relation::Planar(Planar::FixPoint(target, position)),
-        };
         let relation = match tokens {
             [Word(K::Snap), points @ ..] if !matches!(points.first(), Some(Punct(S::Equal))) => {
                 if self.sketch.grid.is_none() {
@@ -1077,22 +1140,8 @@ impl OperandReader<'_> {
                 }
                 return Ok(Relation::Snap(references));
             }
-            [point, Punct(S::Equal), Word(K::Origin)] => {
-                return Ok(fixed(p(point)?, Position::new(0.0, 0.0)));
-            }
-            [
-                point,
-                Punct(S::Equal),
-                Punct(S::Open),
-                x,
-                Punct(S::Comma),
-                y,
-                Punct(S::Close),
-            ] => {
-                return Ok(fixed(p(point)?, self.position(x, y)?));
-            }
-            [entity, Punct(S::Equal), values @ ..] if matches!(values, [Punct(S::Open), ..]) => {
-                self.fixed_entity(entity.text(), values)?
+            [target, Punct(S::Equal), values @ ..] => {
+                return self.placement(target.text(), values);
             }
             [Word(K::Horizontal), name] => return Ok(Relation::Horizontal(line(name)?)),
             [Word(K::Vertical), name] => return Ok(Relation::Vertical(line(name)?)),
@@ -1101,42 +1150,6 @@ impl OperandReader<'_> {
             }
             [Word(K::Perpendicular), a, b] => {
                 return Ok(Relation::Perpendicular(line(a)?, line(b)?));
-            }
-            [target, Punct(S::Equal), rhs @ ..] if let Some(arguments) = midpoint_call(rhs) => {
-                match arguments {
-                    [a, Punct(S::Comma), b, Punct(S::Close)] => match (p(target)?, p(a)?, p(b)?) {
-                        (PointRef::Center(circle), PointRef::Point(a), PointRef::Point(b)) => {
-                            return Ok(Relation::Midpoint(circle, a, b));
-                        }
-                        (target, a, b) => Planar::Midpoint(target, a, b),
-                    },
-                    [arc, Punct(S::Close)] => {
-                        Planar::ArcMidpoint(p(target)?, self.arc(arc.text())?)
-                    }
-                    _ => return Err(self.error("expected midpoint(POINT, POINT) or midpoint(ARC)")),
-                }
-            }
-            [point, Punct(S::Equal), target]
-                if let Some((name, focus @ (Property::Focus1 | Property::Focus2))) =
-                    Property::split(target.text()) =>
-            {
-                let index = self.parametric_curve(name)?;
-                if matches!(
-                    self.sketch.curves[index].definition,
-                    CurveDefinition::Parabola { .. }
-                ) {
-                    return Err(self.error("use .focus to refer to the parabola's named focus"));
-                }
-                let first = focus == Property::Focus1;
-                match self.sketch.curves[index].definition {
-                    CurveDefinition::Hyperbola { .. } => {
-                        Planar::HyperbolaFocus(p(point)?, index, first)
-                    }
-                    CurveDefinition::Ellipse { .. } | CurveDefinition::EllipseTrim { .. } => {
-                        Planar::EllipseFocus(p(point)?, index, first)
-                    }
-                    _ => return Err(self.error("numbered foci require an ellipse or hyperbola")),
-                }
             }
             [Word(K::Tangent), a, b, Word(K::At), point]
                 if [a, b].into_iter().any(|operand| {
@@ -1147,12 +1160,6 @@ impl OperandReader<'_> {
             {
                 Planar::CurveTangent(self.locus(a.text())?, self.locus(b.text())?, p(point)?)
             }
-            [a, Punct(S::Equal), b] => match (p(a)?, p(b)?) {
-                (PointRef::Center(circle), PointRef::Point(point)) => {
-                    return Ok(Relation::Center(circle, point));
-                }
-                (a, b) => Planar::Coincident(a, b),
-            },
             [
                 Word(K::Refract),
                 incident,
