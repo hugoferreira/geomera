@@ -243,3 +243,21 @@ dialog::backdrop { background: #102721b0; }
 @media (max-width: 1030px) and (min-width: 741px), (max-width: 590px) {
   .lesson-pair { grid-template-columns: minmax(0, 1fr); }
 }
+.comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; margin-block: 1.1rem; }
+.comparison .drawing img { height: 160px; }
+.diagnostic { border-left: 3px solid #aa5a25; background: var(--surface); padding: .65rem .85rem; }
+.diagnostic strong { font-family: var(--mono); margin-right: .4rem; }
+@media (max-width: 470px) {
+  .comparison { grid-template-columns: minmax(0, 1fr); }
+}
+.syntax-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; align-items: start; }
+.syntax-pair .drawing img { max-height: 135px; }
+.syntax-pair .codebox { margin: 0; }
+@media (max-width: 550px) {
+  .syntax-pair { grid-template-columns: minmax(0, 1fr); }
+}
+@media print {
+  .doc-layout .prose { width: 100%; }
+  .prose pre { white-space: pre-wrap; }
+  .prose table { display: table; }
+}
