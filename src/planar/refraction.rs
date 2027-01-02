@@ -17,7 +17,7 @@ pub(crate) enum RefractionInterface {
 }
 
 impl RefractionInterface {
-    fn direction(self) -> Direction {
+    pub(super) fn direction(self) -> Direction {
         let (Self::Segment(line) | Self::SupportingLine(line)) = self;
         Direction::Line(line)
     }

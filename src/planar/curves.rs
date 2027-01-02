@@ -68,14 +68,14 @@ pub(crate) fn parameters(sketch: &Sketch, index: usize) -> Vec<usize> {
         .collect()
 }
 
-struct SplineSource<'a> {
+pub(super) struct SplineSource<'a> {
     degree: usize,
-    controls: &'a [usize],
+    pub(super) controls: &'a [usize],
     weights: &'a [f64],
-    knots: &'a [f64],
+    pub(super) knots: &'a [f64],
 }
 
-fn spline_source(sketch: &Sketch, curve: usize) -> SplineSource<'_> {
+pub(super) fn spline_source(sketch: &Sketch, curve: usize) -> SplineSource<'_> {
     let definition = &sketch.curves[curve].definition;
     let definition = if let CurveDefinition::SplineTrim { guide, .. } = *definition {
         &sketch.curves[guide].definition

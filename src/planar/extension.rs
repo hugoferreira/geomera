@@ -323,8 +323,7 @@ impl<R: ParameterValues> Evaluation<'_, R> {
                     .with_bounds([forward])
             }
             ExtensionTarget::Path(locus) => {
-                // Incidence provides differentiable guidance when a trial ray
-                // misses and also records every target parameter for the graph.
+                // Incidence provides differentiable guidance when a trial ray misses.
                 let incidence = self.incidence(hit, locus);
                 let equalities = match self.extension_hit(guide, target) {
                     Ok(first) => {

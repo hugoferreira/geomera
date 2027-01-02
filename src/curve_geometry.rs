@@ -4,7 +4,7 @@ use crate::{Bounds, Declaration, Position};
 use serde::Serialize;
 use std::f64::consts::{PI, TAU};
 mod spline;
-pub(crate) use spline::Spline;
+pub(crate) use spline::{Spline, collapsed_spline_is_ambiguous};
 
 pub(crate) const MAX_SKETCH_SPLINE_DEGREE: usize = 8;
 

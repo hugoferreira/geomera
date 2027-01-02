@@ -1,9 +1,10 @@
 # Solver and topology
 
-The parser resolves names to a typed sketch. The constraint graph associates
-each relation with the coordinate or radius parameters it reads. The solver
-produces feasible geometry and diagnostics. Topology is derived from the
-geometry before it reaches an exporter or the editor.
+The parser resolves names to a typed sketch. The constraint graph derives
+each relation's parameter columns from its typed operands. Intrinsic curve
+dependencies also include the inputs used by geometry validity checks.
+The solver produces feasible geometry and diagnostics. Topology is derived
+from the geometry before it reaches an exporter or the editor.
 
 ## Search
 

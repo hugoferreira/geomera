@@ -287,6 +287,25 @@ pub(crate) struct Spline<'a> {
     pub(crate) knots: &'a [f64],
 }
 
+fn parameter_roundoff(t: f64, a: f64, b: f64) -> f64 {
+    32.0 * f64::EPSILON * t.abs().max(a.abs()).max(b.abs()).max((b - a).abs())
+}
+
+/// A clamped spline with coincident controls has equally close candidates
+/// at each nonempty knot span's endpoints.
+pub(crate) fn collapsed_spline_is_ambiguous(knots: &[f64]) -> bool {
+    let mut spans = knots.windows(2).filter(|span| span[0] < span[1]);
+    let first = spans.clone().next().expect("nonempty spline domain");
+    let start = first[0];
+    let best_error = parameter_roundoff(start, start, first[1]);
+    spans.any(|span| {
+        let (a, b) = (span[0], span[1]);
+        [a, b]
+            .into_iter()
+            .any(|t| (t - start).abs() > best_error + parameter_roundoff(t, a, b))
+    })
+}
+
 impl Spline<'_> {
     pub(crate) fn domain(&self) -> [f64; 2] {
         [self.knots[self.degree], self.knots[self.controls.len()]]
@@ -435,8 +454,7 @@ impl Spline<'_> {
                 } else {
                     a + (b - a) * fraction
                 };
-                let roundoff =
-                    32.0 * f64::EPSILON * t.abs().max(a.abs()).max(b.abs()).max((b - a).abs());
+                let roundoff = parameter_roundoff(t, a, b);
                 let isolation = if fraction == 0.0 || fraction == 1.0 {
                     0.0
                 } else {

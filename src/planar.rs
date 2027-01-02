@@ -2,9 +2,9 @@
 use super::*;
 use crate::arc_geometry::{directed_tangent, outside_sweep, shortest_turn};
 use crate::solver::{ResidualValues, Residuals};
-use std::cell::RefCell;
 
 pub(crate) mod curves;
+mod dependencies;
 mod extension;
 mod refraction;
 pub(super) use refraction::{Refraction, RefractionInterface};
@@ -585,23 +585,6 @@ impl Planar {
         }
     }
 
-    pub(super) fn parameters(&self, sketch: &Sketch) -> Vec<usize> {
-        if let Self::IntrinsicCurve(index) = *self {
-            return curves::parameters(sketch, index);
-        }
-        // Every operand is read through this accessor, including those in inactive bounds.
-        let parameters = RefCell::new(Vec::new());
-        self.residual(&Evaluation {
-            sketch,
-            scale: 1.0,
-            values: (&|index| {
-                parameters.borrow_mut().push(index);
-                0.0
-            }) as &dyn Fn(usize) -> f64,
-        });
-        parameters.into_inner()
-    }
-
     pub(super) fn residual(&self, state: &Evaluation<'_, impl ParameterValues>) -> Residuals {
         let point = |reference| state.point(reference);
         let pair = |p: Position| ResidualValues::from_slice(&[p.x, p.y]);
@@ -831,8 +814,8 @@ pub(super) struct Evaluation<'a, R = &'a [f64]> {
     pub values: R,
 }
 
-// Numerical refinement reads a parameter slice. Dependency tracing and
-// partially fixed geometry use a callback without copying the parameters.
+// Numerical refinement reads a parameter slice. Partially fixed geometry
+// uses a callback without copying the parameters.
 pub(super) trait ParameterValues {
     fn at(&self, index: usize) -> f64;
 }
