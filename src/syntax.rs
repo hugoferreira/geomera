@@ -125,20 +125,6 @@ impl Keyword {
         matches!(self, Self::XAxis | Self::YAxis)
     }
 
-    pub(super) fn measurement_signature(self) -> Option<(&'static str, Range<usize>)> {
-        Some(match self {
-            Self::Distance => ("distance(A, B)", 2..3),
-            Self::Offset => ("offset(P, DIRECTION)", 2..3),
-            Self::Projection => ("projection(A, B, DIRECTION)", 3..4),
-            Self::Angle => ("angle(FROM, TO) or angle(FIRST, SECOND, POINT)", 2..4),
-            Self::Gap => ("gap(FIRST, SECOND) or gap(FIRST, SECOND, BRANCH)", 2..4),
-            Self::Diameter => ("diameter(A, B) or diameter(A, B, DIRECTION)", 2..4),
-            Self::Area => ("area(OUTER_PATH)", 1..2),
-            Self::Perimeter => ("perimeter(OUTER_PATH)", 1..2),
-            _ => return None,
-        })
-    }
-
     fn help(self) -> (&'static str, &'static str) {
         match self {
             Self::Sketch => ("sketch bracket", "Start a sketch and give it a name."),
@@ -500,6 +486,123 @@ impl<'a> Token<'a> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum MeasurementOperand {
+    Point,
+    Direction,
+    Locus,
+    OuterPath,
+    Contact,
+}
+
+#[derive(Clone, Copy)]
+enum MeasurementFamily {
+    Linear,
+    Angle,
+    Diameter,
+    Profile,
+    Clearance,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum MeasurementContext {
+    LinearTarget,
+    AngleTarget,
+    Dimension,
+    Reference,
+}
+
+impl MeasurementContext {
+    pub(super) const fn accepts(self, keyword: Keyword) -> bool {
+        use MeasurementFamily::*;
+        let Some(signature) = keyword.measurement_signature() else {
+            return false;
+        };
+        match self {
+            Self::LinearTarget => matches!(signature.family, Linear),
+            Self::AngleTarget => matches!(signature.family, Angle),
+            Self::Dimension => matches!(signature.family, Linear | Angle | Diameter),
+            Self::Reference => !matches!(signature.family, Clearance),
+        }
+    }
+
+    pub(super) fn keywords(self) -> &'static [Keyword] {
+        let (keywords, len) = match self {
+            Self::LinearTarget => &const { Self::LinearTarget.collect_keywords() },
+            Self::AngleTarget => &const { Self::AngleTarget.collect_keywords() },
+            Self::Dimension => &const { Self::Dimension.collect_keywords() },
+            Self::Reference => &const { Self::Reference.collect_keywords() },
+        };
+        &keywords[..*len]
+    }
+
+    const fn collect_keywords(self) -> ([Keyword; MEASUREMENT_CALLS.len()], usize) {
+        let mut keywords = [Keyword::Sketch; MEASUREMENT_CALLS.len()];
+        let mut len = 0;
+        let mut index = 0;
+        while index < MEASUREMENT_CALLS.len() {
+            let keyword = MEASUREMENT_CALLS[index];
+            if self.accepts(keyword) {
+                keywords[len] = keyword;
+                len += 1;
+            }
+            index += 1;
+        }
+        (keywords, len)
+    }
+}
+
+pub(super) struct MeasurementSignature {
+    pub example: &'static str,
+    family: MeasurementFamily,
+    operands: &'static [MeasurementOperand],
+    required: usize,
+}
+
+impl MeasurementSignature {
+    pub(super) fn operand(
+        &self,
+        index: usize,
+        directions_only: bool,
+    ) -> Option<MeasurementOperand> {
+        if directions_only && matches!(self.family, MeasurementFamily::Angle) {
+            return (index < self.required).then_some(MeasurementOperand::Direction);
+        }
+        self.operands.get(index).copied()
+    }
+}
+
+macro_rules! measurement_calls {
+    ($($keyword:ident: $family:ident $example:literal [$($role:ident),+] $(+ $optional:ident)?;)*) => {
+        const MEASUREMENT_CALLS: &[Keyword] = &[$(Keyword::$keyword),*];
+
+        impl Keyword {
+            pub(super) const fn measurement_signature(self) -> Option<&'static MeasurementSignature> {
+                match self {
+                    $(Self::$keyword => Some(const { &MeasurementSignature {
+                        example: $example,
+                        family: MeasurementFamily::$family,
+                        operands: &[$(MeasurementOperand::$role,)+ $(MeasurementOperand::$optional)?],
+                        required: [$(MeasurementOperand::$role),+].len(),
+                    } }),)*
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+
+measurement_calls! {
+    Distance: Linear "distance(A, B)" [Point, Point];
+    Offset: Linear "offset(P, DIRECTION)" [Point, Direction];
+    Projection: Linear "projection(A, B, DIRECTION)" [Point, Point, Direction];
+    Angle: Angle "angle(FROM, TO) or angle(FIRST, SECOND, POINT)" [Locus, Locus] + Point;
+    Gap: Clearance "gap(FIRST, SECOND) or gap(FIRST, SECOND, BRANCH)" [Contact, Contact] + Contact;
+    Diameter: Diameter "diameter(A, B) or diameter(A, B, DIRECTION)" [Point, Point] + Direction;
+    Area: Profile "area(OUTER_PATH)" [OuterPath];
+    Perimeter: Profile "perimeter(OUTER_PATH)" [OuterPath];
+}
+
 /// Read a measurement call or the prefix of one in an unfinished source row.
 /// Measurement operands are references or branch names, each one token.
 pub(super) enum MeasurementArguments<'source, 'tokens> {
@@ -514,7 +617,7 @@ pub(super) fn measurement_arguments<'source, 'tokens>(
 ) -> MeasurementArguments<'source, 'tokens> {
     use MeasurementArguments::{Complete, Incomplete, Invalid};
     use Token::Punct;
-    let Some((_, arity)) = operation.measurement_signature() else {
+    let Some(signature) = operation.measurement_signature() else {
         return Invalid;
     };
     let [Punct(Symbol::Open), remaining @ ..] = tokens else {
@@ -522,16 +625,19 @@ pub(super) fn measurement_arguments<'source, 'tokens>(
     };
     let mut remaining = remaining;
     let mut operands = SmallVec::new();
+    let max_arity = signature.operands.len();
     loop {
         match remaining {
             [] => return Incomplete(operands),
             [operand, tail @ ..] if !matches!(operand, Punct(_)) => {
                 operands.push(*operand);
                 match tail {
-                    [Punct(Symbol::Close), tail @ ..] if arity.contains(&operands.len()) => {
+                    [Punct(Symbol::Close), tail @ ..]
+                        if (signature.required..=max_arity).contains(&operands.len()) =>
+                    {
                         return Complete(operands, tail);
                     }
-                    [Punct(Symbol::Comma), tail @ ..] if operands.len() + 1 < arity.end => {
+                    [Punct(Symbol::Comma), tail @ ..] if operands.len() < max_arity => {
                         remaining = tail;
                     }
                     _ => return Invalid,

@@ -1,6 +1,6 @@
 use super::contact_syntax::{ContactForm, ContactPath};
 use super::*;
-use crate::syntax::Property;
+use crate::syntax::{MeasurementContext as MeasureContext, Property};
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -110,8 +110,7 @@ enum OperandSlot {
     Contact(ContactSlot),
     Keywords(&'static [K]),
     Parameters,
-    MeasureTarget { angles: bool },
-    ReadMeasurement { dimension: bool },
+    Measurement(MeasureContext),
     References,
     FixedPose(K),
     None,
@@ -285,15 +284,23 @@ impl ConstraintOperandSite<'_> {
             }
             if matches!(
                 slot,
-                Slot::MeasureTarget { angles: false } | Slot::ReadMeasurement { .. }
+                Slot::Measurement(
+                    MeasureContext::LinearTarget
+                        | MeasureContext::Dimension
+                        | MeasureContext::Reference
+                )
             ) {
                 let properties = entity.size_properties().iter().copied().chain(
-                    matches!(slot, Slot::ReadMeasurement { dimension }
-                        if entity.declaration == K::Arc || !dimension && entity.ellipse_trim)
-                    .then_some(Property::Sweep),
+                    (matches!(
+                        slot,
+                        Slot::Measurement(MeasureContext::Dimension | MeasureContext::Reference)
+                    ) && entity.declaration == K::Arc
+                        || matches!(slot, Slot::Measurement(MeasureContext::Reference))
+                            && entity.ellipse_trim)
+                        .then_some(Property::Sweep),
                 );
                 for property in properties {
-                    if matches!(slot, Slot::ReadMeasurement { dimension: true })
+                    if matches!(slot, Slot::Measurement(MeasureContext::Dimension))
                         && !entity.has_graphical_measurement(property)
                     {
                         continue;
@@ -309,21 +316,8 @@ impl ConstraintOperandSite<'_> {
                 push(axis.spelling().into(), Kind::Axis);
             }
         }
-        let keywords: &[K] = match slot {
-            Slot::MeasureTarget { angles: true } => &[K::Angle],
-            Slot::MeasureTarget { angles: false } => &[K::Distance, K::Offset, K::Projection],
-            Slot::ReadMeasurement { dimension: true } => {
-                &[K::Distance, K::Offset, K::Projection, K::Angle, K::Diameter]
-            }
-            Slot::ReadMeasurement { dimension: false } => &[
-                K::Distance,
-                K::Offset,
-                K::Projection,
-                K::Angle,
-                K::Diameter,
-                K::Area,
-                K::Perimeter,
-            ],
+        let keywords = match slot {
+            Slot::Measurement(context) => context.keywords(),
             Slot::Keywords(keywords) => keywords,
             _ => &[],
         };
@@ -343,7 +337,11 @@ impl ConstraintOperandSite<'_> {
                 push(reference.as_ref().into(), Kind::PointProperty);
             }
         }
-        if matches!(slot, Slot::Parameters | Slot::MeasureTarget { .. }) {
+        if matches!(
+            slot,
+            Slot::Parameters
+                | Slot::Measurement(MeasureContext::AngleTarget | MeasureContext::LinearTarget)
+        ) {
             for parameter in declarations.parameters {
                 push(parameter.as_ref().into(), Kind::Parameter);
             }

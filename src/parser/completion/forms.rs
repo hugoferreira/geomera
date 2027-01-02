@@ -1,5 +1,5 @@
 use super::{OperandSlot as Slot, *};
-use crate::syntax::{MeasurementArguments, measurement_arguments};
+use crate::syntax::{MeasurementArguments, MeasurementOperand, measurement_arguments};
 use ConstraintKind as Kind;
 
 pub(super) fn supports(keyword: K) -> bool {
@@ -451,15 +451,15 @@ fn measure_target(
         [_, Punct(S::Multiply), rest @ ..] if !angles => rest,
         _ => args,
     };
+    let context = if angles {
+        MeasureContext::AngleTarget
+    } else {
+        MeasureContext::LinearTarget
+    };
     match args {
-        [] if !angles || operator == S::Equal => Slot::MeasureTarget { angles },
-        [
-            Word(op @ (K::Distance | K::Offset | K::Projection)),
-            rest @ ..,
-        ] if !angles => measure_operands(*op, rest, &[], declarations, false),
-        [Word(K::Angle), rest @ ..] if angles && operator == S::Equal => {
-            // A comparison target accepts ordinary directions, not a contact angle.
-            measure_operands(K::Angle, rest, &[], declarations, true)
+        [] if !angles || operator == S::Equal => Slot::Measurement(context),
+        [Word(op), rest @ ..] if context.accepts(*op) && (!angles || operator == S::Equal) => {
+            measure_operands(*op, rest, &[], declarations, angles)
         }
         _ => scalar(args),
     }
@@ -470,15 +470,15 @@ fn read_measurement(
     declarations: &Declarations<'_>,
     dimension: bool,
 ) -> Slot {
+    let context = if dimension {
+        MeasureContext::Dimension
+    } else {
+        MeasureContext::Reference
+    };
     match site.arguments.as_slice() {
-        [] => Slot::ReadMeasurement { dimension },
+        [] => Slot::Measurement(context),
         [Punct(S::Open)] if dimension => Slot::References,
-        [Word(op), rest @ ..]
-            if matches!(
-                op,
-                K::Distance | K::Offset | K::Projection | K::Angle | K::Diameter
-            ) || !dimension && matches!(op, K::Area | K::Perimeter) =>
-        {
+        [Word(op), rest @ ..] if context.accepts(*op) => {
             measure_operands(*op, rest, &site.following, declarations, false)
         }
         _ => Slot::None,
@@ -590,20 +590,16 @@ fn measurement_slot(
     declarations: &Declarations<'_>,
     directions_only: bool,
 ) -> Slot {
-    match (op, previous) {
-        (K::Distance | K::Projection | K::Diameter, [] | [_])
-        | (K::Offset, [])
-        | (K::Angle, [_, _])
-            if op != K::Angle || !directions_only =>
-        {
-            Slot::Points
-        }
-        (K::Offset, [_]) | (K::Projection | K::Diameter, [_, _]) => Slot::Directions,
-        (K::Angle, [] | [_]) if directions_only => Slot::Directions,
-        (K::Angle, [] | [_]) => Slot::Loci,
-        (K::Area | K::Perimeter, []) => Slot::OuterPaths,
-        (K::Gap, [] | [_] | [_, _]) => contact(false, previous, &[], declarations),
-        _ => Slot::None,
+    let operand = op
+        .measurement_signature()
+        .and_then(|signature| signature.operand(previous.len(), directions_only));
+    match operand {
+        Some(MeasurementOperand::Point) => Slot::Points,
+        Some(MeasurementOperand::Direction) => Slot::Directions,
+        Some(MeasurementOperand::Locus) => Slot::Loci,
+        Some(MeasurementOperand::OuterPath) => Slot::OuterPaths,
+        Some(MeasurementOperand::Contact) => contact(false, previous, &[], declarations),
+        None => Slot::None,
     }
 }
 

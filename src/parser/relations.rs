@@ -381,9 +381,10 @@ impl OperandReader<'_> {
                 tail: rest,
             });
         }
-        let (signature, _) = operation
+        let signature = operation
             .measurement_signature()
-            .ok_or_else(|| self.error("expected a measurement"))?;
+            .ok_or_else(|| self.error("expected a measurement"))?
+            .example;
         let replacement = self.legacy_measurement(tokens);
         Err(self.error(match replacement {
             Some(replacement) => format!("use '{replacement}' for this measurement"),
