@@ -9,3 +9,7 @@ Find interfaces and output contracts in the [usage reference](/integrations/usag
 ## Rust
 
 Embed the library with `default-features = false` to omit the CLI and editor.
+
+## CLI
+
+Build the CLI with `cargo build --locked --bin geomera`.

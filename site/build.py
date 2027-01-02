@@ -17,6 +17,7 @@ from markdown_it import MarkdownIt
 
 from drawings import Exporter, figure_html
 from pages import gallery, homepage
+from reference import reference_cards
 
 ROOT = Path(__file__).resolve().parents[1]
 SITE = ROOT / "site"
@@ -62,7 +63,9 @@ GROUPS = {
     "Start": [("First drawing", "start/"), ("Releases and downloads", "releases/")],
     "Learn": [("Lessons", "learn/"), ("Troubleshooting", "learn/troubleshooting/")],
     "Reference": [("Sketch language", "reference/"), ("Formal grammar", "reference/grammar/"),
-                  ("Vocabulary", "reference/vocabulary/"), ("Migration", "reference/migration/"),
+                  ("Properties", "reference/properties/"), ("Constraints", "reference/constraints/"),
+                  ("Cheat sheet", "reference/cheat-sheet/"), ("Vocabulary", "reference/vocabulary/"),
+                  ("Migration", "reference/migration/"),
                   ("v0.1.0 language", "releases/v0.1.0/language/")],
     "Integrate": [("Automation guides", "integrations/"), ("Usage reference", "integrations/usage/")],
     "Internals": [("How Geomera works", "internals/"), ("Solver and topology", "internals/solver/"),
@@ -200,7 +203,7 @@ class Site:
             self.write(f"sources/{name}.geom", source)
             lines = source.splitlines()
             marks = [line + 1 for change, _, _, start, end in SequenceMatcher(None, previous, lines).get_opcodes()
-                     if change in {"insert", "replace"} for line in range(start, end)] if previous else []
+                     if change in {"insert", "replace"} for line in range(start, end)] if previous and page.route == "start/" else []
             previous = lines
             degrees = figure.freedom
             label = f"{figure.status.capitalize()} · {degrees} local {'degree' if degrees == 1 else 'degrees'} of freedom"
@@ -208,7 +211,37 @@ class Site:
             return (f'<div class="lesson-pair">{self.code(source, "geom", marks)}'
                     + figure_html(self.href(drawing), alt, label) + "</div>")
 
-        return re.sub(r"<p>\{\{sketch ([a-z0-9/-]+)\}\}</p>", sketch, html)
+        def compare(match):
+            drawings = []
+            for name in match.groups():
+                source = (SITE / "sketches" / f"{name}.geom").read_text()
+                fig = self.native.figure(source, name)
+                self.write(f"drawings/{name}.svg", fig.svg)
+                self.write(f"sources/{name}.geom", source)
+                label = name.split("/")[-1].replace("-", " ").capitalize()
+                drawings.append(figure_html(self.href(f"drawings/{name}.svg"), label + ". " + fig.description, label)
+                                + self.code(source, "geom"))
+            return '<div class="comparison">' + "".join(f"<div>{drawing}</div>" for drawing in drawings) + "</div>"
+
+        def failure(match):
+            name, expected = match.groups()
+            source = (SITE / "sketches" / f"{name}.geom").read_text()
+            report = self.native.report(source, name)["report"]
+            if report["status"] != expected:
+                raise ValueError(f"{name}: expected {expected}, got {report['status']}")
+            diagnostics = [f"Line {item['line']}: {item['message']}" for item in report["diagnostics"]]
+            return self.code(source, "geom") + '<p class="diagnostic"><strong>' + escape(expected) + "</strong> " + escape(" · ".join(diagnostics)) + "</p>"
+
+        def views(match):
+            return '<div class="comparison">' + "".join(
+                figure_html(self.href(f"drawings/{name}.svg"), label, label)
+                for name, label in zip(match.groups(), ("Preferred upper branch", "Preferred lower branch"))
+            ) + "</div>"
+
+        for tag, parts, render in (("sketch", 1, sketch), ("compare", 2, compare), ("failure", 2, failure), ("views", 2, views)):
+            pattern = r"<p>\{\{" + tag + " ([a-z0-9/-]+)" + (" ([a-z0-9/-]+)" if parts == 2 else "") + r"\}\}</p>"
+            html = re.sub(pattern, render, html)
+        return html
 
     def version(self, page):
         if not page.edition:
@@ -311,6 +344,7 @@ class Site:
     def special_pages(self):
         entries, cards = gallery(self, ROOT, Page)
         homepage(self, Page, entries, cards)
+        reference_cards(self, ROOT, Page, entries)
         self.page(Page("playground/", "Playground", "Open a development sketch in the browser.", "", "development"),
                   f'<p><a href="{self.href("examples/")}">Browse all solved sketches</a></p>', wide=True)
 
