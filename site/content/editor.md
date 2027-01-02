@@ -5,7 +5,7 @@ Native editor
 Edit sketch source and act directly on the same solved geometry.
 
 The editor below follows the development version. For the downloadable
-v0.1.0 app, use the [release’s editor guide](/releases/v0.1.0/usage/#desktop-editor).
+v0.3.0 app, use the [release’s editor guide](/releases/v0.3.0/usage/#desktop-editor).
 
 ## See the workspace
 

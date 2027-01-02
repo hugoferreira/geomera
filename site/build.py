@@ -23,7 +23,7 @@ from media import build_media, editor_media
 ROOT = Path(__file__).resolve().parents[1]
 SITE = ROOT / "site"
 REPO = "https://github.com/hugoferreira/geomera"
-PUBLISHED = "v0.1.0"
+PUBLISHED = "v0.3.0"
 
 
 @dataclass(frozen=True)
@@ -75,7 +75,7 @@ GROUPS = {
                   ("Properties", "reference/properties/"), ("Constraints", "reference/constraints/"),
                   ("Cheat sheet", "reference/cheat-sheet/"), ("Vocabulary", "reference/vocabulary/"),
                   ("Migration", "reference/migration/"),
-                  ("v0.1.0 language", "releases/v0.1.0/language/")],
+                  (f"{PUBLISHED} language", f"releases/{PUBLISHED}/language/")],
     "Integrate": [("Automation guides", "integrations/"), ("Usage reference", "integrations/usage/")],
     "Internals": [("How Geomera works", "internals/"), ("Solver and topology", "internals/solver/"),
                   ("Editor performance", "internals/performance/"), ("Language design", "internals/language-design/"),
@@ -168,8 +168,6 @@ class Site:
                 return self.href(f"examples/{PurePosixPath(target).stem}/") + fragment
             if target.startswith("examples/previews/"):
                 return self.href("drawings/" + PurePosixPath(target).name) + fragment
-            if target == "docs/releases/v0.2.0.md":
-                return self.href("releases/") + fragment
         else:
             if target == "docs/language.md":
                 return self.href(f"releases/{edition}/language/") + fragment
@@ -364,10 +362,11 @@ class Site:
         build_media(self, ROOT)
         for source, spec in DOCS.items():
             self.article(Page(*spec), source, (ROOT / source).read_text())
-        for route, name in (("language", "Sketch language"), ("usage", "Using Geomera")):
-            source = f"docs/{route}.md"
-            self.article(Page(f"releases/{PUBLISHED}/{route}/", name, "Documentation for the published release.", "Start", PUBLISHED),
-                         source, git("show", f"{PUBLISHED}:{source}"))
+        for edition in ("v0.1.0", "v0.2.0", PUBLISHED):
+            for route, name in (("language", "Sketch language"), ("usage", "Using Geomera")):
+                source = f"docs/{route}.md"
+                self.article(Page(f"releases/{edition}/{route}/", name, "Documentation for this release.", "Start", edition),
+                             source, git("show", f"{edition}:{source}"))
         for file in sorted((SITE / "content").glob("*.md")):
             route, group, edition, title, description, markdown = file.read_text().split("\n", 5)
             self.article(Page(route, title, description, group, edition), file.relative_to(ROOT).as_posix(), markdown)

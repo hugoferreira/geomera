@@ -1,12 +1,12 @@
 start/
 Start
-v0.1.0
+v0.3.0
 Your first drawing
 Create a dimensioned bracket with a centered bore in about five minutes.
 
 ## Choose where to work
 
-[Download Geomera for Apple silicon](https://github.com/hugoferreira/geomera/releases/download/v0.1.0/Geomera-0.1.0-macOS-arm64.zip).
+[Download Geomera for Apple silicon](https://github.com/hugoferreira/geomera/releases/download/v0.3.0/Geomera-0.3.0-macOS-arm64.zip).
 Extract the ZIP and open **Geomera.app**. It starts with a built-in bracket.
 Select its source in the left pane and replace it with a complete step below.
 The same ZIP includes
@@ -15,8 +15,8 @@ a supported Rust toolchain. [Build from source](#build-the-published-version)
 
 To work entirely in your browser, open the
 [development edition of the bracket](/playground/?example=parametric-bracket).
-The sections below use v0.1.0 syntax. The browser uses development syntax
-and offers its own [language guide](/reference/).
+The sections below use [v0.3.0 syntax](/releases/v0.3.0/language/). The
+playground follows the [development language guide](/reference/).
 
 ## 1. Declare two points
 
@@ -40,9 +40,9 @@ geometry. Both endpoints still have two coordinates free locally.
 
 ## 4. Set direction and length
 
-`angle AB = 0` makes AB point along the positive horizontal axis. A
+`angle(X, AB) = 0` makes AB point along the positive horizontal axis. A
 horizontal relation alone would also allow the opposite heading.
-`length AB = 60` fixes the position of B. The segment now has zero
+`AB.length = 60` fixes the position of B. The segment now has zero
 estimated local degrees of freedom.
 
 {{sketch start/length}}
@@ -95,7 +95,7 @@ Open the SVG in your browser or embed it in a document.
 Install Rust 1.95 or later and run these commands.
 
 ```sh
-git clone --branch v0.1.0 https://github.com/hugoferreira/geomera.git
+git clone --branch v0.3.0 https://github.com/hugoferreira/geomera.git
 cd geomera
 cargo build --locked --bin geomera
 ./target/debug/geomera solve examples/bracket.geom

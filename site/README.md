@@ -76,7 +76,7 @@ cargo build --locked --release --manifest-path site/engine/Cargo.toml --target w
 ```
 
 Set `release_cli` to an absolute path to the command-line executable from
-the [v0.1.0 download](https://github.com/hugoferreira/geomera/releases/tag/v0.1.0)
+the [v0.3.0 download](https://github.com/hugoferreira/geomera/releases/tag/v0.3.0)
 or to the executable you built in a separate checkout of that tag. Both
 CLI versions build the site so shared snippets always get tested against
 their documented edition.

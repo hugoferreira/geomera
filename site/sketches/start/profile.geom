@@ -7,9 +7,9 @@ sketch first_bracket
     line DA = D -- A
     constrain
         A = origin
-        angle AB = 0
-        length AB = 60
-        angle AB BC = -90
-        length BC = 30
+        angle(X, AB) = 0
+        AB.length = 60
+        angle(AB, BC) = -90
+        BC.length = 30
         parallel AB CD
         parallel BC DA

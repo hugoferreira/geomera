@@ -11,15 +11,15 @@ sketch first_bracket
     circle Hole
     constrain
         A = origin
-        angle AB = 0
-        length AB = width
-        angle AB BC = -90
-        length BC = depth
+        angle(X, AB) = 0
+        AB.length = width
+        angle(AB, BC) = -90
+        BC.length = depth
         parallel AB CD
         parallel BC DA
         Hole.center = midpoint(A, C)
         Hole.diameter = bore
     render
-        dimension length AB below
-        dimension length BC right
+        dimension AB.length below
+        dimension BC.length right
         dimension Hole.diameter

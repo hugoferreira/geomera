@@ -75,8 +75,8 @@ grid. [Grid syntax](/reference/#grid)
 
 ## A sketch works in one version only
 
-Match the sketch to the binary version first. v0.1.0 uses `length Edge`
-and lowercase built-in axis names `x_axis` and `y_axis`. Current
-development source uses `Edge.length`, `X`, and `Y`.
-[Published release syntax](/releases/v0.1.0/language/) ·
+Match the sketch to the binary version first. v0.3.0 uses `Edge.length`,
+measurement calls such as `angle(X, Edge)`, and built-in axes `X` and `Y`.
+Use the migration guide for sketches with older measurement or axis spellings.
+[v0.3.0 syntax](/releases/v0.3.0/language/) ·
 [Measurement migration](/reference/migration/)

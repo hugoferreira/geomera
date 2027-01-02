@@ -165,7 +165,7 @@ def homepage(site, Page, entries, cards):
 <section class="home-section routes" aria-label="Ways to work with Geomera">
   <div><h2>On the canvas</h2><p>Drag a point or edit a driving dimension in the native editor. The source and drawing follow the edit.</p><a href="{site.href("editor/")}">Explore the editor →</a></div>
   <div><h2>In a workflow</h2><p>Export SVG for a document, DXF for drafting, or CAD sketch JSON for an adapter. Use the CLI, Rust library, or local MCP server.</p><a href="{site.href("integrations/")}">See the integrations →</a></div>
-  <div><h2>On your machine</h2><p>The published v0.1.0 download includes the editor and CLI for macOS on Apple silicon. The repository includes source build instructions.</p><a href="{site.href("releases/")}">Find your version →</a></div>
+  <div><h2>On your machine</h2><p>The macOS download includes the editor and CLI for Apple silicon. The repository includes source build instructions.</p><a href="{site.href("releases/")}">Find your version →</a></div>
 </section>'''
     site.page(Page("", "Mermaid for geometry", "Describe a 2D sketch in text. Geomera solves its geometric constraints and draws the result.", "", ""),
               body, wide=True, home=True, script="home.js")

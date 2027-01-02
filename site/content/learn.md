@@ -4,7 +4,7 @@ development
 Learn Geomera
 Explore what moves, what stays fixed, and how the same sketch becomes a technical drawing.
 
-If you have just installed Geomera, begin with the [first drawing for v0.1.0](/start/).
+If you have just installed Geomera, begin with the [first drawing tutorial](/start/).
 These lessons use development syntax. The [browser playground](/playground/)
 runs the same parser and solver as the development CLI.
 

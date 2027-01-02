@@ -4,5 +4,5 @@ sketch first_bracket
     line AB = A -- B
     constrain
         A = origin
-        angle AB = 0
-        length AB = 60
+        angle(X, AB) = 0
+        AB.length = 60
