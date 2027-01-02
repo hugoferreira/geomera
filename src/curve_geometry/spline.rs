@@ -1,11 +1,29 @@
 //! Homogeneous evaluation, knot insertion, and bounded Bézier spans.
 use super::*;
 use smallvec::{Array, SmallVec};
+use std::borrow::Cow;
 use std::ops::{Add, Mul, Sub};
 
 type ControlRow = SmallVec<[Weighted; MAX_SKETCH_SPLINE_DEGREE + 1]>;
 // The squared-distance derivative numerator has degree 3p - 1.
-type RootRow = SmallVec<[f64; 3 * MAX_SKETCH_SPLINE_DEGREE]>;
+const ROOT_COEFFICIENTS: usize = 3 * MAX_SKETCH_SPLINE_DEGREE;
+type RootRow = SmallVec<[f64; ROOT_COEFFICIENTS]>;
+
+const BINOMIALS: [[f64; ROOT_COEFFICIENTS]; ROOT_COEFFICIENTS] = {
+    let mut rows = [[0.0; ROOT_COEFFICIENTS]; ROOT_COEFFICIENTS];
+    rows[0][0] = 1.0;
+    let mut degree = 1;
+    while degree < ROOT_COEFFICIENTS {
+        rows[degree][0] = 1.0;
+        let mut index = 1;
+        while index <= degree {
+            rows[degree][index] = rows[degree - 1][index - 1] + rows[degree - 1][index];
+            index += 1;
+        }
+        degree += 1;
+    }
+    rows
+};
 
 #[derive(Clone, Copy)]
 struct Weighted {
@@ -185,13 +203,24 @@ fn binomial(n: usize, k: usize) -> f64 {
     (1..=k.min(n - k)).fold(1.0, |value, i| value * (n + 1 - i) as f64 / i as f64)
 }
 
+fn binomial_row(degree: usize) -> Cow<'static, [f64]> {
+    if let Some(row) = BINOMIALS.get(degree) {
+        Cow::Borrowed(&row[..=degree])
+    } else {
+        Cow::Owned((0..=degree).map(|k| binomial(degree, k)).collect())
+    }
+}
+
 fn multiply(a: &[f64], b: &[f64]) -> Vec<f64> {
     let n = a.len() - 1;
     let m = b.len() - 1;
+    let left = binomial_row(n);
+    let right = binomial_row(m);
+    let total = binomial_row(n + m);
     let mut product = vec![0.0; n + m + 1];
-    for (i, &x) in a.iter().enumerate() {
-        for (j, &y) in b.iter().enumerate() {
-            product[i + j] += x * y * binomial(n, i) * binomial(m, j) / binomial(n + m, i + j);
+    for (i, (&x, &choose_left)) in a.iter().zip(left.iter()).enumerate() {
+        for (j, (&y, &choose_right)) in b.iter().zip(right.iter()).enumerate() {
+            product[i + j] += x * y * choose_left * choose_right / total[i + j];
         }
     }
     product
@@ -621,4 +650,18 @@ fn de_boor(
         }
     }
     work[degree]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn authored_degrees_keep_the_same_bernstein_coefficients() {
+        for (degree, row) in BINOMIALS.iter().enumerate() {
+            for (index, value) in row.iter().enumerate().take(degree + 1) {
+                assert_eq!(value.to_bits(), binomial(degree, index).to_bits());
+            }
+        }
+    }
 }
