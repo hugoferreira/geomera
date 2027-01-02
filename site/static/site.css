@@ -291,3 +291,12 @@ dialog::backdrop { background: #102721b0; }
   .play-workspace { grid-template-columns: minmax(0, 1fr); }
   .play-preview .drawing img { max-height: 260px; }
 }
+.editor-shot, .editor-clip { margin-block: 1.15rem; }
+.annotated-photo { position: relative; }
+.annotated-photo img { width: 100%; height: auto; display: block; }
+.annotated-photo span { position: absolute; transform: translate(-50%, -50%); background: #ffcb74; color: #172a26; border: 1px solid #633914; font: 700 .8rem/1 var(--mono); display: grid; width: 24px; height: 24px; place-items: center; border-radius: 50%; }
+.screen-key { display: grid; grid-template-columns: repeat(2, 1fr); gap: .35rem 1.25rem; padding-left: 1.5rem; font-size: .88rem; }
+.editor-clip video { display: block; max-width: 100%; width: auto; height: auto; background: var(--code); }
+.pipeline { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: .65rem; counter-reset: stage; }
+.pipeline li { padding: .5rem .65rem; border: 1px solid var(--rule); background: var(--surface); counter-increment: stage; font-size: .9rem; }
+.pipeline li::before { content: counter(stage, decimal-leading-zero) ' '; color: var(--muted); font: .78rem var(--mono); }

@@ -9,8 +9,8 @@ import json
 from pathlib import Path, PurePosixPath
 import posixpath
 import re
-import shutil
 import subprocess
+from tempfile import TemporaryDirectory
 from urllib.parse import unquote, urlsplit
 
 from markdown_it import MarkdownIt
@@ -18,6 +18,7 @@ from markdown_it import MarkdownIt
 from drawings import Exporter, figure_html
 from pages import gallery, homepage, playground
 from reference import reference_cards
+from media import build_media, editor_media
 
 ROOT = Path(__file__).resolve().parents[1]
 SITE = ROOT / "site"
@@ -242,6 +243,19 @@ class Site:
         for tag, parts, render in (("sketch", 1, sketch), ("compare", 2, compare), ("failure", 2, failure), ("views", 2, views)):
             pattern = r"<p>\{\{" + tag + " ([a-z0-9/-]+)" + (" ([a-z0-9/-]+)" if parts == 2 else "") + r"\}\}</p>"
             html = re.sub(pattern, render, html)
+        if page.route == "editor/":
+            html = editor_media(self, html)
+        if page.route == "integrations/":
+            usage = (ROOT / "docs/usage.md").read_text()
+            for tag, kind in (("rust-example", "rust"), ("mcp-config", "json")):
+                snippet = re.search(rf"```{kind}\n(.*?)\n```", usage, re.S)[1]
+                html = html.replace(f"<p>{{{{{tag}}}}}</p>", self.code(snippet, kind))
+        if page.route == "internals/":
+            steps = ("Sketch source", "Parsing and validation", "Typed IR", "Constraint graph",
+                     "Numerical solving", "Geometry and topology", "Drawing and export")
+            diagram = '<ol class="pipeline" aria-label="Processing stages">' + "".join(
+                f"<li>{step}</li>" for step in steps) + "</ol>"
+            html = html.replace("<p>{{pipeline}}</p>", diagram)
         return html
 
     def version(self, page):
@@ -323,6 +337,7 @@ class Site:
                 self.copy(file, "assets/" + file.name)
         self.copy(ROOT / "assets/geomera.png", "assets/geomera.png")
         self.copy(self.wasm, "assets/geomera_web.wasm")
+        build_media(self, ROOT)
         for source, spec in DOCS.items():
             self.article(Page(*spec), source, (ROOT / source).read_text())
         for route, name in (("language", "Sketch language"), ("usage", "Using Geomera")):
@@ -442,13 +457,29 @@ def main():
     args.out = args.out.resolve()
     if not re.fullmatch(r"/(?:[A-Za-z0-9_-]+/)*", args.base):
         parser.error("--base must start and end with /")
-    if args.out.exists():
-        if not (args.out / ".nojekyll").is_file():
-            parser.error("--out must be a new directory or a previous site build")
-        shutil.rmtree(args.out)
-    args.out.mkdir(parents=True)
-    Site(args.out, args.base, args.cli.resolve(), args.release_cli.resolve(), args.wasm).build()
-    validate(args.out, args.base)
+    marker = ".geomera-site"
+    if args.out.exists() and not (args.out / marker).is_file():
+        parser.error("--out must be a new directory or a previous Geomera site build")
+    release = args.release_cli.resolve()
+    version = subprocess.check_output([release, "--version"], text=True).strip()
+    if version != f"geomera {PUBLISHED.removeprefix('v')}":
+        parser.error(f"--release-cli must be Geomera {PUBLISHED}: received {version}")
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=".geomera-site-", dir=args.out.parent) as temp:
+        stage = Path(temp) / "build"
+        previous = Path(temp) / "previous"
+        site = Site(stage, args.base, args.cli.resolve(), release, args.wasm)
+        site.build()
+        validate(stage, args.base)
+        site.write(marker, "")
+        if args.out.exists():
+            args.out.rename(previous)
+        try:
+            stage.rename(args.out)
+        except OSError:
+            if previous.exists():
+                previous.rename(args.out)
+            raise
 
 
 if __name__ == "__main__":
