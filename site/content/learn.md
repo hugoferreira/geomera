@@ -156,6 +156,16 @@ show axes. `dimension diameter(Lower, Upper, Y)` adds a projected
 diameter span to a [stepped section](/examples/stepped-section/).
 [Rendering and drafting](/reference/#rendering)
 
+## Use an expression across the sketch
+
+Open the [parametric plate](/playground/?example=parametric-plate).
+Change `param width = 8 cm` to `param width = 10 cm`. The point
+initializers set the corners from the new width and height. The bore
+diameter, grid pitch, hatch spacing, and two dimension offsets also
+follow the width. Each setting uses the same arithmetic and checks
+the units required by its field.
+[Constant expressions](/reference/#named-parameters)
+
 ## Use grids and snapping
 
 A grid declaration defines an origin-aligned lattice. `snap P` constrains

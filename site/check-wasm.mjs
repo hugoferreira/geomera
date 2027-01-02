@@ -23,6 +23,7 @@ function svgOutline(svg) {
   return { tags, title: svg.match(/<title>(.*?)<\/title>/)?.[1], labels: svg.match(/<desc>(.*?)<\/desc>/)?.[1] };
 }
 
+let branches = 0;
 const examples = readdirSync('examples').filter(name => name.endsWith('.geom')).sort();
 for (const name of examples) {
   const source = readFileSync('examples/' + name, 'utf8');
@@ -31,8 +32,14 @@ for (const name of examples) {
   assert.equal(browser.status, native.status, name + ' status');
   assert.equal(browser.degrees, native.degrees_of_freedom, name + ' degrees of freedom');
   assert.equal(browser.branches, 1 + native.alternatives.length, name + ' sampled branches');
-  const svg = execFileSync(cli, ['export', '-', '--format', 'svg'], { input: source, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] });
-  assert.deepEqual(svgOutline(browser.svg), svgOutline(svg), name + ' SVG elements and dimension labels');
+  branches += browser.branches;
+  for (let branch = 0; branch < browser.branches; branch++) {
+    const svg = execFileSync(cli, ['export', '-', '--format', 'svg', '--branch', String(branch)], {
+      input: source, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe']
+    });
+    const drawing = branch === 0 ? browser.svg : web(source, branch).svg;
+    assert.deepEqual(svgOutline(drawing), svgOutline(svg), name + ' branch ' + branch + ' SVG elements and dimension labels');
+  }
   assert.equal(browser.highlights.map(row => row.map(part => part[1]).join('')).join('\n'), source);
 }
 
@@ -45,10 +52,19 @@ for (const name of ['conflict', 'unresolved']) {
   assert.equal(browser.status, native.status);
   assert.deepEqual(browser.diagnostics, native.diagnostics);
 }
+const plate = readFileSync('examples/parametric-plate.geom', 'utf8');
+const wider = plate.replace('width = 8 cm', 'width = 10 cm');
+assert.equal(web(wider).degrees, 0);
+assert.deepEqual(svgOutline(web(wider).svg), svgOutline(execFileSync(cli, ['export', '-', '--format', 'svg'], {
+  input: wider, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe']
+})));
+assert.match(web(wider).svg, /100 mm/);
+assert.equal(web(plate.replace('grid margin / 2', 'grid 5 deg')).diagnostics[0].line, 3);
+
 const linkage = readFileSync('examples/linkage-branches.geom', 'utf8');
 assert.notEqual(web(linkage, 0).svg, web(linkage, 1).svg);
 assert.equal(web('sketch broken\n    bad declaration').diagnostics[0].line, 2);
 assert.equal(web(linkage + '# ✓').highlights.at(-1).at(-2)[1], '# ✓');
 const oversize = api.solve_source(65537, 0);
 assert.equal(JSON.parse(decoder.decode(new Uint8Array(api.memory.buffer, api.output_pointer(), oversize))).status, 'limit');
-console.log('Compared native and WebAssembly solve and drawing results for ' + examples.length + ' examples.');
+console.log(`Compared native and WebAssembly results for ${examples.length} examples and ${branches} sampled branches.`);

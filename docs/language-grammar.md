@@ -8,14 +8,14 @@ Typed operands are validated once declarations have been collected.
 ```ebnf
 document   = "sketch" NAME INDENT { body EOL } DEDENT
 body       = "units" ("mm" | "cm" | "m" | "in")
-           | "grid" positive-number ["square" | "triangular" | "hexagonal"]
+           | "grid" scalar ["square" | "triangular" | "hexagonal"]
            | "param" NAME "=" scalar | "reference" NAME "=" reference
            | ["construction"] entity
            | "constrain" INDENT { constraint EOL } DEDENT
            | "render" INDENT { render EOL } DEDENT
 entity     = "point" names
-           | "point" NAME "=" ("intersection" "(" locus "," locus ")"
-                              | "extended" "(" line-or-arc "," extension-target ")")
+           | "point" NAME "=" (placement | "intersection" "(" locus "," locus ")"
+                                        | "extended" "(" line-or-arc "," extension-target ")")
            | "circle" names
            | "line" NAME "=" (NAME stroke NAME | guided)
            | "arc" NAME "=" (NAME stroke NAME ["around" NAME] | guided)
@@ -23,9 +23,9 @@ entity     = "point" names
            | "hyperbola" NAME "=" frame interval
            | "parabola" NAME "=" NAME "focus" NAME interval
            | "spline" NAME "=" (guided | "controls" names
-                                      ["degree" scalar-atom "weights" values "knots" values])
+                                      ["degree" scalar "weights" values "knots" values])
 names      = NAME { "," NAME }
-values     = signed-atom { "," signed-atom }
+values     = scalar { "," scalar }
 frame      = NAME "axes" NAME NAME
 guided     = NAME interval
 interval   = "from" NAME "to" NAME
@@ -49,15 +49,15 @@ diameter   = "diameter" "(" point "," point ["," direction] ")"
 clearance  = "gap" "(" locus "," locus ["," branch] ")"
 branch     = "left" | "right" | "external" | "internal"
 reference  = linear | angle | sweep | diameter | ("area" | "perimeter") "(" outer-path ")"
-target     = scalar | [scalar-atom "*"] linear [("+" | "-") scalar]
+target     = scalar | [scalar "*"] linear [signed-offset]
+signed-offset = ("+" | "-") unary { ("*" | "/") unary } { ("+" | "-") term }
 comparison = "=" | ">=" | "<="
 constraint = ["disabled"] ["prefer"] (relation | rigid)
 relation   = linear comparison target
            | clearance "=" scalar | clearance (">=" | "<=") target
            | angle ("=" (scalar | ordinary-angle) | (">=" | "<=") scalar)
            | sweep comparison scalar | coordinate "=" scalar
-           | point "=" (point | tuple | "midpoint" "(" (point "," point | arc-name) ")"
-                      | NAME "." ("focus1" | "focus2"))
+           | point "=" placement
            | path-name "=" fixed-pose
            | ("horizontal" | "vertical") (line-name | point point)
            | ("parallel" | "perpendicular") line-name line-name
@@ -72,24 +72,33 @@ relation   = linear comparison target
            | "before" point point "on" arc-name
            | "smooth" spline-name spline-name ("tangent" | "derivative" | "curvature")
            | "refract" line-name line-name "at" point "across" locus "ratio" scalar
-rigid      = "rigid" INDENT { (point "=" tuple | circle-size "=" scalar-atom) EOL } DEDENT
-tuple      = "(" scalar-atom "," scalar-atom ")"
-fixed-pose = tuple "--" tuple ["around" tuple] | tuple "radius" scalar-atom
+placement  = point | tuple | "midpoint" "(" (point "," point | arc-name) ")"
+           | NAME "." ("focus1" | "focus2")
+rigid      = "rigid" INDENT { (point "=" tuple | circle-size "=" scalar) EOL } DEDENT
+tuple      = "(" scalar "," scalar ")"
+fixed-pose = tuple "--" tuple ["around" tuple] | tuple "radius" scalar
 render     = ("dimensions" | "construction") ("on" | "off")
            | "dimension" (graphical-measure | "(" reference-name ")")
-                         [("above" | "below" | "left" | "right") [positive-number]]
-           | "hatch" outer-path { ("angle" | "spacing") signed-number }
+                         [("above" | "below" | "left" | "right") [scalar]]
+           | "hatch" outer-path { ("angle" | "spacing") scalar }
            | "centerline" point point | "centermark" round-path
            | "cutline" NAME point point ("left" | "right")
 ```
 
-A `number` is a decimal or scientific literal. A `scalar-atom` is a bare
-numeric literal or a parameter name. Rational spline scalar lists also
-accept a detached numeric sign. A spline degree resolves to a unitless
-integer from 1 to 8. Named parameters and dimensional scalar targets use
-arithmetic and unit validation. A linear measurement target permits one
-geometric measurement with an optional scalar-atom multiplier and a
-scalar offset. An ordinary angle target takes two directions.
+A `number` is a decimal or scientific literal. All known numeric fields
+use `scalar`. Units, positivity, integer range, and spline coefficient
+requirements are checked on the evaluated value. A spline degree resolves
+to a unitless integer from 1 to 8. An ordinary angle target takes two
+directions. A linear measurement target has at most one measurement, with
+a unitless scalar factor and a length offset that starts with a unary sign. The top-level `*` immediately before the
+measurement marks the end of the optional factor.
+
+Commas, a closing parenthesis, a complete expression followed by a clause,
+and end of row delimit expressions. A keyword in a scalar operand
+position can name a parameter. The connectors `--` and `---` denote
+strokes in path declarations and consecutive minus signs within a scalar
+expression. In a fixed pose, the connector follows the closing parenthesis
+of the first coordinate tuple.
 
 A graphical measurement may be a line length, point distance, signed
 offset, projection, conic size, radius, diameter, section diameter,

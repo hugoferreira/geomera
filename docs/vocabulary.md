@@ -49,6 +49,8 @@
 | Supporting line | The infinite line through a segment's endpoints. | [Sketch language](language.md#placement-and-connectivity) |
 | Supporting circle | The full circle containing a circular arc. | [Sketch language](language.md#placement-and-connectivity) |
 | Driving dimension | A prescribed value or expression that supplies the target of a dimensional constraint. | [ADR 0006](adr/0006-planar-sketch-constraint-coverage.md#constraint-modes-and-geomera-extensions) |
+| Constant expression | Arithmetic over literals and named parameters, evaluated before solving. | [Named parameters](language.md#named-parameters) |
+| Point initializer | A placement or construction on a point declaration that adds hard constraints for the named point. | [Entities](language.md#entities) |
 | Named parameter | A value or expression declared in sketch source and resolved before solving. | [Named parameters](language.md#named-parameters) |
 | Reference dimension | A drawing annotation that displays a solved value without driving the geometry. | [Named reference measurements](language.md#named-reference-measurements) |
 | Reference measurement | A named value read from a solved branch. | `ReferenceMeasurement` in [the library](../src/references.rs) |

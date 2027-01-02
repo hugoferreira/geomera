@@ -82,15 +82,16 @@ CLI versions build the site so shared snippets always get tested against
 their documented edition.
 
 ```sh
-target/site-venv/bin/python site/build.py --cli target/release/geomera --release-cli "$release_cli"
-target/site-venv/bin/python -m http.server 8760 --bind 127.0.0.1 --directory target/pages
+target/site-venv/bin/python site/build.py --cli target/release/geomera --release-cli "$release_cli" \
+  --base / --out target/pages-root
+target/site-venv/bin/python -m http.server 8760 --bind 127.0.0.1 --directory target/pages-root
 ```
 
-Open [the local preview](http://127.0.0.1:8760/geomera/). Repeat the build
-after changes and reload the page. The build remains under `target/`,
-and replaces the previous output only after rendering and local link
-validation. Use `--base / --out target/pages-root` to check a root-hosted
-preview. The default `/geomera/` prefix is the GitHub project URL.
+Open [the local preview](http://127.0.0.1:8760/). Repeat the build after
+changes and reload the page. The build remains under `target/` and
+replaces the previous output only after rendering and local link
+validation. The default build uses the `/geomera/` prefix for the GitHub
+project site. Serve it at that prefix when testing the deployment layout.
 
 ```sh
 target/site-venv/bin/python site/check.py --cli target/release/geomera --release-cli "$release_cli"

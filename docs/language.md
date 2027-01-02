@@ -1,6 +1,6 @@
 # Sketch language
 
-See the [formal grammar](language-grammar.md) and the [measurement migration guide](language-migration.md).
+See the [formal grammar](language-grammar.md) and the [migration guide](language-migration.md).
 
 ## Start with a segment
 
@@ -45,7 +45,8 @@ scientific notation. The input magnitude is limited to
 ### Grid
 
 Declare one origin-aligned grid in the sketch body. The spacing is the
-distance between neighboring sites, in sketch units.
+distance between neighboring sites, expressed as a positive length. For example,
+`grid pitch / 2 triangular` can use a parameter declared later.
 
 | Declaration | Grid sites |
 | --- | --- |
@@ -81,12 +82,19 @@ profile with all three vertices constrained.
 
 ## Design principles
 
-Write sketches for people to read and edit. Prefer short declarations and
-relations that say what geometry should do. Use consistent syntax across
-related operations and infer operand types from the declarations. Add a
-qualifier only to express a meaningful choice, such as a supporting line or
-a tangency branch. Adding a declaration must preserve the meaning of existing
-statements. Keep solver and rendering details out of the sketch.
+1. Give each operation a canonical spelling and reuse a grammatical pattern when the roles agree.
+2. Use a constant expression wherever a known number is required. Validate its units and range at the consuming field.
+3. Use a property for a feature of one object, a call for an operation with explicit operands, and a relation for a geometric requirement.
+4. Give geometry a name where identity, topology, or branch ownership matters. A hard positional relation retains the declared entities and their source ranges.
+5. Establish grammatical roles from syntax. Use types to check which operands can fill them. Adding unrelated declarations must preserve those roles.
+6. Keep constants, solving, measurement and drawing in their respective evaluation phases. Drawing directives can read a solve and link to a driver for editing without affecting feasibility.
+7. Give options predictable defaults and use qualifiers for geometric or drafting choices the author needs to express. Let the simplest useful sketch teach the pattern.
+8. Treat source as editable. An operation that updates a literal must preserve expressions, comments, and whitespace around it.
+
+Choose a new operation's spelling by asking what it does. A feature selects
+an operand, a construction gives named geometry structure or position, a
+relation constrains that geometry, and a measurement reads it. Use a new
+grammatical form when the existing roles cannot express its semantics.
 
 ## Entities
 
@@ -96,6 +104,7 @@ conics, and splines. See the [vocabulary](vocabulary.md) for these terms.
 | Declaration | Meaning |
 | --- | --- |
 | `point A, B` | Declare two points with initially unknown coordinates. |
+| `point M = midpoint(A, B)` | Declare a named point and add a hard midpoint relation. |
 | `line AB = A -- B` | Declare a segment with two distinct point names. Reusing a point name connects segments in the topology. |
 | `line Edge = Guide from A to B` | Declare a segment between points on the supporting line of a guide. |
 | `line AB = A --- B` | Declare a segment with a dashed line style. It participates in constraints and profiles like `--`. |
@@ -108,6 +117,17 @@ conics, and splines. See the [vocabulary](vocabulary.md) for these terms.
 Use `construction` on any entity declaration to mark it as construction
 geometry. For example, `construction line Diagonal = A --- C` combines
 construction visibility with an explicit dashed line style.
+
+A point initializer applies the same hard placement as an assignment
+in `constrain`. Write `point A = origin`, `point B = (width / 2, 20)`,
+`point C = Hole.center`, or `point M = midpoint(A, B)`. Each declares a
+separate selectable point. `point P = Q` adds hard coincidence and can
+join profile vertices. Use the same point name in two paths when they
+share the same declared endpoint. Points fixed to the same pair of
+coordinates need an explicit coincidence to join their profile vertices.
+An initializer may refer to later declarations. For a soft placement or a
+constraint you can disable, declare the point and put the placement in
+`constrain`.
 
 An arc follows the right-hand rule by default. Viewed from +Z, it runs
 counterclockwise from its start to its end about the center. Exchanging the
@@ -244,8 +264,7 @@ first and last controls are its endpoints. The middle controls shape the
 curve and need not lie on it. A rational declaration supplies a degree
 from 1 to 8, one positive unitless weight per control, and
 `controls + degree + 1` nondecreasing knots. Clamp both ends and keep
-interior knot multiplicity at most the degree. Weights and knots can
-refer to named scalar parameters. Multiplying all weights by the same
+interior knot multiplicity at most the degree. Degree, weights, and knots accept unitless constant expressions. Multiplying all weights by the same
 positive value preserves the curve.
 
 `on P Belt` places a point on the bounded spline. `on P Belt at 0.5`
@@ -420,8 +439,8 @@ requires an angular separation of at least `1e-8` radians within tolerance.
 
 #### Named parameters
 
-Use `param` in the sketch body to name a value shared by driving dimensions.
-Set the value once and refer to its name in the constraints.
+Use `param` in the sketch body to name a constant expression. Reuse the
+value in geometry, constraint targets, and drawing settings.
 
 ```geomera
 sketch bearing
@@ -444,21 +463,25 @@ in a specific unit, write `param width = 4 cm`. The parser converts it to
 the sketch's units. For an angle, write `param turn = 90 deg`. A typed
 length cannot drive an angle, and a typed angle cannot drive a length.
 
-Use `+`, `-`, `*`, `/`, and parentheses in parameter expressions and
-dimensional targets. Multiplication and division happen first. Spaces
+Every field that takes a known number accepts a constant expression.
+Use unary signs, `+`, `-`, `*`, `/`, parentheses, parameter names, and
+number literals with optional units. Multiplication and division happen first. Spaces
 around operators are optional. Add and subtract values with matching unit
 types. For example, subtract `2 mm` from `4 cm`, or `2` from `40`.
 Multiply a length or angle by a unitless factor. Dividing values with
-matching units gives a unitless ratio. The same scalar values can be used
-as a multiplier or offset around one geometric measurement.
+matching units gives a unitless ratio. A linear target can use one geometric measurement with an optional
+unitless factor and length offset, as in
+`Edge.length = (count + 1) * Guide.length + margin / 2`.
 
 Parameters can refer to other parameters anywhere in the sketch. The
 parser reports unknown names and cycles even in unused definitions.
 Parameter expressions use known values before solving. Use measurement
 comparisons such as `AB.length = CD.length` for relationships that depend
-on solved geometry. A position tuple can use a parameter name in each
-coordinate slot, as in `A = (width, 0)`.
-[Parametric bracket example](../examples/parametric-bracket.geom)
+on solved geometry. The comma in a coordinate pair separates its two length expressions.
+After a complete expression, keywords such as `triangular`, `spacing`,
+and `weights` can introduce the next clause. A word required as an
+arithmetic operand is a parameter name even if it also names an option.
+[Parametric plate example](../examples/parametric-plate.geom)
 
 For sketches written with the earlier angle convention, negate literal
 angles and sweeps to preserve their turns. Remove the old `clockwise`
@@ -542,6 +565,7 @@ or total internal reflection has no transmitted solution.
 ### Fixed entities and rigid groups
 
 Assign coordinates inside `constrain` to fix an entity's defining geometry.
+Coordinates and radii take length expressions.
 
 | Assignment | Geometry it fixes |
 | --- | --- |
@@ -626,8 +650,8 @@ as `dimension projection(A, B, X) above`. A bare row uses automatic
 placement. Use `above`, `below`, `left`, or `right` to choose the side
 of the span in drawing coordinates.
 With only a side, placement is automatic when that side is parallel to the
-span. Add a positive number after the side to fix the perpendicular offset
-in sketch units, as in `dimension Top.length above 12`. A projected span
+span. Add a positive length expression after the side to fix the perpendicular
+offset, as in `dimension Top.length above margin + 2 mm`. A projected span
 uses the line through its first point parallel to the named axis as the
 offset datum. A fixed annotation needs a span direction and a side that
 selects one of its normals. A zero projected span can still use its named
@@ -685,11 +709,12 @@ separately if it also represents material.
 ```geomera
     render
         hatch Wall
-        hatch Flange angle -45 spacing 3
+        hatch Flange angle -45 deg spacing pitch / 2
 ```
 
 The default is 45° clockwise and 2 mm of perpendicular spacing, converted
-to sketch units. Give `angle` in degrees and `spacing` in sketch units.
+to sketch units. Give `angle` an angle expression and `spacing` a positive
+length expression. Bare values use degrees and sketch units, respectively.
 Either setting can be omitted, and the settings may appear in either
 order. Hatching follows the selected solution branch and adds no solver
 constraints. The [section hatching example](../examples/section-hatching.geom)

@@ -66,10 +66,31 @@ Count teaching patterns at the family level, measurement selector boundaries, ex
 | --- | ---: | ---: | ---: |
 | Annotation measurement boundary forms | 7 | 2 | 2 |
 | Illustrative canonical affine target | prefix measurement | property/call and atom factor | property/call and scalar factor |
-| Scalar syntax policies across known numeric slots | Historical source uses restrictions; no comparable published count | 5 including arithmetic | 1 |
+| Scalar input policies observed in the parser | 5 | 5 | 1 |
+| Known numeric positions using restricted scalar syntax | 11 | 11 | 0 |
 | New reserved names relative to the preceding design | — | 0 | 0 |
 | New punctuation relative to the preceding design | — | measurement parentheses and commas reused | 0 |
 | Mandatory migrations | — | retired measurement forms | 0 |
+| Gallery sources edited for the selected examples | — | 32 examples replayed | 2 rewritten, 1 added |
+
+The five input policies are arithmetic, scalar atoms, spline atoms with
+detached signs, signed hatch literals, and positive grid or placement
+literals. The 11 restricted positions count the coordinate scalar once
+across fixed and rigid tuples, plus fixed circle radius, rigid circle
+size, grid spacing, hatch angle, hatch spacing, dimension placement,
+spline degree, weight, knot and linear measurement factor. The historical
+grammar calls the degree an integer, and the historical parser at
+`7802f4a` already applies that check to a single scalar token. This count
+follows the parser. Other numerical restrictions remain because unit
+compatibility, positivity, integer range, and spline validity describe
+meaning. The second pass added no keyword or symbol spelling.
+The implementation moved grid and spline value evaluation behind the
+parameter bindings and uses the scalar reader's token tail for clause
+boundaries in parsing, highlighting, and completion. Completion still
+tracks incomplete operand positions and typed suggestions separately.
+
+The [verification record](verification.md) reports gallery equivalence,
+browser and editor observations, and measured front-end cost.
 
 An affine target still has one measurement. Angle comparison, gap equality, hard and soft feasibility, and finite sampling remain existing semantic rules. Canonicalizing a future geometry operator should start by asking whether it retrieves a feature, produces a value, declares an identity, adds a relation, selects a branch or domain, or presents a result. Only operations with equivalent typing and evaluation obligations should share a role.
 

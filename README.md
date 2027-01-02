@@ -68,6 +68,9 @@ resize the hole. You can also copy SVG or DXF directly from the editor.
 - **Embed Geomera.** Use the Rust library to parse and solve sketches in your
   own app. [Rust library guide](docs/usage.md#rust-library)
 
+The [parametric plate](examples/parametric-plate.geom) uses one width to
+set coordinates, bore diameter, grid pitch, and drawing spacing.
+
 ## Explore the project
 
 [Sketch language](docs/language.md) ·

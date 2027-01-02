@@ -1,4 +1,30 @@
-# Migrate measurement syntax
+# Migrate sketch syntax
+
+## Constant expressions and point initializers
+
+These forms extend the language. Existing sketches need no rewrite for
+this change. Keep literal coordinates when you want to drag-edit them.
+To move a hard placement into a declaration, remove the corresponding
+constraint row. Keep soft or disabled placements in `constrain`.
+
+| Earlier form | Extended form |
+| --- | --- |
+| `grid 5 triangular` | `grid pitch / 2 triangular` |
+| `P = (width, depth)` | `P = (width / 2, depth + 2 mm)` |
+| `H = (10, 20) radius bore` | `H = (width / 2, 20 mm) radius bore / 2` |
+| `degree 2 weights 1, w, 1` | `degree order - 1 weights 1, (w + 1) / 2, 1` |
+| `Edge.length = factor * Guide.length` | `Edge.length = (count - 1) * Guide.length` |
+| `dimension Edge.length below 12` | `dimension Edge.length below margin + 2 mm` |
+| `hatch Base angle 45 spacing 2` | `hatch Base angle 45 deg spacing pitch / 2` |
+| `point M` and `M = midpoint(A, B)` in `constrain` | `point M = midpoint(A, B)` |
+
+An expression can change units or constraints if it evaluates to a
+different value. Compare solve reports and exports when refactoring old
+sketches. Moving a relation can change source lines and the order in which
+the solver encounters constraints. Use the earlier source form when
+sharing with a version predating these extensions.
+
+## Migrate measurement syntax
 
 Update measurement expressions in constraints, their targets, reference
 declarations, and dimension annotations. Use the same rewrite after

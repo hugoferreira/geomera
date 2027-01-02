@@ -47,9 +47,12 @@ DOCS = {
     "docs/language.md": ("reference/", "Sketch language", "Canonical syntax, operands and rendering directives.", "Reference"),
     "docs/language-grammar.md": ("reference/grammar/", "Formal grammar", "The sketch language in EBNF.", "Reference"),
     "docs/vocabulary.md": ("reference/vocabulary/", "Vocabulary", "The terms used throughout Geomera.", "Reference"),
-    "docs/language-migration.md": ("reference/migration/", "Migrate measurement syntax", "Rewrite older prefix measurements as properties and calls.", "Reference"),
+    "docs/language-migration.md": ("reference/migration/", "Migrate sketch syntax", "Update older measurement syntax and adopt constant expressions.", "Reference"),
     "docs/solver.md": ("internals/solver/", "Solver and topology", "Search, feasibility, diagnostics and profile detection.", "Internals"),
     "docs/roadmap.md": ("internals/roadmap/", "Roadmap", "Implemented, proposed and deferred work.", "Internals"),
+    "docs/language-design/values/README.md": ("internals/language-design/", "Language design review", "The model and alternatives for constant expressions and point initializers.", "Internals"),
+    "docs/language-design/values/sketches.md": ("internals/language-design/sketches/", "Complete sketch comparison", "The plate and gallery sketches used to compare language designs.", "Internals"),
+    "docs/language-design/values/verification.md": ("internals/language-design/verification/", "Language verification", "Gallery equivalence, editor checks, and front-end timings.", "Internals"),
     "docs/editor-performance.md": ("internals/performance/", "Editor performance", "Workloads and measurements for the desktop editor.", "Internals"),
     "docs/adr/README.md": ("internals/decisions/", "Architecture decisions", "Design decisions from the project repository.", "Internals"),
     "docs/usage.md": ("integrations/usage/", "Usage reference", "Canonical CLI, desktop, MCP and Rust usage.", "Integrate"),
@@ -75,7 +78,8 @@ GROUPS = {
                   ("v0.1.0 language", "releases/v0.1.0/language/")],
     "Integrate": [("Automation guides", "integrations/"), ("Usage reference", "integrations/usage/")],
     "Internals": [("How Geomera works", "internals/"), ("Solver and topology", "internals/solver/"),
-                  ("Editor performance", "internals/performance/"), ("Decisions", "internals/decisions/"),
+                  ("Editor performance", "internals/performance/"), ("Language design", "internals/language-design/"),
+                  ("Decisions", "internals/decisions/"),
                   ("Roadmap", "internals/roadmap/")],
 }
 

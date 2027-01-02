@@ -205,6 +205,9 @@ Its free endpoint moves horizontally while the origin stays fixed. When a
 free coordinate has no target, the editor adds a `prefer` row for that
 coordinate so the sketch keeps its existing hard constraints. A unique
 numeric target such as `A = (5, 10)` can still be edited by dragging its point.
+This also works on a point initializer. In `point A = (width / 2, 20)`,
+dragging can change the second coordinate. Edit `width` or the coordinate
+expression in source to change the first coordinate.
 Escape cancels the drag, and one undo reverses a completed drag.
 The view stays in place after release. Use **Fit sketch to view** to recenter.
 When the preview already has a solve for the final drag position, the editor

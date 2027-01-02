@@ -1,6 +1,6 @@
 sketch triangular_grid
     units mm
-    grid 8 triangular
+    grid 0.8 cm triangular
     point A, B, C
     line Base = A -- B
     line Right = B -- C

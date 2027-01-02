@@ -13,6 +13,7 @@ cargo run --locked -- export examples/section-hatching.geom --format svg > secti
 | --- | --- | --- |
 | [Bracket](bracket.geom) | Origin anchor, rectangular profile, centered circular hole. | <img src="previews/bracket.svg" width="230" alt="Dimensioned rectangular bracket with a centered hole"> |
 | [Parametric bracket](parametric-bracket.geom) | A named width drives the bracket's span, depth, and centered hole. | <img src="previews/parametric-bracket.svg" width="230" alt="Bracket with a 60 mm span, 30 mm depth, and 10 mm bore"> |
+| [Parametric plate](parametric-plate.geom) | Named parameters drive point coordinates, grid pitch, bore diameter, hatch spacing, and dimension placement. | <img src="previews/parametric-plate.svg" width="230" alt="Hatched rectangular plate with a centered bore and dimensions on two sides"> |
 | [Rigid bracket](rigid-bracket.geom) | A rigid group's reference pose with an independently constrained placement. | <img src="previews/rigid-bracket.svg" width="230" alt="Bracket at an inclined pose"> |
 | [Reference measurements](reference-measurements.geom) | A read-only span, net material area, and perimeter including a bore. | <img src="previews/reference-measurements.svg" width="230" alt="Hatched plate with a bore and a parenthesized dimension"> |
 | [Cubic transition](cubic-transition.geom) | A point at an explicit curve parameter and derivative continuity across two cubic splines. | <img src="previews/cubic-transition.svg" width="230" alt="Two smoothly joined cubic spline segments"> |

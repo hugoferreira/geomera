@@ -46,7 +46,7 @@ def verify_cli(cli, release):
 
 
 def verify_mcp(cli):
-    good = (ROOT / "examples/bracket.geom").read_text()
+    good = (ROOT / "examples/parametric-plate.geom").read_text()
 
     def request(number, method, params=None):
         value = {"jsonrpc": "2.0", "method": method}
@@ -99,7 +99,11 @@ def verify_fences(cli, release):
         return [source for source in re.findall(r"```geomera\n(.*?)\n```", text, re.S)
                 if source.startswith("sketch ")]
 
-    dev = (ROOT / "docs/language.md").read_text() + "\n" + (SITE / "content/cheat-sheet.md").read_text()
+    dev = "\n".join(path.read_text() for path in (
+        ROOT / "docs/language.md",
+        SITE / "content/cheat-sheet.md",
+        ROOT / "docs/language-design/values/sketches.md",
+    ))
     for exporter, text in (
         (Exporter(cli), dev),
         (Exporter(release), git("show", f"{PUBLISHED}:docs/language.md")),

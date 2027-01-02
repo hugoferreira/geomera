@@ -65,15 +65,25 @@ The same syntax accommodates forward geometry references. In this example the mi
 
 ```geomera
 sketch named_placements
+    units cm
+    point A = (-size, 0)
+    point B = (size, 0)
     construction point M = midpoint(A, B)
-    point Hit = intersection(Rail, X)
-    point A = (-(width / 2), 2e0 mm)
-    point B = (width / 2, -2 mm)
-    construction line Rail = A --- B
-    param width = 1 cm
+    construction line at = A --- B
+    point Hit = intersection(at, Ring)
+    circle Ring
     constrain
-        disabled prefer Hit = (1, 0)
+        Ring = (0, 0) radius size / 2
+        prefer Hit.x = size / 2
+        disabled Hit = origin
+    param size = 20 mm
 ```
+
+The circle and dashed guide have two isolated intersections. Both satisfy
+the hard constraints. The preference ranks the positive-X hit first.
+The disabled placement has no effect, and the guide is omitted from the
+drawing and profile boundary.
+
 
 ## C. Bindings and relations
 

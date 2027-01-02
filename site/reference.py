@@ -17,7 +17,7 @@ PROPERTY_EXAMPLES = {
 }
 
 CONSTRAINT_EXAMPLES = {
-    "Fixed": "bracket", "Rigid": "rigid-bracket", "Coincident": "slotted-flange",
+    "Fixed": "parametric-plate", "Rigid": "rigid-bracket", "Coincident": "slotted-flange",
     "Midpoint": "parametric-bracket", "Incidence": "trim-with-guides", "Along": "trim-with-guides",
     "ArcFrom": "extend-arc-to-point", "ArcOrder": "ordered-arc", "Continue": "extend-arc-to-path",
     "Extended": "extend-to-path", "Horizontal": "drag-point", "Vertical": "drafting-marks",
