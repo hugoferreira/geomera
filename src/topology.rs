@@ -198,28 +198,39 @@ fn profiles(geometry: &Geometry) -> (Vec<Profile>, Vec<Diagnostic>) {
                     reversed: false,
                 }),
         )
+        .map(|edge| {
+            let vertices = ends(geometry, &edge).map(|point| geometry.profile_vertex(point));
+            (edge, vertices)
+        })
         .collect();
-    let canonical_ends =
-        |edge: &PathEdge| ends(geometry, edge).map(|point| geometry.profile_vertex(point));
-    let mut adjacency = vec![Vec::new(); geometry.points.len()];
-    for (index, edge) in edges.iter().enumerate() {
-        for vertex in canonical_ends(edge) {
+    let mut adjacency = if edges.is_empty() {
+        Vec::new()
+    } else {
+        vec![SmallVec::<[usize; 2]>::new(); geometry.points.len()]
+    };
+    for (index, (_, vertices)) in edges.iter().enumerate() {
+        for &vertex in vertices {
             adjacency[vertex].push(index);
         }
     }
     let mut seen = vec![false; edges.len()];
     let mut boundaries = Vec::new();
     let mut diagnostics = Vec::new();
-    for (index, edge) in edges.iter().enumerate() {
+    let mut component = Vec::new();
+    for (index, (edge, vertices)) in edges.iter().enumerate() {
         if seen[index] {
             continue;
         }
-        let mut component = vec![index];
+        component.clear();
+        component.push(index);
         seen[index] = true;
         let mut cursor = 0;
         let mut closed = true;
+        let mut curved = false;
         while let Some(&member) = component.get(cursor) {
-            for vertex in canonical_ends(&edges[member]) {
+            let (edge, vertices) = &edges[member];
+            curved |= !matches!(edge, PathEdge::Line { .. });
+            for &vertex in vertices {
                 closed &= adjacency[vertex].len() == 2;
                 for &neighbor in &adjacency[vertex] {
                     if !seen[neighbor] {
@@ -230,9 +241,6 @@ fn profiles(geometry: &Geometry) -> (Vec<Profile>, Vec<Diagnostic>) {
             }
             cursor += 1;
         }
-        let curved = component
-            .iter()
-            .any(|&index| matches!(edges[index], PathEdge::Arc { .. } | PathEdge::Curve { .. }));
         let (kind, name) = edge_name(geometry, edge);
         if !closed || component.len() < if curved { 2 } else { 3 } {
             diagnostics.push(diagnostic(
@@ -242,9 +250,11 @@ fn profiles(geometry: &Geometry) -> (Vec<Profile>, Vec<Diagnostic>) {
             ));
             continue;
         }
-        let [start, end] = canonical_ends(edge);
-        let mut points = vec![start];
-        let mut path = vec![directed(edge, false)];
+        let [start, end] = *vertices;
+        let mut points = Vec::with_capacity(component.len());
+        let mut path = Vec::with_capacity(component.len());
+        points.push(start);
+        path.push(directed(edge, false));
         let mut previous = index;
         let mut vertex = end;
         while vertex != start {
@@ -254,10 +264,10 @@ fn profiles(geometry: &Geometry) -> (Vec<Profile>, Vec<Diagnostic>) {
                 .copied()
                 .find(|&edge| edge != previous)
                 .expect("degree two");
-            let [a, b] = canonical_ends(&edges[next]);
-            let reversed = vertex != a;
-            path.push(directed(&edges[next], reversed));
-            vertex = if reversed { a } else { b };
+            let (edge, [a, b]) = &edges[next];
+            let reversed = vertex != *a;
+            path.push(directed(edge, reversed));
+            vertex = if reversed { *a } else { *b };
             previous = next;
         }
 
