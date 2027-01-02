@@ -33,14 +33,14 @@ def build_media(site, root):
 
 
 def editor_media(site, html):
-    marks = [("1", 27, 21), ("2", 65, 34), ("3", 78, 3.3), ("4", 13, 98)]
+    marks = [("1", 32.5, 17), ("2", 67.5, 30), ("3", 72.5, 2.7), ("4", 16, 98)]
     marker_html = "".join(f'<span style="left:{x}%;top:{y}%">{number}</span>' for number, x, y in marks)
     screenshot = f'''
 <figure class="editor-shot figure">
-  <div class="annotated-photo"><img src="{site.href("media/editor-preview.jpg")}" width="1600" height="1003"
+  <div class="annotated-photo"><img src="{site.href("media/editor-preview.jpg?v=0.3.0")}" width="2360" height="1480"
        alt="Geomera’s source pane on the left and a dimensioned, hatched slotted flange on the canvas on the right.">
        <div aria-hidden="true">{marker_html}</div></div>
-  <figcaption>Repository screenshot from the v0.1.0 era. The positions identify the source, preview, canvas controls, and status.</figcaption>
+  <figcaption>The slotted flange in Geomera v0.3.0 on macOS.</figcaption>
   <ol class="screen-key"><li>Source pane with the sketch and constraint rows.</li>
   <li>Preview with selectable geometry and a driving dimension.</li>
   <li>Toolbar for the grid, zoom, fit, clipboard, and save.</li>
@@ -63,8 +63,8 @@ def editor_media(site, html):
         else:
             html = html.replace(f"<p>{{{{clip {name}}}}}</p>", clip)
     spline = f'''<details class="editor-shot"><summary>See the full spline workspace</summary>
-      <figure class="figure"><img src="{site.href("media/editor-spline-preview.jpg")}" width="1600" height="1003"
+      <figure class="figure"><img src="{site.href("media/editor-spline-preview.jpg?v=0.3.0")}" width="2360" height="1480"
       loading="lazy" alt="The rational quarter-circle source and its hatched profile in the editor.">
-      <figcaption>Repository screenshot from the v0.1.0 era.</figcaption></figure></details>'''
+      <figcaption>The rational quarter circle in Geomera v0.3.0 on macOS.</figcaption></figure></details>'''
     return (html.replace("<p>{{editor-screenshot}}</p>", screenshot)
             .replace("<p>{{spline-screenshot}}</p>", spline))
