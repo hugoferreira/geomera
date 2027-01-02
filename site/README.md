@@ -62,7 +62,7 @@ or a release note in the repository is insufficient evidence of publication.
 
 From the repository root, install Python 3.11 or later, Node 22 or later,
 FFmpeg with the MJPEG and libx264 encoders, and Rust with the
-`wasm32-unknown-unknown` target. CI uses Rust 1.100.1. On a machine with
+`wasm32-unknown-unknown` target. CI uses Rust 1.101.0. On a machine with
 multiple Rust installations, ensure Cargo uses the same Rust toolchain as
 `rustup target add`.
 
