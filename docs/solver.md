@@ -95,7 +95,10 @@ Finite differences write one compact Jacobian block per constraint and
 accumulate it directly into contiguous normal equations. The solver
 reuses its probe, matrix, right-hand side, and candidate buffers across
 iterations and branch attempts. Small residual blocks store up to four
-rows inline. Larger constraints spill to a heap buffer.
+rows inline. Larger constraints spill to a heap buffer. During full solves,
+the constraint graph bounds pivot searches and row updates to the columns
+that can share nonzero entries. Independent components retain the same
+elimination order. Singular or nonfinite steps retry without those bounds.
 
 Release median solve times on the Apple Silicon development machine,
 with parsing and drawing measured separately.

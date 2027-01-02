@@ -809,6 +809,7 @@ struct SolverWorkspace {
     rhs: Vec<f64>,
     candidate: Vec<f64>,
     active: Option<ActiveColumns>,
+    column_ends: Vec<usize>,
 }
 
 struct ActiveColumns {
@@ -851,6 +852,39 @@ impl ActiveColumns {
     fn contains(&self, parameter: usize) -> bool {
         self.index[parameter] != usize::MAX
     }
+}
+
+fn elimination_column_ends(graph: &Graph<'_>, active: Option<&ActiveColumns>) -> Vec<usize> {
+    let count = active.map_or(graph.sketch.parameter_count(), |active| {
+        active.parameters.len()
+    });
+    let mut sets = ParentSets((0..count).collect());
+    let mut free = SmallVec::<[usize; 8]>::new();
+    for edge in &graph.edges {
+        if let Some(active) = active {
+            free.clear();
+            free.extend(
+                edge.parameters
+                    .iter()
+                    .map(|&index| active.index[index])
+                    .filter(|&index| index != usize::MAX),
+            );
+            sets.link(&free);
+        } else {
+            sets.link(&edge.parameters);
+        }
+    }
+    let mut ends = vec![0; count];
+    for column in 0..count {
+        ends[sets.root(column)] = column + 1;
+    }
+    // A pivot and any fill it introduces stay within the same component.
+    // Keep global column and row order, including for interleaved components.
+    let mut ends_by_column: Vec<_> = (0..count).map(|column| ends[sets.root(column)]).collect();
+    if ends_by_column.iter().all(|&end| end == count) {
+        ends_by_column.clear();
+    }
+    ends_by_column
 }
 
 fn violates_fixed_edge(graph: &Graph<'_>, edges: &[&Edge<'_>], values: &[f64]) -> bool {
@@ -924,7 +958,17 @@ impl SolverWorkspace {
                 break;
             }
             self.assemble(graph, &x, soft_weight, damping);
-            if !eliminate(&mut self.normal, &mut self.rhs) {
+            let solved = eliminate(&mut self.normal, &mut self.rhs, &self.column_ends);
+            if !self.column_ends.is_empty()
+                && (!solved || self.rhs.iter().any(|value| !value.is_finite()))
+            {
+                // In exceptional arithmetic, multiplying by a structural zero
+                // can still propagate a nonfinite value. Retry the original solve.
+                self.assemble(graph, &x, soft_weight, damping);
+                if !eliminate(&mut self.normal, &mut self.rhs, &[]) {
+                    break;
+                }
+            } else if !solved {
                 break;
             }
             if let Some(active) = &self.active {
@@ -1026,10 +1070,11 @@ impl SolverWorkspace {
     }
 }
 
-fn eliminate(matrix: &mut [f64], rhs: &mut [f64]) -> bool {
+fn eliminate(matrix: &mut [f64], rhs: &mut [f64], column_ends: &[usize]) -> bool {
     let size = rhs.len();
     for col in 0..size {
-        let pivot = (col..size)
+        let end = column_ends.get(col).copied().unwrap_or(size);
+        let pivot = (col..end)
             .max_by(|&a, &b| {
                 matrix[a * size + col]
                     .abs()
@@ -1042,18 +1087,18 @@ fn eliminate(matrix: &mut [f64], rhs: &mut [f64]) -> bool {
             rhs.swap(col, pivot);
         }
         let (head, tail) = matrix.split_at_mut((col + 1) * size);
-        let pivot_row = &head[col * size..][col..];
+        let pivot_row = &head[col * size + col..col * size + end];
         let diagonal = pivot_row[0];
         if diagonal.abs() < 1e-15 {
             return false;
         }
         let current = rhs[col];
-        for (row, target) in tail.chunks_exact_mut(size).zip(&mut rhs[col + 1..]) {
+        for (row, target) in tail.chunks_exact_mut(size).zip(&mut rhs[col + 1..end]) {
             if row[col] == 0.0 {
                 continue;
             }
             let factor = row[col] / diagonal;
-            for (value, pivot) in row[col..].iter_mut().zip(pivot_row) {
+            for (value, pivot) in row[col..end].iter_mut().zip(pivot_row) {
                 *value -= factor * pivot;
             }
             *target -= factor * current;
@@ -1545,6 +1590,7 @@ fn solve_continuous(
         workspace.active = Some(active);
         fixed
     };
+    workspace.column_ends = elimination_column_ends(&graph, workspace.active.as_ref());
     let attempts = if hint.is_some() { 1 } else { 8 };
     for attempt in 0..attempts {
         let mut initial = if let Some(hint) = hint {
@@ -1690,6 +1736,48 @@ fn solve_continuous(
         geometry: Some(geometry),
         alternatives,
     })
+}
+
+#[cfg(test)]
+mod elimination_tests {
+    use super::{ActiveColumns, Graph, eliminate, elimination_column_ends};
+    use crate::{parse, planar};
+
+    #[test]
+    fn elimination_components_use_the_columns_left_after_pins() {
+        let sketch = parse(
+            "sketch split
+    point A, B, C, D, E
+    constrain
+        A = (1, 2)
+        B = midpoint(A, D)
+        C = midpoint(A, E)",
+        )
+        .unwrap();
+        let vertices = planar::coincident_vertices(&sketch);
+        let graph = Graph::new(&sketch, &vertices);
+        assert!(elimination_column_ends(&graph, None).is_empty());
+        let count = sketch.parameter_count();
+        let active = ActiveColumns::without_pins(count, 0..count, [0].into_iter());
+        assert_eq!(
+            elimination_column_ends(&graph, Some(&active)),
+            [6, 6, 8, 8, 6, 6, 8, 8]
+        );
+    }
+
+    #[test]
+    fn elimination_keeps_global_pivot_order_for_interleaved_components() {
+        let matrix = [
+            1.0, 0.0, 2.0, 0.0, 0.0, 4.0, 0.0, 1.0, 2.0, 0.0, 6.0, 0.0, 0.0, 1.0, 0.0, 3.0,
+        ];
+        let rhs = [1.0, 2.0, 3.0, 4.0];
+        let (mut dense, mut expected) = (matrix, rhs);
+        let (mut sparse, mut actual) = (matrix, rhs);
+        assert!(eliminate(&mut dense, &mut expected, &[]));
+        assert!(eliminate(&mut sparse, &mut actual, &[3, 4, 3, 4]));
+        assert_eq!(dense.map(f64::to_bits), sparse.map(f64::to_bits));
+        assert_eq!(expected.map(f64::to_bits), actual.map(f64::to_bits));
+    }
 }
 
 #[cfg(test)]
