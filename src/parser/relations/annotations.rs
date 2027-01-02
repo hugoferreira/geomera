@@ -154,7 +154,7 @@ impl OperandReader<'_> {
             [Word(K::Length), path] => {
                 matches!(self.entities.get(path.text()), Some(Entity::Line(_)))
             }
-            [Word(K::Angle), direction] => self.supporting_line(direction.text()).is_ok(),
+            [Word(K::Angle), direction] => self.direction(direction.text()).is_ok(),
             _ => false,
         }
     }

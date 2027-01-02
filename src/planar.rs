@@ -50,6 +50,35 @@ pub(super) enum Locus {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", content = "index", rename_all = "snake_case")]
+pub(super) enum Direction {
+    XAxis,
+    YAxis,
+    Line(usize),
+}
+
+impl From<Direction> for Locus {
+    fn from(direction: Direction) -> Self {
+        match direction {
+            Direction::XAxis => Self::XAxis,
+            Direction::YAxis => Self::YAxis,
+            Direction::Line(index) => Self::Line(index),
+        }
+    }
+}
+
+impl Locus {
+    fn direction(self) -> Option<Direction> {
+        match self {
+            Self::XAxis => Some(Direction::XAxis),
+            Self::YAxis => Some(Direction::YAxis),
+            Self::Line(index) | Self::Segment(index) => Some(Direction::Line(index)),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", content = "operand", rename_all = "snake_case")]
 pub(super) enum ExtensionTarget {
     Point(PointRef),
@@ -66,7 +95,7 @@ pub(super) enum ExtensionGuide {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", content = "target", rename_all = "snake_case")]
 pub(super) enum Symmetry {
-    Mirror(Locus),
+    Mirror(Direction),
     Central(PointRef),
 }
 
@@ -105,8 +134,8 @@ pub(super) enum ConicSize {
 pub(super) enum Measure {
     Length(usize),
     Distance(PointRef, PointRef),
-    Offset(PointRef, Locus),
-    Projection(PointRef, PointRef, Locus),
+    Offset(PointRef, Direction),
+    Projection(PointRef, PointRef, Direction),
     Radius(usize),
     Diameter(usize),
     ArcLength(usize),
@@ -162,8 +191,8 @@ impl BoundDirection {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub(super) struct Angle {
-    pub from: Locus,
-    pub to: Locus,
+    pub from: Direction,
+    pub to: Direction,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -771,7 +800,7 @@ impl Planar {
                 ResidualValues::from_slice(&[point(*b).minus(a).unit().cross(point(*p).minus(a))])
             }
             Self::CollinearLines(a, b) => {
-                let (start, direction) = state.frame(Locus::Line(*a));
+                let (start, direction) = state.frame(Direction::Line(*a));
                 let (p, q) = state.endpoints(*b);
                 ResidualValues::from_slice(&[
                     direction.cross(p.minus(start)),
@@ -906,21 +935,14 @@ pub(super) trait Measurements {
     fn ellipse_axis(&self, index: usize, axis: EllipseAxis) -> f64;
     fn conic_size(&self, index: usize, size: ConicSize) -> f64;
 
-    fn frame(&self, locus: Locus) -> (Position, Position) {
+    fn frame(&self, direction: Direction) -> (Position, Position) {
         let origin = Position::new(0.0, 0.0);
-        match locus {
-            Locus::XAxis => (origin, Position::new(1.0, 0.0)),
-            Locus::YAxis => (origin, Position::new(0.0, 1.0)),
-            Locus::Line(line) | Locus::Segment(line) => {
+        match direction {
+            Direction::XAxis => (origin, Position::new(1.0, 0.0)),
+            Direction::YAxis => (origin, Position::new(0.0, 1.0)),
+            Direction::Line(line) => {
                 let (a, b) = self.endpoints(line);
                 (a, b.minus(a).unit())
-            }
-            Locus::Circle(_)
-            | Locus::Arc(_)
-            | Locus::SupportingArc(_)
-            | Locus::Curve(_)
-            | Locus::SupportingCurve(_) => {
-                unreachable!("a curved locus has no supporting line")
             }
         }
     }
@@ -932,12 +954,12 @@ pub(super) trait Measurements {
                 b.minus(a).norm()
             }
             Measure::Distance(a, b) => self.point(b).minus(self.point(a)).norm(),
-            Measure::Offset(point, locus) => {
-                let (a, dir) = self.frame(locus);
+            Measure::Offset(point, direction) => {
+                let (a, dir) = self.frame(direction);
                 dir.cross(self.point(point).minus(a))
             }
-            Measure::Projection(a, b, locus) => {
-                let (_, dir) = self.frame(locus);
+            Measure::Projection(a, b, direction) => {
+                let (_, dir) = self.frame(direction);
                 dir.dot(self.point(b).minus(self.point(a)))
             }
             Measure::Radius(index) => self.radius(index),
@@ -1061,8 +1083,8 @@ impl<R: ParameterValues> Evaluation<'_, R> {
     fn symmetry(&self, pairs: &[(PointRef, PointRef)], symmetry: Symmetry) -> ResidualValues {
         let reflect = |point: Position| match symmetry {
             Symmetry::Central(center) => self.point(center).scaled(2.0).minus(point),
-            Symmetry::Mirror(locus) => {
-                let (start, direction) = self.frame(locus);
+            Symmetry::Mirror(axis) => {
+                let (start, direction) = self.frame(axis);
                 let offset = point.minus(start);
                 start
                     .plus(direction.scaled(2.0 * offset.dot(direction)))
@@ -1118,7 +1140,7 @@ impl<R: ParameterValues> Evaluation<'_, R> {
                 let arc = self.arc(index);
                 directed_tangent(at.minus(arc.center), arc.sweep.signum())
             }
-            _ => self.frame(locus).1,
+            _ => self.frame(locus.direction().expect("straight locus")).1,
         }
     }
 
@@ -1225,8 +1247,8 @@ impl<R: ParameterValues> Evaluation<'_, R> {
         let Gap::Lines { first, second } = gap else {
             unreachable!()
         };
-        let (a, direction) = self.frame(Locus::Line(first));
-        let (b, other) = self.frame(Locus::Line(second));
+        let (a, direction) = self.frame(Direction::Line(first));
+        let (b, other) = self.frame(Direction::Line(second));
         (
             ResidualValues::from_slice(&[direction.cross(b.minus(a)), direction.cross(other)]),
             Contact::None,
@@ -1323,7 +1345,7 @@ impl<R: ParameterValues> Evaluation<'_, R> {
                 .with_bounds([along.min(0.0), (along - edge.norm()).max(0.0)]);
             }
             _ => {
-                let (start, direction) = self.frame(locus);
+                let (start, direction) = self.frame(locus.direction().expect("straight locus"));
                 ResidualValues::from_slice(&[direction.cross(point.minus(start))])
             }
         };

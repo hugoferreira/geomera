@@ -391,7 +391,7 @@ struct AssignmentPrecheck<'a, 's> {
 
 impl<'a, 's> AssignmentPrecheck<'a, 's> {
     fn new(graph: &'a Graph<'s>, groups: &[SnapGroup]) -> Self {
-        use planar::{BoundSubject, Locus, Measure};
+        use planar::{BoundSubject, Direction, Measure};
         let sketch = graph.sketch;
         let targets = driven::targets(sketch);
         let mut known: Vec<_> = targets.iter().map(Option::is_some).collect();
@@ -444,7 +444,7 @@ impl<'a, 's> AssignmentPrecheck<'a, 's> {
                         BoundSubject::Measure(Measure::Projection(
                             _,
                             _,
-                            Locus::XAxis | Locus::YAxis,
+                            Direction::XAxis | Direction::YAxis,
                         )),
                         _,
                         target,

@@ -2,7 +2,7 @@
 
 use crate::curve_geometry::CurveDefinition;
 use crate::dimensions::{AngularMeasure, DimensionMeasure};
-use crate::planar::{Axis, Locus, Measure, PointRef};
+use crate::planar::{Axis, Direction, Locus, Measure, PointRef};
 use crate::syntax::{self, Property, Symbol, Token};
 use crate::{DimensionDriver, DimensionId, Planar, Relation, Sketch};
 use std::{collections::HashMap, ops::Range};
@@ -581,6 +581,13 @@ fn point_entity(reference: PointRef) -> Option<SourceEntity> {
     }
 }
 
+fn direction_entity(direction: Direction) -> Option<SourceEntity> {
+    match direction {
+        Direction::XAxis | Direction::YAxis => None,
+        Direction::Line(index) => Some(SourceEntity::Line(index)),
+    }
+}
+
 fn locus_entity(direction: Locus) -> Option<SourceEntity> {
     match direction {
         Locus::XAxis | Locus::YAxis => None,
@@ -607,13 +614,19 @@ fn measured_entities(measure: DimensionMeasure) -> Vec<SourceEntity> {
             [Some(SourceEntity::Curve(index)), None, None]
         }
         Linear(Measure::Distance(a, b)) => [point_entity(a), point_entity(b), None],
-        Linear(Measure::Projection(a, b, direction)) => {
-            [point_entity(a), point_entity(b), locus_entity(direction)]
+        Linear(Measure::Projection(a, b, direction)) => [
+            point_entity(a),
+            point_entity(b),
+            direction_entity(direction),
+        ],
+        Linear(Measure::Offset(a, direction)) => {
+            [point_entity(a), direction_entity(direction), None]
         }
-        Linear(Measure::Offset(a, direction)) => [point_entity(a), locus_entity(direction), None],
-        Angular(AngularMeasure::Angle(angle)) => {
-            [locus_entity(angle.from), locus_entity(angle.to), None]
-        }
+        Angular(AngularMeasure::Angle(angle)) => [
+            direction_entity(angle.from),
+            direction_entity(angle.to),
+            None,
+        ],
         Angular(AngularMeasure::Contact(a, b, point)) => {
             [locus_entity(a), locus_entity(b), point_entity(point)]
         }

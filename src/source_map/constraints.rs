@@ -1,6 +1,9 @@
-use super::{SourceEntity as Entity, SourceSpan, locus_entity, measured_entities, point_entity};
+use super::{
+    SourceEntity as Entity, SourceSpan, direction_entity, locus_entity, measured_entities,
+    point_entity,
+};
 use crate::Relation;
-use crate::dimensions::{AngularMeasure, DimensionMeasure};
+use crate::dimensions::DimensionMeasure;
 use crate::planar::{
     Angle, AngleTarget, ExtensionGuide, ExtensionTarget, Gap, Measure, Planar, Pose, RoundCurve,
     Symmetry,
@@ -359,27 +362,23 @@ fn planar_operands(planar: &Planar, push: &mut impl FnMut(Option<Entity>)) -> Co
             }
         }
         P::Angle(..) | P::ContactAngle(..) | P::AngleBound(..) | P::ContactAngleBound(..) => {
-            let (angle, target) = match *planar {
-                P::Angle(angle, target) => (angle, Some(target)),
-                P::AngleBound(angle, _, _) => (angle, None),
+            let entities = |Angle { from, to }| [direction_entity(from), direction_entity(to)];
+            let (primary, target) = match *planar {
+                P::Angle(angle, target) => (entities(angle), Some(target)),
+                P::AngleBound(angle, _, _) => (entities(angle), None),
                 P::ContactAngle(from, to, point, target) => {
                     push(point_entity(point));
-                    (Angle { from, to }, Some(target))
+                    ([locus_entity(from), locus_entity(to)], Some(target))
                 }
                 P::ContactAngleBound(from, to, point, _, _) => {
                     push(point_entity(point));
-                    (Angle { from, to }, None)
+                    ([locus_entity(from), locus_entity(to)], None)
                 }
                 _ => unreachable!(),
             };
-            for direction in std::iter::once(angle).chain(match target {
-                Some(AngleTarget::Angle(angle)) => Some(angle),
-                _ => None,
-            }) {
-                measured_entities(DimensionMeasure::Angular(AngularMeasure::Angle(direction)))
-                    .into_iter()
-                    .map(Some)
-                    .for_each(&mut *push);
+            primary.into_iter().for_each(&mut *push);
+            if let Some(AngleTarget::Angle(angle)) = target {
+                entities(angle).into_iter().for_each(&mut *push);
             }
             Kind::Angle
         }
@@ -430,7 +429,7 @@ fn pose_operands(pose: &Pose, push: &mut impl FnMut(Option<Entity>)) {
 
 fn symmetry_entity(symmetry: Symmetry) -> Option<Entity> {
     match symmetry {
-        Symmetry::Mirror(locus) => locus_entity(locus),
+        Symmetry::Mirror(direction) => direction_entity(direction),
         Symmetry::Central(point) => point_entity(point),
     }
 }

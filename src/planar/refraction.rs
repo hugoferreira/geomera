@@ -1,6 +1,7 @@
 //! Snell's law for directed planar rays meeting a straight interface.
 use super::{
-    Evaluation, Locus, Measurements, ParameterValues, PointRef, Position, ResidualValues, Residuals,
+    Direction, Evaluation, Locus, Measurements, ParameterValues, PointRef, Position,
+    ResidualValues, Residuals,
 };
 use serde::Serialize;
 
@@ -16,6 +17,11 @@ pub(crate) enum RefractionInterface {
 }
 
 impl RefractionInterface {
+    fn direction(self) -> Direction {
+        let (Self::Segment(line) | Self::SupportingLine(line)) = self;
+        Direction::Line(line)
+    }
+
     fn locus(self) -> Locus {
         match self {
             Self::Segment(line) => Locus::Segment(line),
@@ -60,7 +66,7 @@ impl Refraction {
     fn sample(&self, state: &Evaluation<'_, impl ParameterValues>) -> Sample {
         let (incident_start, incident_end) = state.endpoints(self.incident);
         let (refracted_start, refracted_end) = state.endpoints(self.refracted);
-        let (interface_start, tangent) = state.frame(self.interface.locus());
+        let (interface_start, tangent) = state.frame(self.interface.direction());
         Sample {
             incident_start,
             incident_end,

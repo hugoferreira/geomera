@@ -5,8 +5,8 @@ use crate::arc_geometry::{
 };
 use crate::curve_geometry::{Ellipse, Hyperbola, Parabola};
 use crate::planar::{
-    Angle, AngleTarget, ConicSize, EllipseAxis, Locus, Measure, MeasureTarget, Measurements,
-    PointRef,
+    Angle, AngleTarget, ConicSize, Direction, EllipseAxis, Locus, Measure, MeasureTarget,
+    Measurements, PointRef,
 };
 use crate::{
     Bounds, CurveShape, Diagnostic, Geometry, Planar, Position, Relation, SourceEntity, diagnostic,
@@ -680,9 +680,9 @@ fn graphic(geometry: &Geometry, annotation: DimensionAnnotation) -> Option<Graph
             distance([a, b], placement)
         }
         Measure::Distance(a, b) => distance([resolve(a), resolve(b)], placement),
-        Measure::Offset(point, locus) => {
+        Measure::Offset(point, along) => {
             let point = resolve(point);
-            let (origin, direction) = geometry.frame(locus);
+            let (origin, direction) = geometry.frame(along);
             let normal = Position::new(-direction.y, direction.x);
             let value = point.minus(origin).dot(normal);
             let foot = point.minus(normal.scaled(value));
@@ -694,9 +694,9 @@ fn graphic(geometry: &Geometry, annotation: DimensionAnnotation) -> Option<Graph
                 projection: Some(normal),
             }
         }
-        Measure::Projection(a, b, locus) => {
+        Measure::Projection(a, b, along) => {
             let points = [resolve(a), resolve(b)];
-            let (_, direction) = geometry.frame(locus);
+            let (_, direction) = geometry.frame(along);
             let value = points[1].minus(points[0]).dot(direction);
             Graphic::Linear {
                 anchors: points,
@@ -891,15 +891,14 @@ fn angular(geometry: &Geometry, measure: AngularMeasure) -> Option<Graphic> {
             )
         }
         AngularMeasure::Angle(angle) => {
-            let direction = |locus| match locus {
-                Locus::XAxis => (Position::new(1.0, 0.0), None),
-                Locus::YAxis => (Position::new(0.0, 1.0), None),
-                Locus::Line(index) => {
+            let direction = |direction| match direction {
+                Direction::XAxis => (Position::new(1.0, 0.0), None),
+                Direction::YAxis => (Position::new(0.0, 1.0), None),
+                Direction::Line(index) => {
                     let line = &geometry.lines[index];
                     let segment = [point(line.start), point(line.end)];
                     (segment[1].minus(segment[0]).unit(), Some(segment))
                 }
-                _ => unreachable!("an angle resolves to line directions"),
             };
             let (a, first) = direction(angle.from);
             let (b, second) = direction(angle.to);

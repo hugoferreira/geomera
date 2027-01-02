@@ -11,8 +11,8 @@ use crate::syntax::{
 };
 use crate::{Diagnostic, Grid, GridShape, Planar, Position, Relation, Sketch, planar};
 use planar::{
-    Angle, AngleTarget, Axis, BoundDirection, BoundSubject, CircleBranch, Gap, Locus, Measure,
-    MeasureTarget, PointRef, Pose, RigidPose, RoundCurve, Side, Symmetry,
+    Angle, AngleTarget, Axis, BoundDirection, BoundSubject, CircleBranch, Direction, Gap, Locus,
+    Measure, MeasureTarget, PointRef, Pose, RigidPose, RoundCurve, Side, Symmetry,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -238,11 +238,11 @@ impl OperandReader<'_> {
         Err(self.error(format!("expected a point reference, got '{name}'")))
     }
 
-    fn supporting_line(&self, name: &str) -> Result<Locus, Diagnostic> {
+    fn direction(&self, name: &str) -> Result<Direction, Diagnostic> {
         Ok(match K::parse(name) {
-            Some(K::XAxis) => Locus::XAxis,
-            Some(K::YAxis) => Locus::YAxis,
-            _ => Locus::Line(self.segment(name)?),
+            Some(K::XAxis) => Direction::XAxis,
+            Some(K::YAxis) => Direction::YAxis,
+            _ => Direction::Line(self.segment(name)?),
         })
     }
 
@@ -260,7 +260,7 @@ impl OperandReader<'_> {
             Some(Entity::Circle(index)) => Ok(Locus::Circle(*index)),
             Some(Entity::Arc(index)) => Ok(Locus::Arc(*index)),
             Some(Entity::Curve(index)) => Ok(Locus::Curve(*index)),
-            _ => self.supporting_line(name),
+            _ => self.direction(name).map(Locus::from),
         }
     }
 
@@ -448,7 +448,7 @@ impl OperandReader<'_> {
             }
             return match (operation, operands.as_slice()) {
                 (K::Distance, [a, b]) => {
-                    if self.supporting_line(b.text()).is_ok() {
+                    if self.direction(b.text()).is_ok() {
                         return Err(self.error(format!(
                             "distance requires two point references; use 'offset({}, {})' for a signed offset",
                             a.text(), b.text()
@@ -458,7 +458,7 @@ impl OperandReader<'_> {
                 }
                 (K::Offset, [point, direction]) => Ok(Measure::Offset(
                     self.point_ref(point.text())?,
-                    self.supporting_line(direction.text())?,
+                    self.direction(direction.text())?,
                 )),
                 (K::Projection, [a, b, axis]) => self.point_span(a, b, Some(axis)),
                 _ => Err(self.error("expected a linear driving measurement")),
@@ -536,11 +536,7 @@ impl OperandReader<'_> {
     ) -> Result<Measure, Diagnostic> {
         let (a, b) = (self.point_ref(a.text())?, self.point_ref(b.text())?);
         match axis {
-            Some(axis) => Ok(Measure::Projection(
-                a,
-                b,
-                self.supporting_line(axis.text())?,
-            )),
+            Some(axis) => Ok(Measure::Projection(a, b, self.direction(axis.text())?)),
             None => Ok(Measure::Distance(a, b)),
         }
     }
@@ -620,8 +616,8 @@ impl OperandReader<'_> {
 
     fn angle(&self, from: Token<'_>, to: Token<'_>) -> Result<Angle, Diagnostic> {
         Ok(Angle {
-            from: self.supporting_line(from.text())?,
-            to: self.supporting_line(to.text())?,
+            from: self.direction(from.text())?,
+            to: self.direction(to.text())?,
         })
     }
 
@@ -1260,10 +1256,7 @@ impl OperandReader<'_> {
                 Planar::ArcBefore(first, second, self.arc(arc.text())?)
             }
             [Word(side @ (K::Left | K::Right)), point, Word(K::Of), line] => Planar::Bound(
-                BoundSubject::Measure(Measure::Offset(
-                    p(point)?,
-                    self.supporting_line(line.text())?,
-                )),
+                BoundSubject::Measure(Measure::Offset(p(point)?, self.direction(line.text())?)),
                 if *side == K::Left {
                     BoundDirection::AtLeast
                 } else {
@@ -1299,7 +1292,7 @@ impl OperandReader<'_> {
                 self.symmetric(
                     a.text(),
                     b.text(),
-                    Symmetry::Mirror(self.supporting_line(mirror.text())?),
+                    Symmetry::Mirror(self.direction(mirror.text())?),
                     !rest.is_empty(),
                 )?
             }
