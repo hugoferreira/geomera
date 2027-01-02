@@ -73,8 +73,9 @@ exercises the failure mode independently of the representative gallery.
 
 ## Interfaces and tooling
 
-- All three Rust test configurations passed with 587 default, 576
-  library-only, and 705 all-features tests. The existing timing probes
+- At the integrated revision, all three Rust test configurations passed
+  with 589 default, 578 library-only, and 707 all-features tests. The
+  existing timing probes
   remained ignored. Formatting, strict all-targets Clippy, and the editor
   compilation check passed.
 - Native editor tests exercised an actual drag edit across a mixed
