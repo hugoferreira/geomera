@@ -43,9 +43,13 @@ fn rational_incidence_uses_the_authored_knot_domain() {
 
 #[test]
 fn inserting_an_interior_knot_preserves_the_rational_circle() {
+    let declaration = RATIONAL
+        .lines()
+        .find(|line| line.starts_with("    spline Rim ="))
+        .expect("rational gallery sketch declares its rim");
     let source = RATIONAL.replace("point O, A, B, C, P", "point O, A, B, D, C, P")
-        .replace("controls A, B, C degree 2 weights 1, w, 1 knots 0, 0, 0, 1, 1, 1",
-            "controls A, B, D, C degree 2 weights 1, half_weight, half_weight, 1 knots 0, 0, 0, 0.5, 1, 1, 1")
+        .replace(declaration,
+            "    spline Rim = controls A, B, D, C degree 2 weights 1, half_weight, half_weight, 1 knots 0, 0, 0, 0.5, 1, 1, 1")
         .replace("    point O", "    param half_weight = (1+w)/2
     point O")
         .replace("B = (2, 2)", "B = (2, 0.8284271247461902)

@@ -517,6 +517,18 @@ impl Property {
         })
     }
 
+    pub(super) const fn allows_dimension_placement(self) -> bool {
+        matches!(
+            self,
+            Self::Length
+                | Self::Major
+                | Self::Minor
+                | Self::Focal
+                | Self::Transverse
+                | Self::Conjugate
+        )
+    }
+
     pub(super) fn circle_size(text: &str) -> Option<(&str, Self)> {
         Self::split(text).filter(|(_, property)| matches!(property, Self::Radius | Self::Diameter))
     }

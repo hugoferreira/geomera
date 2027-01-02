@@ -440,8 +440,10 @@ fn completion_offers_values_and_qualifiers_at_expression_boundaries() {
 ";
     let cases = [
         ("    grid pitch / ", "pitch", " triangular"),
+        ("    units m\n    grid 2e8 m ", "triangular", ""),
         ("    grid (pitch / 2) ", "triangular", ""),
         ("    param size = -", "pitch", ""),
+        ("    point intersection = ", "intersection", "(X, Y)"),
         ("    point M = ", "midpoint", "(A, B)"),
         ("    construction point M = midpoint(A, ", "B", ")"),
         ("    point Q = ((pitch / ", "pitch", "), 0)"),
@@ -474,6 +476,16 @@ fn completion_offers_values_and_qualifiers_at_expression_boundaries() {
             "    render\n        dimension Edge.length below (2 * ",
             "pitch",
             ")",
+        ),
+        (
+            "    constrain\n        Edge.length = distance(A, B) + ",
+            "pitch",
+            "",
+        ),
+        (
+            "    param distance = 5\n    constrain\n        Edge.length = 2 * distance + ",
+            "pitch",
+            "",
         ),
         (
             "    constrain\n        Edge.length = (pitch + 1) * ",
@@ -512,6 +524,7 @@ fn completion_offers_values_and_qualifiers_at_expression_boundaries() {
 fn highlighting_treats_contextual_words_as_names_inside_expressions() {
     use geomera::{SourceHighlight, source_highlights};
     for (row, expected) in [
+        ("    grid 2e8 m triangular", vec!["grid", "triangular"]),
         (
             "    grid triangular / 2 triangular",
             vec!["grid", "triangular"],
@@ -534,4 +547,69 @@ fn highlighting_treats_contextual_words_as_names_inside_expressions() {
             .collect();
         assert_eq!(keywords, expected, "{row}");
     }
+}
+
+#[test]
+fn an_oversized_spline_coefficient_list_reports_its_count() {
+    let source = format!(
+        "sketch knots\n    point A, B, C\n    spline S = controls A, B, C degree 2 weights 1, 1, 1 knots {}0",
+        "0, ".repeat(20_000)
+    );
+    let error = parse(&source).unwrap_err();
+    assert_eq!(error.line, Some(3));
+    assert!(error.message.contains("nondecreasing knots"));
+}
+
+#[test]
+fn circle_diameter_references_offer_automatic_placement_only() {
+    use geomera::{CompletionIndex, CompletionQuery, SourceCompletion};
+    let sketch = "sketch choices
+    param margin = 4
+    circle H
+    reference bore = H.diameter
+    render
+        dimension (bore) ";
+    let row = sketch.lines().count() - 1;
+    let line = sketch.lines().last().unwrap();
+    let index = CompletionIndex::from_source(sketch);
+    let Some(SourceCompletion::Constraint(completion)) = CompletionQuery::at(line, line.len())
+        .unwrap()
+        .complete(&index, row)
+    else {
+        panic!("missing dimension completion");
+    };
+    assert!(completion.items.is_empty());
+    assert!(parse(sketch).is_ok());
+}
+
+#[test]
+fn initialized_intersection_retains_both_branches_and_a_shared_source_row() {
+    let source = "sketch crossing
+    units cm
+    point A = (-size, 0)
+    point B = (size, 0)
+    construction line at = A --- B
+    point P = intersection(at, Ring)
+    circle Ring
+    constrain
+        Ring = (0, 0) radius size / 2
+        prefer P.x = size / 2
+        disabled P = origin
+    param size = 20 mm";
+    let (sketch, map) = parse_with_source_map(source).unwrap();
+    let report = solve(&sketch);
+    assert_eq!(report.status, SolveStatus::Solved);
+    assert_eq!(report.degrees_of_freedom, Some(0));
+    assert_eq!(report.alternatives.len(), 1);
+    let x = |branch| report.branch_geometry(branch).unwrap().points[2].position.x;
+    assert!((x(0) - 1.0).abs() < 1e-8);
+    assert!((x(1) + 1.0).abs() < 1e-8);
+    let crossing = map
+        .constraints()
+        .iter()
+        .filter(|row| row.statement.line == 5)
+        .collect::<Vec<_>>();
+    assert_eq!(crossing.len(), 1);
+    assert_eq!(crossing[0].kind, geomera::ConstraintKind::Incidence);
+    assert_eq!(crossing[0].entities.len(), 3);
 }

@@ -465,12 +465,9 @@ fn measure_target(
     } else {
         syntax::measurement_factor(args, |rest| {
             rest.is_empty()
-                || matches!(rest, [Word(op), ..] if MeasureContext::LinearTarget.accepts(*op))
-                || rest
-                    .first()
-                    .is_some_and(|token| Property::measured_size(token.text()).is_some())
-        })
-        .map_or(args, |(_, measure)| measure)
+                || matches!(rest, [Word(op), Punct(S::Open), ..] if MeasureContext::LinearTarget.accepts(*op))
+                || rest.first().is_some_and(|token| Property::measured_size(token.text()).is_some())
+        }).map_or(args, |(_, measure)| measure)
     };
     let context = if angles {
         MeasureContext::AngleTarget
@@ -480,7 +477,19 @@ fn measure_target(
     match args {
         [] if !angles || operator == S::Equal => Slot::Measurement(context),
         [Word(op), rest @ ..] if context.accepts(*op) && (!angles || operator == S::Equal) => {
-            measure_operands(*op, rest, &[], declarations, angles)
+            match measurement_arguments(*op, rest) {
+                MeasurementArguments::Complete(
+                    _,
+                    [
+                        Punct(S::Add | S::Subtract | S::Line | S::DashedLine),
+                        tail @ ..,
+                    ],
+                ) if !angles => scalar(tail),
+                MeasurementArguments::Incomplete(_) => {
+                    measure_operands(*op, rest, &[], declarations, angles)
+                }
+                _ => scalar(args),
+            }
         }
         _ => scalar(args),
     }
@@ -500,7 +509,7 @@ fn read_measurement(
         [] => Slot::Measurement(context),
         [Punct(S::Open)] if dimension => Slot::References,
         [Punct(S::Open), reference, Punct(S::Close), tail @ ..]
-            if dimension && declarations.references.contains(reference.text()) =>
+            if dimension && declarations.references.get(reference.text()) == Some(&true) =>
         {
             dimension_placement(tail)
         }
@@ -515,18 +524,13 @@ fn read_measurement(
         }
         [property, tail @ ..]
             if dimension
-                && matches!(
-                    Property::measured_size(property.text()),
-                    Some((
-                        _,
-                        Property::Length
-                            | Property::Major
-                            | Property::Minor
-                            | Property::Focal
-                            | Property::Transverse
-                            | Property::Conjugate
-                    ))
-                ) =>
+                && Property::measured_size(property.text()).is_some_and(|(name, property)| {
+                    property.allows_dimension_placement()
+                        && declarations
+                            .entities
+                            .get(name)
+                            .is_some_and(|entity| entity.has_graphical_measurement(property))
+                }) =>
         {
             dimension_placement(tail)
         }

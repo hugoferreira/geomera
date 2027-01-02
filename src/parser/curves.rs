@@ -367,11 +367,21 @@ pub(super) fn resolve(
                             ),
                         ));
                     }
-                    let (weights, rest) = coefficient_list(&reader, rest)?;
+                    let (weights, rest) = coefficient_list(
+                        &reader,
+                        rest,
+                        controls.len(),
+                        "a spline needs one positive weight per control",
+                    )?;
                     let [Word(K::Knots), rest @ ..] = rest else {
                         return Err(syntax(line, "expected 'knots' after the spline weights"));
                     };
-                    let (knots, trailing) = coefficient_list(&reader, rest)?;
+                    let (knots, trailing) = coefficient_list(
+                        &reader,
+                        rest,
+                        controls.len() + degree as usize + 1,
+                        "a spline needs controls + degree + 1 nondecreasing knots",
+                    )?;
                     if !trailing.is_empty() {
                         return Err(syntax(line, "expected comma-separated knot expressions"));
                     }
@@ -485,9 +495,14 @@ fn trim_points(
 fn coefficient_list<'a, 't>(
     reader: &OperandReader<'_>,
     mut tokens: &'t [Token<'a>],
+    maximum: usize,
+    count_error: &str,
 ) -> Result<(Vec<f64>, &'t [Token<'a>]), Diagnostic> {
     let mut values = Vec::new();
     loop {
+        if values.len() == maximum {
+            return Err(syntax(reader.line, count_error));
+        }
         let (value, rest) = reader.scalar_prefix(tokens, parameters::QuantityKind::Scalar)?;
         values.push(value);
         if let [Punct(S::Comma), following @ ..] = rest {

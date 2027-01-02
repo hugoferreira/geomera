@@ -135,9 +135,9 @@ fn hatch_rows_accept_forward_keyword_names_and_coalesce_equivalent_specs() {
 }
 
 #[rstest]
-#[case("hatch Base angle --30", "single sign")]
-#[case("hatch Base angle -+30", "single sign")]
-#[case("hatch Base spacing --2", "single sign")]
+#[case("hatch Base angle --", "expected a number or parameter")]
+#[case("hatch Base angle -+", "expected a number or parameter")]
+#[case("hatch Base spacing ---2", "positive")]
 #[case("hatch Base spacing -2", "positive")]
 #[case("hatch Base angle 1 angle 2", "duplicate hatch angle")]
 #[case("hatch Base 1", "optional hatch angle or spacing")]
@@ -147,6 +147,14 @@ fn invalid_hatch_rows_get_source_diagnostics(#[case] row: &str, #[case] message:
     let diagnostic = parse(&source).unwrap_err();
     assert_eq!(diagnostic.line, Some(source.lines().count()));
     assert!(diagnostic.message.contains(message), "{diagnostic}");
+}
+
+#[test]
+fn hatch_options_have_the_same_unary_signs_as_other_scalars() {
+    let literal = section_with_hatches(&["hatch Base angle -30 spacing 2"]);
+    let expression = section_with_hatches(&["hatch Base angle -+30 spacing --2"]);
+    let drawing = |source| geomera::render_svg(&solve_source(source).geometry.unwrap());
+    assert_eq!(drawing(&literal), drawing(&expression));
 }
 
 #[test]

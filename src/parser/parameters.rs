@@ -182,7 +182,7 @@ fn evaluate_expression<'tokens, 'source>(
     mut lookup: impl FnMut(&'source str) -> Result<Quantity, Diagnostic>,
     complete: bool,
 ) -> Result<(Quantity, &'tokens [Token<'source>]), Diagnostic> {
-    let (instructions, remaining) = read_expression(original, units, line)?;
+    let (instructions, remaining) = read_expression(original, line)?;
     if complete && let Some(token) = remaining.first() {
         return Err(syntax(
             line,
@@ -195,7 +195,21 @@ fn evaluate_expression<'tokens, 'source>(
     let mut values = SmallVec::<[Quantity; 8]>::new();
     for instruction in instructions {
         match instruction {
-            Instruction::Literal(value) => values.push(value),
+            Instruction::Literal(value, unit) => {
+                let value = checked(value, line)?;
+                let (kind, scale) = match unit {
+                    Some(LiteralUnit::Degrees) => (QuantityKind::Angle, 1.0),
+                    Some(LiteralUnit::Length(unit)) => (
+                        QuantityKind::Length,
+                        unit.millimetres() / units.millimetres(),
+                    ),
+                    None => (QuantityKind::Scalar, 1.0),
+                };
+                values.push(Quantity {
+                    value: checked(value * scale, line)?,
+                    kind,
+                });
+            }
             Instruction::Reference(name) => values.push(lookup(name)?),
             Instruction::Negate => values.last_mut().expect("unary operand").value *= -1.0,
             Instruction::Binary(operator) => {
@@ -209,74 +223,38 @@ fn evaluate_expression<'tokens, 'source>(
 }
 
 pub(crate) fn expression_tail<'t, 's>(tokens: &'t [Token<'s>]) -> Option<&'t [Token<'s>]> {
-    read_expression(tokens, Units::default(), 0)
-        .ok()
-        .map(|(_, rest)| rest)
+    read_expression(tokens, 0).ok().map(|(_, rest)| rest)
 }
 
 type Instructions<'source> = SmallVec<[Instruction<'source>; 8]>;
 
 fn read_expression<'t, 's>(
     original: &'t [Token<'s>],
-    units: Units,
     line: usize,
 ) -> Result<(Instructions<'s>, &'t [Token<'s>]), Diagnostic> {
-    // Connectors can only be subtraction and unary signs inside scalar arithmetic.
-    let normalized: SmallVec<[Token<'s>; 16]>;
-    let tokens = if original
-        .iter()
-        .any(|token| matches!(token, Punct(S::Line | S::DashedLine)))
-    {
-        normalized = original
-            .iter()
-            .flat_map(|token| match token {
-                Punct(S::Line) => &[Punct(S::Subtract); 2][..],
-                Punct(S::DashedLine) => &[Punct(S::Subtract); 3][..],
-                token => std::slice::from_ref(token),
-            })
-            .copied()
-            .collect();
-        &normalized
-    } else {
-        original
-    };
     let mut reader = Expression {
-        remaining: tokens,
-        units,
+        remaining: original,
         line,
         instructions: SmallVec::new(),
     };
     reader.sum(0)?;
-    let remaining = if tokens.len() == original.len() {
-        &original[original.len() - reader.remaining.len()..]
-    } else {
-        // A connector expands into signs. A successful expression cannot stop
-        // inside one, so translate the unconsumed length back to source tokens.
-        let mut length = reader.remaining.len();
-        let mut remaining = original.len();
-        while length > 0 {
-            remaining -= 1;
-            length -= match original[remaining] {
-                Punct(S::Line) => 2,
-                Punct(S::DashedLine) => 3,
-                _ => 1,
-            };
-        }
-        &original[remaining..]
-    };
-    Ok((reader.instructions, remaining))
+    Ok((reader.instructions, reader.remaining))
 }
 
 enum Instruction<'source> {
-    Literal(Quantity),
+    Literal(f64, Option<LiteralUnit>),
     Reference(&'source str),
     Negate,
     Binary(S),
 }
 
+enum LiteralUnit {
+    Degrees,
+    Length(Units),
+}
+
 struct Expression<'tokens, 'source> {
     remaining: &'tokens [Token<'source>],
-    units: Units,
     line: usize,
     instructions: Instructions<'source>,
 }
@@ -289,34 +267,42 @@ impl<'source> Expression<'_, 'source> {
     }
 
     fn sum(&mut self, depth: usize) -> Result<(), Diagnostic> {
-        self.product(depth)?;
-        while let Some(&Punct(operator @ (S::Add | S::Subtract))) = self.remaining.first() {
+        self.product(depth, false)?;
+        while let Some(&Punct(operator @ (S::Add | S::Subtract | S::Line | S::DashedLine))) =
+            self.remaining.first()
+        {
+            // In arithmetic a connector is subtraction followed by one or
+            // two unary minus signs. Read it only where arithmetic consumes it.
             self.take();
-            self.product(depth)?;
-            self.instructions.push(Instruction::Binary(operator));
+            self.product(depth, operator == S::Line)?;
+            let binary = if operator == S::Add {
+                S::Add
+            } else {
+                S::Subtract
+            };
+            self.instructions.push(Instruction::Binary(binary));
         }
         Ok(())
     }
 
-    fn product(&mut self, depth: usize) -> Result<(), Diagnostic> {
-        self.atom(depth)?;
+    fn product(&mut self, depth: usize, negate: bool) -> Result<(), Diagnostic> {
+        self.atom(depth, negate)?;
         while let Some(&Punct(operator @ (S::Multiply | S::Divide))) = self.remaining.first() {
             self.take();
-            self.atom(depth)?;
+            self.atom(depth, false)?;
             self.instructions.push(Instruction::Binary(operator));
         }
         Ok(())
     }
 
-    fn atom(&mut self, depth: usize) -> Result<(), Diagnostic> {
+    fn atom(&mut self, depth: usize, mut negate: bool) -> Result<(), Diagnostic> {
         if depth == MAX_EXPRESSION_DEPTH {
             return Err(syntax(self.line, "expression nesting exceeds 32"));
         }
-        let mut sign = 1.0;
-        while let Some(Punct(operator @ (S::Add | S::Subtract))) = self.remaining.first() {
-            if *operator == S::Subtract {
-                sign = -sign;
-            }
+        while let Some(Punct(operator @ (S::Add | S::Subtract | S::Line | S::DashedLine))) =
+            self.remaining.first()
+        {
+            negate ^= matches!(operator, S::Subtract | S::DashedLine);
             self.take();
         }
         match self.take() {
@@ -330,8 +316,8 @@ impl<'source> Expression<'_, 'source> {
                 self.instructions.push(Instruction::Reference(token.text()));
             }
             Some(token) if let Ok(value) = token.text().parse::<f64>() => {
-                let quantity = self.literal(checked(value, self.line)?)?;
-                self.instructions.push(Instruction::Literal(quantity));
+                let unit = self.literal_unit();
+                self.instructions.push(Instruction::Literal(value, unit));
             }
             _ => {
                 return Err(syntax(
@@ -340,32 +326,21 @@ impl<'source> Expression<'_, 'source> {
                 ));
             }
         }
-        if sign < 0.0 {
+        if negate {
             self.instructions.push(Instruction::Negate);
         }
         Ok(())
     }
 
-    fn literal(&mut self, value: f64) -> Result<Quantity, Diagnostic> {
-        let suffix = self.remaining.first().map(|token| token.text());
-        let (kind, scale) = if suffix == Some("deg") {
-            (QuantityKind::Angle, 1.0)
-        } else if let Some(unit) = suffix.and_then(Units::from_source) {
-            (
-                QuantityKind::Length,
-                unit.millimetres() / self.units.millimetres(),
-            )
+    fn literal_unit(&mut self) -> Option<LiteralUnit> {
+        let suffix = self.remaining.first()?.text();
+        let unit = if suffix == "deg" {
+            LiteralUnit::Degrees
         } else {
-            return Ok(Quantity {
-                value,
-                kind: QuantityKind::Scalar,
-            });
+            LiteralUnit::Length(Units::from_source(suffix)?)
         };
         self.take();
-        Ok(Quantity {
-            value: checked(value * scale, self.line)?,
-            kind,
-        })
+        Some(unit)
     }
 }
 

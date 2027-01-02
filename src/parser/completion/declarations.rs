@@ -195,9 +195,9 @@ impl DeclarationOperandSite<'_> {
             ),
             (K::Hatch, []) => return None,
             (K::Point, []) => (
-                keywords(&[K::Intersection, K::Extended]),
-                "point <name> = intersection(<path>, <path>)\npoint <name> = extended(<guide>, <target>)",
-                &[][..],
+                self.point_initializers(declarations),
+                "point <name> = <placement>\nintersection(<path>, <path>)\nextended(<guide>, <target>)",
+                &[1][..],
             ),
             (K::Spline, [Word(K::Controls), tail @ ..]) => {
                 spline_operands(tail, declarations, self.prefix)
@@ -213,6 +213,32 @@ impl DeclarationOperandSite<'_> {
             syntax,
             active_operands,
         })
+    }
+
+    fn point_initializers(&self, declarations: &Declarations<'_>) -> Vec<(String, Kind)> {
+        let mut items = keywords(&[K::Intersection, K::Extended]);
+        let placement = PointCompletionSite {
+            context: PointCompletionContext::Placement,
+            replace: self.replace.clone(),
+            prefix: self.prefix,
+            target: self.name,
+            first: None,
+            declaration: true,
+        };
+        if let Some(placement) = placement.resolve(declarations) {
+            items.extend(placement.items.into_iter().map(|(name, kind)| {
+                let kind = match kind {
+                    PointSuggestionKind::Midpoint => Kind::Keyword,
+                    PointSuggestionKind::Point => Kind::Point,
+                    PointSuggestionKind::Property => Kind::PointProperty,
+                    PointSuggestionKind::Arc => Kind::Arc,
+                    PointSuggestionKind::Origin => Kind::Origin,
+                    PointSuggestionKind::Coordinates => return ("(0, 0)".into(), Kind::FixedPose),
+                };
+                (name, kind)
+            }));
+        }
+        items
     }
 
     fn fixed_forms(&self, declarations: &Declarations<'_>) -> Suggestions {
@@ -590,7 +616,8 @@ mod tests {
     #[test]
     fn conics_and_splines_offer_operands_for_the_selected_declaration_form() {
         for (row, expected) in [
-            ("point Hit = ", &["intersection", "extended"][..]),
+            ("point Hit = int", &["intersection"][..]),
+            ("point Hit = ext", &["extended"]),
             ("ellipse New = ", &["A", "B", "C", "O", "P", "Q", "Bore"]),
             ("ellipse New = Bore ", &["from"]),
             ("ellipse New = Rim ", &[]),

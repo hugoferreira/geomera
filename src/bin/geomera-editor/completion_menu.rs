@@ -299,7 +299,7 @@ fn point_items(
         .into_iter()
         .filter_map(|(name, kind)| {
             let (item_kind, label) = match kind {
-                Kind::Midpoint | Kind::Construction => (ItemKind::Function, format!("{name}(…)")),
+                Kind::Midpoint => (ItemKind::Function, format!("{name}(…)")),
                 Kind::Point => (ItemKind::Variable, name.clone()),
                 Kind::Property => (ItemKind::Field, name.clone()),
                 Kind::Arc => (ItemKind::Type, name.clone()),
@@ -307,7 +307,7 @@ fn point_items(
                 Kind::Coordinates => (ItemKind::Snippet, name.clone()),
             };
             let mut insert = match (kind, context) {
-                (Kind::Midpoint | Kind::Construction, _) if !suffix.starts_with('(') => {
+                (Kind::Midpoint, _) if !suffix.starts_with('(') => {
                     format!("{name}(")
                 }
                 (Kind::Coordinates, _) => "(0, 0)".into(),
@@ -368,7 +368,10 @@ fn operand_items(
                 if kind == OperandSuggestionKind::Keyword
                     && (suffix.is_empty() || suffix.starts_with('#'))
                 {
-                    if matches!(item.label.as_str(), "intersection" | "extended") {
+                    if matches!(
+                        item.label.as_str(),
+                        "intersection" | "extended" | "midpoint"
+                    ) {
                         insertion.push('(');
                     } else {
                         insertion.push(' ');

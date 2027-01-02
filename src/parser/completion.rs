@@ -26,7 +26,6 @@ pub enum PointCompletionContext {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PointSuggestionKind {
     Midpoint,
-    Construction,
     Point,
     Property,
     Arc,
@@ -166,14 +165,14 @@ impl<'a> CompletionQuery<'a> {
     /// Resolve the query against the current source revision.
     pub fn complete(self, index: &CompletionIndex, row: usize) -> Option<SourceCompletion> {
         let declarations = index.declarations(row, self.line)?;
-        if let Some(completion) = self.point.and_then(|site| site.resolve(&declarations)) {
-            return Some(SourceCompletion::Point(completion));
-        }
         if let Some(completion) = self
             .declaration
             .and_then(|site| site.resolve(&declarations))
         {
             return Some(SourceCompletion::Declaration(completion));
+        }
+        if let Some(completion) = self.point.and_then(|site| site.resolve(&declarations)) {
+            return Some(SourceCompletion::Point(completion));
         }
         self.constraint
             .and_then(|site| site.resolve(&declarations))
@@ -344,7 +343,7 @@ impl ConstraintOperandSite<'_> {
             push(item, Kind::Keyword);
         }
         if matches!(slot, Slot::References) {
-            for reference in declarations.references {
+            for reference in declarations.references.keys() {
                 push(reference.as_ref().into(), Kind::PointProperty);
             }
         }
@@ -506,7 +505,9 @@ impl<'a> PointCompletionSite<'a> {
         }
         let mut items = Vec::new();
         let mut push = |text: Cow<'_, str>, kind| {
-            if text != target && matches_prefix(&text, prefix) {
+            if (kind != PointSuggestionKind::Point || text != target)
+                && matches_prefix(&text, prefix)
+            {
                 items.push((text.into_owned(), kind));
             }
         };
@@ -514,11 +515,6 @@ impl<'a> PointCompletionSite<'a> {
         if first.is_none_or(|point| is_point_reference(entities, point)) {
             if context == PointCompletionContext::Placement {
                 push(K::Midpoint.spelling().into(), Kind::Midpoint);
-                if declaration {
-                    for method in [K::Intersection, K::Extended] {
-                        push(method.spelling().into(), Kind::Construction);
-                    }
-                }
             }
             for (name, &entity) in entities {
                 let name = name.as_ref();

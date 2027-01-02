@@ -1,5 +1,5 @@
 use super::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 pub(super) type EntityNames = HashMap<Arc<str>, DeclarationKind>;
@@ -13,14 +13,14 @@ pub struct CompletionIndex {
     lines: Vec<IndexedLine>,
     entities: EntityNames,
     parameters: BTreeSet<Arc<str>>,
-    references: BTreeSet<Arc<str>>,
+    references: BTreeMap<Arc<str>, bool>,
     grid: bool,
 }
 
 pub(super) struct Declarations<'a> {
     pub(super) entities: &'a EntityNames,
     pub(super) parameters: &'a BTreeSet<Arc<str>>,
-    pub(super) references: &'a BTreeSet<Arc<str>>,
+    pub(super) references: &'a BTreeMap<Arc<str>, bool>,
     pub(super) grid: bool,
     pub(super) scope: Scope,
 }
@@ -61,8 +61,14 @@ enum Symbols {
     None,
     Grid,
     Parameter(Arc<str>),
-    Reference(Arc<str>, Option<(Arc<str>, Property)>),
+    Reference(Arc<str>, ReferenceSelector),
     Entities(DeclarationKind, Vec<Arc<str>>),
+}
+
+#[derive(PartialEq, Eq)]
+enum ReferenceSelector {
+    Call(K),
+    Property(Arc<str>, Property),
 }
 
 impl CompletionIndex {
@@ -162,14 +168,20 @@ impl CompletionIndex {
             }
         }
         for line in &self.lines {
-            if let Symbols::Reference(name, property) = &line.symbols
-                && property.as_ref().is_none_or(|(receiver, property)| {
-                    self.entities
-                        .get(receiver)
-                        .is_some_and(|entity| entity.has_graphical_measurement(*property))
-                })
-            {
-                self.references.insert(Arc::clone(name));
+            if let Symbols::Reference(name, selector) = &line.symbols {
+                let placement = match selector {
+                    ReferenceSelector::Call(operation) => *operation != K::Angle,
+                    ReferenceSelector::Property(receiver, property)
+                        if self
+                            .entities
+                            .get(receiver)
+                            .is_some_and(|entity| entity.has_graphical_measurement(*property)) =>
+                    {
+                        property.allows_dimension_placement()
+                    }
+                    ReferenceSelector::Property(..) => continue,
+                };
+                self.references.insert(Arc::clone(name), placement);
             }
         }
     }
@@ -280,14 +292,17 @@ fn symbols(line: &str) -> Symbols {
                 return Symbols::None;
             };
             match tokens.nth(1) {
-                Some(Word(K::Distance | K::Offset | K::Projection | K::Angle | K::Diameter))
-                    if tokens.next() == Some(Punct(S::Open)) =>
-                {
-                    Symbols::Reference(name.into(), None)
+                Some(Word(
+                    operation @ (K::Distance | K::Offset | K::Projection | K::Angle | K::Diameter),
+                )) if tokens.next() == Some(Punct(S::Open)) => {
+                    Symbols::Reference(name.into(), ReferenceSelector::Call(operation))
                 }
                 Some(token) => {
                     Property::split(token.text()).map_or(Symbols::None, |(receiver, property)| {
-                        Symbols::Reference(name.into(), Some((receiver.into(), property)))
+                        Symbols::Reference(
+                            name.into(),
+                            ReferenceSelector::Property(receiver.into(), property),
+                        )
                     })
                 }
                 None => Symbols::None,
