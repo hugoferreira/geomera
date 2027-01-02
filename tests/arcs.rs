@@ -242,9 +242,9 @@ fn arc_lengths_compare_with_lines_and_arcs_and_chords_use_endpoints() {
     Second.sweep = 180
     H.radius = First.radius
     Second.radius = H.radius
-    length First = 1.5707963267948966 * length Reference
-    length Second = length First + 6.283185307179586
-    distance First.start First.end = 5.656854249492381",
+    First.length = 1.5707963267948966 * Reference.length
+    Second.length = First.length + 6.283185307179586
+    distance(First.start, First.end) = 5.656854249492381",
     );
     close(geometry.arcs[0].sweep, FRAC_PI_2);
     close(geometry.arcs[1].sweep, -PI);
@@ -291,7 +291,7 @@ fn tangency_and_contact_angle_use_the_sweep_at_named_points() {
     H.radius = 3
     P = (0, 4)
     tangent Edge Cap right at P
-    angle Edge Cap at P = 180
+    angle(Edge, Cap, P) = 180
     tangent Cap H external at P
 ";
     assert!(solve_source(setup).status.is_feasible());
@@ -308,7 +308,7 @@ fn tangency_and_contact_angle_use_the_sweep_at_named_points() {
     P = Outer.start
     Inner.start = P
     tangent Outer Inner internal at P
-    angle Outer Inner at P = 0";
+    angle(Outer, Inner, P) = 0";
     assert!(solve_source(setup).status.is_feasible());
 }
 
@@ -326,18 +326,18 @@ fn arc_symmetry_concentricity_and_clearance_use_selected_branches() {
     Inner.radius = 2
     Inner.center = Lower.center
     symmetric Upper Lower about X
-    gap Baseline Upper right = 2
+    gap(Baseline, Upper, right) = 2
 ";
     let geometry = feasible(setup);
     close(geometry.arcs[1].sweep, -PI);
     close(geometry.circles[0].center.x, 0.0);
     close(geometry.circles[0].center.y, 0.0);
     assert!(
-        solve_source(&format!("{setup}    gap Baseline Lower right = 2"))
+        solve_source(&format!("{setup}    gap(Baseline, Lower, right) = 2"))
             .geometry
             .is_none()
     );
-    let supported = format!("{setup}    gap Baseline Lower.support right = 2");
+    let supported = format!("{setup}    gap(Baseline, Lower.support, right) = 2");
     assert!(solve_source(&supported).status.is_feasible());
     let incompatible = format!("{setup}    Lower.sweep = -180");
     assert!(!solve_source(&incompatible).status.is_feasible());
@@ -355,12 +355,12 @@ fn concentric_gap_requires_a_shared_ray_for_bounded_arcs() {
     Outer.sweep = -90
     Inner.sweep = -90
 ";
-    let blocked = format!("{setup}    gap Outer Inner internal = 2");
+    let blocked = format!("{setup}    gap(Outer, Inner, internal) = 2");
     assert!(solve_source(&blocked).geometry.is_none());
     for relation in [
-        "gap Outer.support Inner internal = 2",
-        "gap Outer Inner.support internal = 2",
-        "gap Outer.support Inner.support internal = 2",
+        "gap(Outer.support, Inner, internal) = 2",
+        "gap(Outer, Inner.support, internal) = 2",
+        "gap(Outer.support, Inner.support, internal) = 2",
     ] {
         assert!(
             solve_source(&format!("{setup}    {relation}"))
@@ -379,17 +379,17 @@ fn supporting_is_an_ordinary_name_and_old_qualifiers_are_rejected() {
   line right = A -- B
   arc Cap = C -- D around O
   constrain
-    gap supporting Cap right = 3";
+    gap(supporting, Cap, right) = 3";
     for relation in [
-        "gap supporting Cap right = 3",
+        "gap(supporting, Cap, right) = 3",
         "on C supporting right",
         "tangent supporting right Cap",
     ] {
-        assert!(parse(&source.replace("gap supporting Cap right = 3", relation)).is_err());
+        assert!(parse(&source.replace("gap(supporting, Cap, right) = 3", relation)).is_err());
     }
     let with_name = source.replace("  arc Cap", "  line supporting = A -- B\n  arc Cap");
     assert!(parse(&with_name).is_ok());
-    let explicit = source.replace("supporting Cap right", "Cap.support right");
+    let explicit = source.replace("supporting, Cap, right", "right, Cap.support, right");
     assert!(parse(&explicit).is_ok());
 }
 
@@ -429,7 +429,7 @@ fn bounded_gap_qualifier_does_not_reserve_the_name_supporting() {
     supporting = (0, 0) -- (7, 0)
     H.center = (0, -5)
     H.radius = 2
-    gap supporting H right = 3",
+    gap(supporting, H, right) = 3",
     );
     close(geometry.circles[0].radius, 2.0);
 }

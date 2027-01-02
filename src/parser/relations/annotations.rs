@@ -1,6 +1,7 @@
 //! Resolve drafting annotations and reference measurements.
 use super::{
-    AngleTarget, Diagnostic, Entity, Measure, OperandReader, Planar, QuantityKind, Relation,
+    AngleTarget, Diagnostic, Entity, Measure, MeasurementCall, OperandReader, Planar, QuantityKind,
+    Relation,
 };
 use crate::dimensions::{
     AngularMeasure, DimensionAnnotation, DimensionExpression, DimensionFormat, DimensionMeasure,
@@ -104,23 +105,29 @@ impl OperandReader<'_> {
         tokens: &[Token<'_>],
     ) -> Result<ReferenceMeasure, Diagnostic> {
         use ReferenceMeasure as R;
-        if let Some(diameter) = self.diameter_span(tokens) {
-            return Ok(R::DiameterSpan(diameter?));
-        }
         Ok(match tokens {
-            [Word(operation @ (K::Area | K::Perimeter)), selector] => {
+            [Word(K::Area | K::Perimeter), ..] => {
+                let MeasurementCall {
+                    operation,
+                    operands,
+                    tail,
+                } = self.call(tokens)?;
+                let ([selector], []) = (operands.as_slice(), tail) else {
+                    return Err(self.error("unexpected text after profile measurement"));
+                };
                 let name = selector.text();
                 let boundary = self.boundary_selector(name).ok_or_else(|| {
                     self.error(format!(
-                        "expected a line, arc or circle on a profile's outer boundary, got '{name}'"
+                        "expected a path on a profile's outer boundary, got '{name}'"
                     ))
                 })?;
-                if *operation == K::Area {
+                if operation == K::Area {
                     R::Area(boundary)
                 } else {
                     R::Perimeter(boundary)
                 }
             }
+            [Word(K::Diameter), ..] => R::DiameterSpan(self.diameter_span(tokens)?),
             [Word(K::Angle), ..] => {
                 R::Dimension(DimensionMeasure::Angular(self.angular_measure(tokens)?))
             }
@@ -131,13 +138,24 @@ impl OperandReader<'_> {
         })
     }
 
-    fn diameter_span(&self, tokens: &[Token<'_>]) -> Option<Result<Measure, Diagnostic>> {
+    fn diameter_span(&self, tokens: &[Token<'_>]) -> Result<Measure, Diagnostic> {
+        let MeasurementCall { operands, tail, .. } = self.call(tokens)?;
+        match (operands.as_slice(), tail) {
+            ([a, b], []) => self.point_span(a, b, None),
+            ([a, b, axis], []) => self.point_span(a, b, Some(axis)),
+            _ => Err(self.error("unexpected text after diameter span")),
+        }
+    }
+
+    pub(in crate::parser) fn legacy_unary_dimension(&self, tokens: &[Token<'_>]) -> bool {
+        // These retired spellings could have taken precedence over named
+        // references. Use the old lookup only to choose a migration hint.
         match tokens {
-            [Word(K::Diameter), a, b] => Some(self.point_span(a, b, None)),
-            [Word(K::Diameter), a, b, Word(K::Along), axis] => {
-                Some(self.point_span(a, b, Some(axis)))
+            [Word(K::Length), path] => {
+                matches!(self.entities.get(path.text()), Some(Entity::Line(_)))
             }
-            _ => None,
+            [Word(K::Angle), direction] => self.supporting_line(direction.text()).is_ok(),
+            _ => false,
         }
     }
 
@@ -204,67 +222,56 @@ impl OperandReader<'_> {
         &self,
         tokens: &[Token<'_>],
     ) -> Result<DimensionAnnotation, Diagnostic> {
-        let angular = match tokens {
-            [Word(K::Angle), ..] => Some(self.angular_measure(tokens)?),
-            [token, suffix @ ..]
-                if let Some((name, Property::Sweep)) = Property::split(token.text()) =>
+        let (operand, suffix) = match tokens {
+            [Word(K::Length), path, ..] => {
+                return Err(self.error(format!(
+                    "use 'dimension {}.length' for path length",
+                    path.text()
+                )));
+            }
+            [Word(op), ..] if op.measurement_signature().is_some() => {
+                let call = self.call(tokens)?;
+                tokens.split_at(tokens.len() - call.tail.len())
+            }
+            [token, ..]
+                if Property::measured_size(token.text()).is_some()
+                    || matches!(Property::split(token.text()), Some((_, Property::Sweep))) =>
             {
-                if !suffix.is_empty() {
-                    return Err(self.error("arc sweep annotations use automatic placement"));
-                }
-                let measure = self.sweep_measure(name)?;
-                if matches!(measure, AngularMeasure::CurveSweep(_)) {
-                    return Err(self.error("an elliptical sweep is a parameter angle; use a named reference measurement"));
-                }
-                Some(measure)
+                tokens.split_at(1)
             }
-            _ => None,
-        };
-        if let Some(angular) = angular {
-            return Ok(DimensionAnnotation {
-                measure: DimensionMeasure::Angular(angular),
-                placement: DimensionPlacement::AUTO,
-                format: DimensionFormat::Default,
-                source_line: self.line,
-                named_reference: false,
-                driver: None,
-                expression: None,
-            });
-        }
-        let arity = match tokens {
-            [Word(K::Length), _, ..] => 2,
-            [Word(K::Offset), _, Word(K::From), _, ..] => 4,
-            [
-                Word(K::Distance | K::Diameter | K::Projection),
-                _,
-                _,
-                Word(K::Along),
-                _,
-                ..,
-            ] => 5,
-            [
-                Word(K::Distance | K::Diameter | K::Projection),
-                _,
-                _,
-                Word(K::Along),
-            ] => {
-                return Err(self.error("expected a line or axis after 'along'"));
-            }
-            [Word(K::Distance | K::Diameter), _, _, ..] => 3,
-            [Word(K::Diameter), ..] => {
-                return Err(self.error("expected two opposite point references after 'diameter'"));
-            }
-            [token, ..] if Property::measured_size(token.text()).is_some() => 1,
             _ => {
                 return Err(
-                    self.error("expected a length, distance, radius, diameter, angle or arc sweep")
+                    self.error("expected a measurement or a named reference in 'dimension (NAME)'")
                 );
             }
         };
-        let (operand, suffix) = tokens.split_at(arity);
-        let (measure, format) = match self.diameter_span(operand) {
-            Some(diameter) => (diameter?, DimensionFormat::DiameterSpan),
-            None => (self.measure(operand)?, DimensionFormat::Default),
+        let (measure, format) = match self.reference_measure(operand)? {
+            ReferenceMeasure::Dimension(DimensionMeasure::Angular(angular)) => {
+                if matches!(angular, AngularMeasure::CurveSweep(_)) {
+                    return Err(self.error("an elliptical sweep is a parameter angle without graphical dimension notation"));
+                }
+                if !suffix.is_empty() {
+                    return Err(self.error("angular annotations use automatic placement"));
+                }
+                return Ok(DimensionAnnotation {
+                    measure: DimensionMeasure::Angular(angular),
+                    placement: DimensionPlacement::AUTO,
+                    format: DimensionFormat::Default,
+                    source_line: self.line,
+                    named_reference: false,
+                    driver: None,
+                    expression: None,
+                });
+            }
+            ReferenceMeasure::Dimension(DimensionMeasure::Linear(measure)) => {
+                (measure, DimensionFormat::Default)
+            }
+            ReferenceMeasure::DiameterSpan(measure) => (measure, DimensionFormat::DiameterSpan),
+            ReferenceMeasure::Area(_) | ReferenceMeasure::Perimeter(_) => {
+                return Err(
+                    self.error("profile reference values do not have graphical dimension notation")
+                );
+            }
         };
         let (side, offset_tokens) = match suffix {
             [] => (DimensionSide::Auto, &[][..]),

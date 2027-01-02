@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed.
+Accepted.
 
 ## Context
 
@@ -18,7 +18,8 @@ comma-separated calls for paired and qualified measurements and for
 profile measurements. A directed angle always names both directions.
 A contact angle supplies the contact point as its third argument.
 Keep properties and calls spelled the same in any context that supports
-the measurement. The typed sketch, evaluation phases and exported
+the measurement. Wrap a named reference in parentheses in a dimension
+row to distinguish it from an inline measurement. The typed sketch, evaluation phases and exported
 formats retain their existing meaning.
 
 The parser accepts canonical spellings and diagnoses retired forms.
@@ -37,6 +38,8 @@ alternatives and complete sketches.
 
 ## Verification
 
-Check measured relations and targets, named references, graphical
-dimensions, source spans, and completion. Compare solved branches and
-SVG, DXF and CAD sketch JSON exports across the example migration.
+Parser, completion and source-span tests cover the changed syntax.
+Solve reports matched for all 32 examples, and SVG, DXF and CAD sketch
+JSON matched on all 36 sampled branches. The native editor verified
+canvas-driven dimension edits, angular annotations and a named reference
+dimension. See the [verification results](../language-design/alternatives.md#verification).

@@ -21,12 +21,12 @@ const COUPLED: &str = "sketch coupled_curves
     line Chord = K -- J
     hyperbola Section = H axes HX HY from G to I
     line Cap = I -- G
-    reference nose_area = area Nose
+    reference nose_area = area(Nose)
     constrain
         O = (-8, 0)
         B = (-8, 2)
         horizontal Base
-        distance O A along X >= 1
+        projection(O, A, X) >= 1
         Guide.major = 4
         Rim.sweep = -90
         S = origin

@@ -4,11 +4,11 @@ const EXAMPLE: &str = include_str!("../examples/reference-measurements.geom");
 
 #[test]
 fn named_measurements_are_read_only_and_branch_local() {
-    let source = EXAMPLE.replace("B = (30, 0)", "B = (30, 0)\n        length Base = 30");
+    let source = EXAMPLE.replace("B = (30, 0)", "B = (30, 0)\n        Base.length = 30");
     let (sketch, map) = parse_with_source_map(&source).unwrap();
     let line = source
         .lines()
-        .position(|row| row.contains("dimension span"))
+        .position(|row| row.contains("dimension (span)"))
         .unwrap()
         + 1;
     let report = solve(&sketch);
@@ -37,13 +37,13 @@ fn named_measurements_are_read_only_and_branch_local() {
     let branched = solve(
         &parse(
             "sketch signed_span
-    reference signed = distance A B along X
+    reference signed = projection(A, B, X)
     point A, B
     line Rail = A -- B
     constrain
         A = origin
         horizontal Rail
-        length Rail = 10",
+        Rail.length = 10",
         )
         .unwrap(),
     );
@@ -63,8 +63,8 @@ fn reference_edits_refresh_both_cached_geometry_and_new_solves() {
     let mut preview = PreviewSolver::default();
     let first = preview.solve(parse(EXAMPLE).unwrap());
     let updated = EXAMPLE.replace(
-        "reference span = length Base",
-        "reference span = length Right",
+        "reference span = Base.length",
+        "reference span = Right.length",
     );
     let second = preview.solve(parse(&updated).unwrap());
     assert_eq!(second.degrees_of_freedom, first.degrees_of_freedom);
@@ -104,12 +104,12 @@ fn an_open_boundary_reports_no_profile_measurement() {
 fn a_contextual_reference_name_does_not_shadow_explicit_dimensions() {
     let source = EXAMPLE
         .replace(
-            "reference span = length Base",
+            "reference span = Base.length",
             "reference length = Bore.radius",
         )
         .replace(
-            "dimension span below",
-            "dimension length Base below\n        dimension length",
+            "dimension (span) below",
+            "dimension Base.length below\n        dimension (length)",
         );
     let report = solve(&parse(&source).unwrap());
     let geometry = report.geometry.unwrap();

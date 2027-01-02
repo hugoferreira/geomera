@@ -13,12 +13,14 @@ pub struct CompletionIndex {
     lines: Vec<IndexedLine>,
     entities: EntityNames,
     parameters: BTreeSet<Arc<str>>,
+    references: BTreeSet<Arc<str>>,
     grid: bool,
 }
 
 pub(super) struct Declarations<'a> {
     pub(super) entities: &'a EntityNames,
     pub(super) parameters: &'a BTreeSet<Arc<str>>,
+    pub(super) references: &'a BTreeSet<Arc<str>>,
     pub(super) grid: bool,
     pub(super) scope: Scope,
 }
@@ -31,7 +33,13 @@ enum State {
     Sketch {
         body_indent: Option<usize>,
         constraints: Option<ConstraintBlock>,
+        render: Option<RenderBlock>,
     },
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+struct RenderBlock {
+    indent: Option<usize>,
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +61,7 @@ enum Symbols {
     None,
     Grid,
     Parameter(Arc<str>),
+    Reference(Arc<str>, Option<(Arc<str>, Property)>),
     Entities(DeclarationKind, Vec<Arc<str>>),
 }
 
@@ -126,6 +135,7 @@ impl CompletionIndex {
         Some(Declarations {
             entities: &self.entities,
             parameters: &self.parameters,
+            references: &self.references,
             grid: self.grid,
             scope: self.incoming(row).read(line, true).1?,
         })
@@ -134,6 +144,7 @@ impl CompletionIndex {
     fn rebuild_symbols(&mut self) {
         self.entities.clear();
         self.parameters.clear();
+        self.references.clear();
         self.grid = false;
         for line in &self.lines {
             match &line.symbols {
@@ -142,11 +153,23 @@ impl CompletionIndex {
                 Symbols::Parameter(name) => {
                     self.parameters.insert(name.clone());
                 }
+                Symbols::Reference(..) => {}
                 Symbols::Entities(kind, names) => {
                     for name in names {
                         self.entities.entry(Arc::clone(name)).or_insert(*kind);
                     }
                 }
+            }
+        }
+        for line in &self.lines {
+            if let Symbols::Reference(name, property) = &line.symbols
+                && property.as_ref().is_none_or(|(receiver, property)| {
+                    self.entities
+                        .get(receiver)
+                        .is_some_and(|entity| entity.has_graphical_measurement(*property))
+                })
+            {
+                self.references.insert(Arc::clone(name));
             }
         }
     }
@@ -164,6 +187,7 @@ impl State {
         let Self::Sketch {
             body_indent,
             constraints,
+            render,
         } = self
         else {
             let next = if self == Self::Header
@@ -173,6 +197,7 @@ impl State {
                 Self::Sketch {
                     body_indent: None,
                     constraints: None,
+                    render: None,
                 }
             } else {
                 Self::Invalid
@@ -180,12 +205,18 @@ impl State {
             return (next, None);
         };
         let body_indent = body_indent.unwrap_or(indent);
-        let (constraints, scope) = match indent.cmp(&body_indent) {
-            std::cmp::Ordering::Less => (None, None),
+        let (constraints, render, scope) = match indent.cmp(&body_indent) {
+            std::cmp::Ordering::Less => (None, None, None),
             std::cmp::Ordering::Equal => (
                 (content == K::Constrain.spelling()).then(ConstraintBlock::default),
+                (content == K::Render.spelling()).then(RenderBlock::default),
                 Some(Scope::Sketch),
             ),
+            std::cmp::Ordering::Greater if let Some(mut block) = render => {
+                let scope =
+                    (indent == *block.indent.get_or_insert(indent)).then_some(Scope::Render);
+                (None, Some(block), scope)
+            }
             std::cmp::Ordering::Greater => {
                 let Some(mut block) = constraints else {
                     return (self, None);
@@ -209,13 +240,14 @@ impl State {
                 } else {
                     None
                 };
-                (Some(block), scope)
+                (Some(block), None, scope)
             }
         };
         (
             Self::Sketch {
                 body_indent: Some(body_indent),
                 constraints,
+                render,
             },
             scope,
         )
@@ -239,6 +271,28 @@ fn symbols(line: &str) -> Symbols {
             .map(Token::text)
             .filter(|name| identifier(name))
             .map_or(Symbols::None, |name| Symbols::Parameter(name.into())),
+        K::Reference => {
+            let Some(name) = tokens
+                .next()
+                .map(Token::text)
+                .filter(|name| identifier(name))
+            else {
+                return Symbols::None;
+            };
+            match tokens.nth(1) {
+                Some(Word(K::Distance | K::Offset | K::Projection | K::Angle | K::Diameter))
+                    if tokens.next() == Some(Punct(S::Open)) =>
+                {
+                    Symbols::Reference(name.into(), None)
+                }
+                Some(token) => {
+                    Property::split(token.text()).map_or(Symbols::None, |(receiver, property)| {
+                        Symbols::Reference(name.into(), Some((receiver.into(), property)))
+                    })
+                }
+                None => Symbols::None,
+            }
+        }
         _ if SourceDeclarationKind::declared_by(declaration).is_some() => {
             let first = tokens.nth(2);
             let second = tokens.next();

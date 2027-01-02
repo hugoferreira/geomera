@@ -9,7 +9,7 @@ fn lattice_length_keeps_both_signed_branches() {
     constrain
         A = origin
         horizontal AB
-        length AB = 10
+        AB.length = 10
         snap B, AB.end
     grid 5";
     let (sketch, source_map) = parse_with_source_map(source).unwrap();
@@ -45,7 +45,7 @@ fn search_can_choose_a_non_nearest_site_to_satisfy_length() {
     line Arm = A -- B
     constrain
         A = origin
-        length Arm = 5
+        Arm.length = 5
         prefer B = (3, 4)
         snap B";
     let sketch = parse(source).unwrap();
@@ -157,7 +157,7 @@ fn a_failed_grid_search_publishes_no_off_grid_geometry() {
     constrain
         A = origin
         horizontal AB
-        length AB = 7
+        AB.length = 7
         snap B";
     let report = solve(&parse(source).unwrap());
     assert_eq!(report.status, SolveStatus::Unresolved);

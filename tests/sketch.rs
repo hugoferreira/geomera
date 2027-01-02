@@ -38,7 +38,7 @@ fn solves_all_sampled_bracket_branches_with_a_hole() {
 
 #[test]
 fn distinguishes_direct_conflicts_from_a_failed_numeric_search() {
-    let conflict = BRACKET.replace("length AB = 80", "length AB = 80\n        length AB >= 81");
+    let conflict = BRACKET.replace("AB.length = 80", "AB.length = 80\n        AB.length >= 81");
     let report = solve_source(&conflict);
     assert_eq!(report.status, SolveStatus::Inconsistent);
     assert!(report.geometry.is_none());
@@ -59,7 +59,7 @@ fn distinguishes_direct_conflicts_from_a_failed_numeric_search() {
 
 #[test]
 fn preferences_preserve_hard_constraints_and_do_not_remove_freedom() {
-    let source = "sketch beam\n    point A, B\n    line AB=A--B\n    constrain\n        A=origin\n        horizontal AB\n        length AB>=8\n        prefer B=(2,0)\n";
+    let source = "sketch beam\n    point A, B\n    line AB=A--B\n    constrain\n        A=origin\n        horizontal AB\n        AB.length>=8\n        prefer B=(2,0)\n";
     let report = solve_source(source);
     assert_eq!(report.status, SolveStatus::Underdetermined);
     assert_eq!(report.degrees_of_freedom, Some(1));
@@ -134,7 +134,7 @@ fn reports_redundant_constraints_and_source_locations() {
 
 #[test]
 fn same_direction_contact_is_locally_dependent_under_the_arc_default() {
-    let selector = "        angle ArcGuide KeptArc at ArcStart = 0\n";
+    let selector = "        angle(ArcGuide, KeptArc, ArcStart) = 0\n";
     let source = include_str!("../examples/trim-with-guides.geom")
         .replace(
             "arc KeptArc = ArcGuide from ArcStart to ArcCut",

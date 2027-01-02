@@ -3,7 +3,7 @@ sketch drag_arc_center
     arc Cap = L -- R around B
     line Right = R -- C
     line Left = C -- L
-    reference material = area Cap
+    reference material = area(Cap)
     constrain
         L = (-2, 0)
         R = (2, 0)

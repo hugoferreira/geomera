@@ -1088,7 +1088,7 @@ sketch reference_measurements
         D = (0, 16)
         Bore = (15, 8) radius 4
     render
-        dimension span below
+        dimension (span) below
         hatch Base spacing 2
 ```
 

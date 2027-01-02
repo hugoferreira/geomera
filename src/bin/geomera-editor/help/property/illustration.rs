@@ -27,6 +27,7 @@ pub(in crate::help) enum Illustration {
     PathStart,
     PathEnd,
     Center,
+    Length,
     Radius,
     Diameter,
     Sweep,
@@ -54,7 +55,8 @@ impl Illustration {
             | Self::Focus2
             | Self::Focus
             | Self::Vertex => "Point reference",
-            Self::Radius
+            Self::Length
+            | Self::Radius
             | Self::Diameter
             | Self::Major
             | Self::Minor
@@ -76,6 +78,7 @@ impl Illustration {
             | Self::Focus2
             | Self::Focus
             | Self::Vertex => Icon::PointProperty,
+            Self::Length => Icon::Constraint(ConstraintKind::Length),
             Self::Radius => Icon::Constraint(ConstraintKind::Radius),
             Self::Diameter => Icon::Constraint(ConstraintKind::Diameter),
             Self::Sweep => Icon::Constraint(ConstraintKind::Sweep),
@@ -98,6 +101,11 @@ impl Illustration {
         match self {
             Self::PathStart => endpoint(&sketch, suffix, Endpoint::Start),
             Self::PathEnd => endpoint(&sketch, suffix, Endpoint::End),
+            Self::Length => {
+                let (start, end) = ((29.0, 22.0), (91.0, 22.0));
+                sketch.line(start, end);
+                measurement(&sketch, start, end, &format!("Edge{suffix}"), (60.0, 42.0));
+            }
             Self::Center | Self::Radius | Self::Diameter => round(&sketch, suffix, self),
             Self::Sweep => sweep(&sketch, suffix),
             Self::Major | Self::Minor | Self::Focus1 | Self::Focus2 => {

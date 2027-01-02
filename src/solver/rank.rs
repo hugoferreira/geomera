@@ -317,7 +317,7 @@ mod tests {
     constrain
         A = origin
         D = (0, 20)
-        distance B Track = -10
+        offset(B, Track) = -10
         horizontal Rail
         perpendicular Rail Rise
         C.y = 5
@@ -326,7 +326,7 @@ mod tests {
         Ring.radius = 2
         E = (30, 0)
         H = (30, 20)
-        distance F OtherTrack = -10
+        offset(F, OtherTrack) = -10
         horizontal OtherRail
         perpendicular OtherRail OtherRise
         G.y = 5
@@ -338,7 +338,7 @@ mod tests {
 ";
         let first = parse(source).unwrap();
         let second =
-            parse(&source.replace("distance B Track = -10", "distance B Track = -15")).unwrap();
+            parse(&source.replace("offset(B, Track) = -10", "offset(B, Track) = -15")).unwrap();
         let third = parse(&source.replace(
             "        E = (30, 0)",
             "        # other assembly\n        E = (30, 0)",

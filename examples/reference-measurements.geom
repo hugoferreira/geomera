@@ -1,8 +1,8 @@
 sketch reference_measurements
     units mm
-    reference span = length Base
-    reference material = area Base
-    reference boundary = perimeter Base
+    reference span = Base.length
+    reference material = area(Base)
+    reference boundary = perimeter(Base)
     point A, B, C, D
     line Base = A -- B
     line Right = B -- C
@@ -16,5 +16,5 @@ sketch reference_measurements
         D = (0, 16)
         Bore = (15, 8) radius 4
     render
-        dimension span below
+        dimension (span) below
         hatch Base spacing 2

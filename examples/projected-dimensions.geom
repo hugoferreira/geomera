@@ -12,12 +12,12 @@ sketch projected_dimensions
         vertical Right
         horizontal Top
         vertical Left
-        projection A B along X = 42
-        projection B C along Y = 14
-        projection A E along Y = 26
-        projection D C along X = 12
+        projection(A, B, X) = 42
+        projection(B, C, Y) = 14
+        projection(A, E, Y) = 26
+        projection(D, C, X) = 12
     render
-        dimension projection A B along X below
-        dimension projection A E along Y left
-        dimension projection B C along Y right
-        dimension length Bevel above
+        dimension projection(A, B, X) below
+        dimension projection(A, E, Y) left
+        dimension projection(B, C, Y) right
+        dimension Bevel.length above

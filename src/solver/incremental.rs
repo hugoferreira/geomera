@@ -723,8 +723,8 @@ mod tests {
     circle H
     constrain
         A = origin
-        angle Beam = 0
-        length Beam = 12
+        angle(X, Beam) = 0
+        Beam.length = 12
         U = (44, 0)
         O = (40, 0)
         Bend.sweep = -90
@@ -740,7 +740,7 @@ mod tests {
         A = origin
         horizontal Rail
         B.y = 0
-        length Rail = 15
+        Rail.length = 15
         C = (35, 0)
         snap B
 ";
@@ -824,7 +824,7 @@ mod tests {
     #[test]
     fn changing_a_named_dimension_preserves_independent_geometry() {
         let source = SOURCE
-            .replace("length Beam = 12", "length Beam = width")
+            .replace("Beam.length = 12", "Beam.length = width")
             .replace("    point A", "    param width = 12 mm\n    point A");
         let (previous, before) = solved_sketch(&source);
         let changed = parse(&source.replace("12 mm", "18 mm")).unwrap();
@@ -965,10 +965,10 @@ mod tests {
     #[rstest]
     #[case("grid 5 triangular", "grid 4 triangular", false, false)]
     #[case("grid 5 triangular", "grid 5 hexagonal", false, true)]
-    #[case("length Rail = 15", "length Rail = 20", false, true)]
+    #[case("Rail.length = 15", "Rail.length = 20", false, true)]
     #[case("snap B", "snap B, C", false, true)]
-    #[case("snap B", "snap B\n        distance B C = 20", false, false)]
-    #[case("snap B\n        distance B C = 20", "snap B", true, false)]
+    #[case("snap B", "snap B\n        distance(B, C) = 20", false, false)]
+    #[case("snap B\n        distance(B, C) = 20", "snap B", true, false)]
     fn grid_and_dependency_edits_match_fresh_outcomes(
         #[case] original: &str,
         #[case] updated: &str,
@@ -976,7 +976,7 @@ mod tests {
         #[case] scoped: bool,
     ) {
         let before = if joined {
-            format!("{SNAPPED_RAIL}        distance B C = 20\n")
+            format!("{SNAPPED_RAIL}        distance(B, C) = 20\n")
         } else {
             SNAPPED_RAIL.to_owned()
         };
@@ -1009,8 +1009,8 @@ mod tests {
 
     #[rstest]
     #[case("", "", 15.0, false)]
-    #[case("", "        distance C F = 25\n", 15.0, true)]
-    #[case("        distance C F = 25\n", "", 15.0, true)]
+    #[case("", "        distance(C, F) = 25\n", 15.0, true)]
+    #[case("        distance(C, F) = 25\n", "", 15.0, true)]
     fn moving_coupled_grid_sites_retains_an_independent_site(
         #[case] old_relation: &str,
         #[case] new_relation: &str,
@@ -1028,7 +1028,7 @@ mod tests {
     constrain
         A = origin
         D = (25, 0)
-        length Rail = 10
+        Rail.length = 10
         on B Track
         perpendicular Rail Rise
         C.y = 5
@@ -1041,11 +1041,11 @@ mod tests {
         snap B, C, F, Hole.center
 ";
         let old_span = if old_relation.is_empty() { 10 } else { 15 };
-        let old_source = source.replace("Rail = 10", &format!("Rail = {old_span}"));
+        let old_source = source.replace("Rail.length = 10", &format!("Rail.length = {old_span}"));
         let old = parse(&format!("{old_source}{old_relation}")).unwrap();
         let changed = parse(&format!(
             "{}{new_relation}",
-            source.replace("Rail = 10", &format!("Rail = {end}"))
+            source.replace("Rail.length = 10", &format!("Rail.length = {end}"))
         ))
         .unwrap();
         let old_vertices = planar::coincident_vertices(&old);
@@ -1153,10 +1153,10 @@ mod tests {
         horizontal CD
         horizontal EF
         horizontal UV
-        length AB = 1
-        length CD = 1
-        length EF = 1
-        length UV = 1",
+        AB.length = 1
+        CD.length = 1
+        EF.length = 1
+        UV.length = 1",
         )
         .unwrap();
         let vertices = planar::coincident_vertices(&sketch);
@@ -1217,7 +1217,7 @@ mod tests {
 
     #[rstest]
     #[case("A = origin", "A = (2, 3)", &[0, 1, 2, 3])]
-    #[case("length Beam = 12", "length Beam = 18", &[0, 1, 2, 3])]
+    #[case("Beam.length = 12", "Beam.length = 18", &[0, 1, 2, 3])]
     #[case("Bend.sweep = -90", "Bend.sweep = -120", &[4, 5, 6, 7, 8, 9, 13])]
     #[case("H.center = (90, 20)", "H.center = (100, 30)", &[10, 11])]
     #[case("H.radius = 3", "H.radius = 14", &[12])]

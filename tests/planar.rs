@@ -74,7 +74,7 @@ fn along_remains_contextual_for_names_and_projections() {
     constrain
         Guide = (0, 0) -- (10, 0)
         A = origin
-        distance A B along Guide = 5
+        projection(A, B, Guide) = 5
         along along Guide",
     );
     assert_eq!(report.status, SolveStatus::Solved, "{report:?}");
@@ -194,7 +194,7 @@ fn supports_bounded_incidence_and_same_coordinate_constraints() {
         A=origin
         B=(4,0)
         C.x=2
-        distance A C along Y=3
+        projection(A, C, Y)=3
         H.center=midpoint(AB.start, AB.end)
         H.diameter=4
         J.center=H.center
@@ -234,7 +234,7 @@ fn composes_midpoint_collinearity_and_reflection() {
         H.diameter=4
         on P H
         collinear H.center P Q
-        prefer distance M P along X=2
+        prefer projection(M, P, X)=2
 ";
     let report = solve_source(sketch);
     assert!(report.status.is_feasible(), "{:?}", report.diagnostics);
@@ -294,13 +294,13 @@ fn signed_distances_and_length_relationships_share_measurements() {
         E=(0,4)
         horizontal CD
         horizontal EF
-        length CD=2 * length AB
-        length EF=length CD - 3
-        distance C D along X = 8
-        distance E F along X = 5
-        distance P AB=-3
-        distance A P along AB=2
-        distance Q CD=distance P AB
+        CD.length=2 * AB.length
+        EF.length=CD.length - 3
+        projection(C, D, X) = 8
+        projection(E, F, X) = 5
+        offset(P, AB)=-3
+        projection(A, P, AB)=2
+        offset(Q, CD)=offset(P, AB)
         Q.x=5
 ",
     );
@@ -330,8 +330,8 @@ fn bearings_are_directed_and_circle_dimensions_can_be_shared() {
         A=origin
         B=(1,0)
         C=(0,4)
-        angle AB CD=120
-        length CD=2
+        angle(AB, CD)=120
+        CD.length=2
         H.center=A
         J.center=C
         H.radius=3
@@ -357,8 +357,8 @@ fn bearings_are_directed_and_circle_dimensions_can_be_shared() {
     constrain
         A=origin
         B=(0,2)
-        angle AC=angle X AB
-        length AC=3
+        angle(X, AC)=angle(X, AB)
+        AC.length=3
 ",
     );
     let point = equal.geometry.unwrap().points[2].position;
@@ -384,7 +384,7 @@ fn positive_contact_angle_turns_clockwise() {
         Edge = (-2, 0) -- (2, 0)
         H = (1, 0) radius 1
         P = origin
-        angle Edge H at P = 90
+        angle(Edge, H, P) = 90
 ";
     assert!(solve_source(source).status.is_feasible());
     assert!(
@@ -397,7 +397,7 @@ fn positive_contact_angle_turns_clockwise() {
 #[test]
 fn zero_distance_fixes_both_coordinates_without_welding_profiles() {
     let report = solve_source(
-        "sketch zero\n    point A, B\n    constrain\n        A=origin\n        distance A B=0\n",
+        "sketch zero\n    point A, B\n    constrain\n        A=origin\n        distance(A, B)=0\n",
     );
     assert_eq!(report.degrees_of_freedom, Some(0));
     assert!(report.geometry.unwrap().point_vertices.is_empty());
@@ -412,7 +412,7 @@ fn distance_to_a_named_line_preserves_the_signed_offset() {
     constrain
         A=origin
         B=(0,4)
-        distance P Guide=2
+        offset(P, Guide)=2
         P.y=3
 ",
     );
@@ -437,12 +437,14 @@ fn measurement_keywords_remain_valid_point_names() {
 
 #[test]
 fn soft_dimensions_do_not_loosen_hard_residuals() {
-    let sketch = "sketch conflict\n    point A,B\n    constrain\n        A=origin\n        B=(5,0)\n        distance A B=6\n";
+    let sketch = "sketch conflict\n    point A,B\n    constrain\n        A=origin\n        B=(5,0)\n        distance(A, B)=6\n";
     assert!(!solve_source(sketch).status.is_feasible());
     assert!(
-        !solve_source(&format!("{sketch}        prefer distance A B=1000000000\n"))
-            .status
-            .is_feasible()
+        !solve_source(&format!(
+            "{sketch}        prefer distance(A, B)=1000000000\n"
+        ))
+        .status
+        .is_feasible()
     );
 }
 
@@ -531,13 +533,13 @@ fn gaps_and_angles_have_explicit_geometry() {
         B=(10,0)
         C.x=0
         D.x=10
-        gap AB CD=-3
+        gap(AB, CD)=-3
         H.center=(4,1)
         H.radius=1
         J.center.y=1
         J.center.x=9
-        gap H J external=2
-        angle AB H at P=0
+        gap(H, J, external)=2
+        angle(AB, H, P)=0
 ";
     let report = solve_source(source);
     assert_eq!(
@@ -560,7 +562,7 @@ fn gaps_and_angles_have_explicit_geometry() {
         Outer.center=origin
         Outer.radius=6
         Inner.center=(3,0)
-        gap Outer Inner internal=2
+        gap(Outer, Inner, internal)=2
 ",
     );
     near(circle_gap.geometry.unwrap().circles[1].radius, 1.0);
@@ -573,13 +575,13 @@ fn gaps_and_angles_have_explicit_geometry() {
         B=(8,0)
         H.center.x=4
         H.radius=2
-        gap AB H right=3
+        gap(AB, H, right)=3
 ";
     near(
         solve_source(line_gap).geometry.unwrap().circles[0].center.y,
         -5.0,
     );
-    let opposite = line_gap.replace("right=3", "left=-5");
+    let opposite = line_gap.replace("right)=3", "left)=-5");
     assert!(!solve_source(&opposite).status.is_feasible());
 }
 
@@ -631,7 +633,7 @@ fn fixed_entities_can_share_a_contact_constraint() {
 #[test]
 fn rigid_group_rotates_without_distorting_or_reflecting_the_shape() {
     let source = include_str!("../examples/rigid-bracket.geom");
-    let floating = source.replace("        A = origin\n        angle AB = -30\n", "");
+    let floating = source.replace("        A = origin\n        angle(X, AB) = -30\n", "");
     assert_eq!(solve_source(&floating).degrees_of_freedom, Some(3));
     let moved = source.replace("A = origin", "A = (3, -2)");
     let report = solve_source(&moved);
@@ -681,15 +683,15 @@ fn rigid_groups_validate_members_and_report_their_source_lines() {
 }
 
 #[rstest]
-#[case("length Rail <= 20", true)]
-#[case("length Rail <= 8", false)]
-#[case("length Rail <= length Rail", true)]
-#[case("distance A B along X >= 10", true)]
-#[case("distance A B along X <= -10", false)]
+#[case("Rail.length <= 20", true)]
+#[case("Rail.length <= 8", false)]
+#[case("Rail.length <= Rail.length", true)]
+#[case("projection(A, B, X) >= 10", true)]
+#[case("projection(A, B, X) <= -10", false)]
 #[case("Hole.radius <= 2", true)]
 #[case("Hole.radius >= 3", false)]
-#[case("gap Rail Hole left >= 3", true)]
-#[case("gap Rail Hole left >= 4", false)]
+#[case("gap(Rail, Hole, left) >= 3", true)]
+#[case("gap(Rail, Hole, left) >= 4", false)]
 #[case("right Hole.center of Rail", false)]
 #[case("left A of Rail", true)]
 fn bounds_use_typed_measurements_and_directed_sides(
@@ -719,8 +721,8 @@ fn length_range_bounds_do_not_remove_local_freedom() {
     constrain
         A = origin
         horizontal Rail
-        length Rail >= minimum
-        length Rail <= 20
+        Rail.length >= minimum
+        Rail.length <= 20
         prefer B = (15, 0)",
     );
     assert_eq!(report.status, SolveStatus::Underdetermined);
@@ -735,8 +737,8 @@ fn incompatible_constant_length_bounds_are_inconsistent() {
     point A, B
     line Rail = A -- B
     constrain
-        length Rail >= 12
-        length Rail <= 8",
+        Rail.length >= 12
+        Rail.length <= 8",
     );
     assert_eq!(report.status, SolveStatus::Inconsistent);
 }
@@ -744,7 +746,7 @@ fn incompatible_constant_length_bounds_are_inconsistent() {
 #[test]
 fn a_constant_minimum_line_length_must_remain_positive() {
     let error = parse(
-        "sketch invalid\n    point A, B\n    line Rail = A -- B\n    constrain\n        length Rail >= 0",
+        "sketch invalid\n    point A, B\n    line Rail = A -- B\n    constrain\n        Rail.length >= 0",
     )
     .unwrap_err();
     assert_eq!(error.line, Some(5));
@@ -758,7 +760,7 @@ fn disabled_constraints_keep_their_source_without_affecting_the_solve() {
     line Rail = A -- B
     constrain
         Rail = (0, 0) -- (12, 0)
-        disabled length Rail = 80
+        disabled Rail.length = 80
         disabled snap B
         disabled A = B
         disabled prefer B = (0, 99)
@@ -766,7 +768,7 @@ fn disabled_constraints_keep_their_source_without_affecting_the_solve() {
             A = (200, 0)
             B = (300, 0)
     render
-        dimension length Rail above";
+        dimension Rail.length above";
     let (sketch, map) = parse_with_source_map(source).unwrap();
     assert!(map.constraints()[1..].iter().all(|row| row.disabled));
     assert!(map.constraints()[4].soft);
@@ -818,12 +820,12 @@ fn a_disabled_guide_does_not_infer_an_arc_center() {
 }
 
 #[rstest]
-#[case("angle Rail Slope >= -50 deg", true)]
-#[case("angle Rail Slope <= -40 deg", true)]
-#[case("angle Rail Slope <= -50 deg", false)]
-#[case("angle Rail Slope at A >= -50 deg", true)]
-#[case("angle Rail Slope at A >= -40 deg", false)]
-#[case("angle Rail Slope at B <= 30 deg", false)]
+#[case("angle(Rail, Slope) >= -50 deg", true)]
+#[case("angle(Rail, Slope) <= -40 deg", true)]
+#[case("angle(Rail, Slope) <= -50 deg", false)]
+#[case("angle(Rail, Slope, A) >= -50 deg", true)]
+#[case("angle(Rail, Slope, A) >= -40 deg", false)]
+#[case("angle(Rail, Slope, B) <= 30 deg", false)]
 fn angle_bounds_respect_signed_direction_and_contact(
     #[case] constraint: &str,
     #[case] feasible: bool,
@@ -844,10 +846,10 @@ fn angle_bounds_respect_signed_direction_and_contact(
 }
 
 #[rstest]
-#[case("angle Rail >= 181")]
-#[case("angle Rail <= -180")]
-#[case("angle Rail >= 30\n        angle Rail <= 20")]
-#[case("angle Rail = -180\n        angle Rail <= 0")]
+#[case("angle(X, Rail) >= 181")]
+#[case("angle(X, Rail) <= -180")]
+#[case("angle(X, Rail) >= 30\n        angle(X, Rail) <= 20")]
+#[case("angle(X, Rail) = -180\n        angle(X, Rail) <= 0")]
 fn impossible_shortest_turn_ranges_are_inconsistent(#[case] bounds: &str) {
     let report = solve_source(&format!(
         "sketch impossible_turn

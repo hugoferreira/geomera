@@ -329,7 +329,7 @@ mod tests {
         D = (100, 10)
     render
         centerline C D
-        dimension length Edge above 10
+        dimension Edge.length above 10
 ";
         let geometry = solve_geometry(source);
         let drawings = crate::dimension_drawings(&geometry, 0.25, |_| (3.0, 0.25));

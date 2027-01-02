@@ -8,11 +8,11 @@ sketch rounded_slot
     arc Left = A -- D around L
     constrain
         A = origin
-        angle Top = 0
-        length Top = 30
+        angle(X, Top) = 0
+        Top.length = 30
         D = (0, -10)
-        angle Bottom = 180
-        length Bottom = length Top
+        angle(X, Bottom) = 180
+        Bottom.length = Top.length
         L = midpoint(A, D)
         R = midpoint(B, C)
         tangent Top Right right at B

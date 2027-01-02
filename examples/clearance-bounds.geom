@@ -8,14 +8,14 @@ sketch clearance_bounds
     constrain
         A = origin
         horizontal Rail
-        length Rail >= min_span
-        length Rail <= max_span
+        Rail.length >= min_span
+        Rail.length <= max_span
         P.x = 8
         left P of Rail
         Hole.center = P
         Hole.radius = 2
-        gap Rail Hole left >= 3
-        length Rail = 18
+        gap(Rail, Hole, left) >= 3
+        Rail.length = 18
         P.y = 5
     render
         dimensions on

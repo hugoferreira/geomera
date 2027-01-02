@@ -1,4 +1,5 @@
 use super::{OperandSlot as Slot, *};
+use crate::syntax::{MeasurementArguments, measurement_arguments};
 use ConstraintKind as Kind;
 
 pub(super) fn supports(keyword: K) -> bool {
@@ -11,7 +12,6 @@ pub(super) fn supports(keyword: K) -> bool {
             | K::Collinear
             | K::On
             | K::Before
-            | K::Length
             | K::Distance
             | K::Offset
             | K::Projection
@@ -58,6 +58,14 @@ pub(super) fn resolve(
     let locus = |token: &Token<'_>| path(entities, token.text()).is_some();
     let (op, scope) = match site.operation {
         Operation::Derived(..) => (None, Scope::Sketch),
+        Operation::Reference => {
+            return (declarations.scope == Scope::Sketch)
+                .then(|| (Kind::Length, read_measurement(site, declarations, false)));
+        }
+        Operation::Dimension => {
+            return (declarations.scope == Scope::Render)
+                .then(|| (Kind::Length, read_measurement(site, declarations, true)));
+        }
         Operation::Assignment(target, operator) => {
             return assignment(target, operator, args, declarations);
         }
@@ -165,21 +173,25 @@ pub(super) fn resolve(
                 _ => Slot::None,
             },
         ),
-        (K::Length | K::Distance | K::Offset | K::Projection | K::Angle, args) => {
+        (K::Distance | K::Offset | K::Projection | K::Angle | K::Gap, args) => {
             let kind = match op {
-                K::Length => Kind::Length,
-                K::Distance | K::Offset | K::Projection => Kind::Distance,
-                _ => Kind::Angle,
+                K::Angle => Kind::Angle,
+                K::Gap => Kind::Gap,
+                _ => Kind::Distance,
             };
             let (lhs, rhs) = split_target(args);
             let slot = if let Some((operator, rhs)) = rhs {
-                if valid_measure(op, lhs, declarations) {
-                    measure_target(rhs, op == K::Angle, operator, declarations)
+                if valid_measure(op, lhs, declarations, false) {
+                    if op == K::Gap && operator == S::Equal {
+                        scalar(rhs)
+                    } else {
+                        measure_target(rhs, op == K::Angle, operator, declarations)
+                    }
                 } else {
                     Slot::None
                 }
             } else {
-                measure_operands(op, lhs, &site.following, declarations)
+                measure_operands(op, lhs, &site.following, declarations, false)
             };
             (kind, slot)
         }
@@ -303,13 +315,9 @@ pub(super) fn resolve(
                 _ => Slot::None,
             },
         ),
-        (K::Tangent | K::Gap, args) => (
-            if op == K::Tangent {
-                Kind::Tangent
-            } else {
-                Kind::Gap
-            },
-            contact(op == K::Tangent, args, &site.following, declarations),
+        (K::Tangent, args) => (
+            Kind::Tangent,
+            contact(true, args, &site.following, declarations),
         ),
         _ => return None,
     };
@@ -332,7 +340,7 @@ fn assignment(
     declarations: &Declarations<'_>,
 ) -> Option<(Kind, Slot)> {
     let entities = declarations.entities;
-    if declarations.scope == Scope::Sketch {
+    if matches!(declarations.scope, Scope::Sketch | Scope::Render) {
         return None;
     }
     let rigid = declarations.scope == Scope::Rigid;
@@ -370,6 +378,8 @@ fn assignment(
             {
                 if rigid {
                     Kind::Rigid
+                } else if property == Property::Length {
+                    Kind::Length
                 } else if property == Property::Diameter {
                     Kind::Diameter
                 } else {
@@ -414,7 +424,7 @@ fn assignment(
     } else {
         return None;
     };
-    let slot = if matches!(kind, Kind::Radius | Kind::Diameter) {
+    let slot = if matches!(kind, Kind::Radius | Kind::Diameter | Kind::Length) {
         measure_target(args, false, operator, declarations)
     } else {
         scalar(args)
@@ -444,93 +454,157 @@ fn measure_target(
     match args {
         [] if !angles || operator == S::Equal => Slot::MeasureTarget { angles },
         [
-            Word(op @ (K::Length | K::Distance | K::Offset | K::Projection)),
+            Word(op @ (K::Distance | K::Offset | K::Projection)),
             rest @ ..,
-        ] if !angles => measure_operands(*op, rest, &[], declarations),
+        ] if !angles => measure_operands(*op, rest, &[], declarations, false),
         [Word(K::Angle), rest @ ..] if angles && operator == S::Equal => {
             // A comparison target accepts ordinary directions, not a contact angle.
-            measure_operands(K::Angle, rest, &[Punct(S::Equal)], declarations)
+            measure_operands(K::Angle, rest, &[], declarations, true)
         }
         _ => scalar(args),
     }
 }
 
-fn valid_measure(op: K, args: &[Token<'_>], declarations: &Declarations<'_>) -> bool {
-    let entities = declarations.entities;
-    let point = |token: &Token<'_>| is_point_reference(entities, token.text());
-    let direction = |token: &Token<'_>| direction(entities, token.text());
-    match (op, args) {
-        (K::Length, [path]) => entities
-            .get(path.text())
-            .is_some_and(|entity| matches!(entity.declaration, K::Line | K::Arc)),
-        (K::Distance, [p]) => point(p),
-        (K::Distance, [a, b]) => point(a) && (point(b) || direction(b)),
-        (K::Distance | K::Projection, [a, b, Word(K::Along), axis]) => {
-            point(a) && point(b) && direction(axis)
-        }
-        (K::Offset, [p, Word(K::From), axis]) => point(p) && direction(axis),
-        (K::Angle, [a]) => direction(a),
-        (K::Angle, [a, b]) => direction(a) && direction(b),
-        (K::Angle, [a, b, Word(K::At), p]) => {
-            path(entities, a.text()).is_some() && path(entities, b.text()).is_some() && point(p)
-        }
-        _ => false,
-    }
-}
-
-fn measure_operands(
-    op: K,
-    args: &[Token<'_>],
-    following: &[Token<'_>],
+fn read_measurement(
+    site: &ConstraintOperandSite<'_>,
     declarations: &Declarations<'_>,
+    dimension: bool,
 ) -> Slot {
-    let entities = declarations.entities;
-    let point = |token: &Token<'_>| is_point_reference(entities, token.text());
-    let direction_only = matches!(
-        following,
-        [Punct(S::Equal | S::AtLeast | S::AtMost), ..]
-            | [_, Punct(S::Equal | S::AtLeast | S::AtMost), ..]
-    );
-    match (op, args) {
-        (K::Length, []) => Slot::LinesOrArcs,
-        (K::Distance | K::Offset | K::Projection, []) => Slot::Points,
-        (K::Offset, [p]) if point(p) => Slot::Keywords(&[K::From]),
-        (K::Offset, [p, Word(K::From)]) if point(p) => Slot::Directions,
-        (K::Projection, [p]) if point(p) => Slot::Points,
-        (K::Distance, [first]) if point(first) => Slot::PointsOrDirections,
-        (K::Distance | K::Projection, [a, b]) if point(a) && point(b) => {
-            Slot::Keywords(&[K::Along])
-        }
-        (K::Distance | K::Projection, [a, b, Word(K::Along)]) if point(a) && point(b) => {
-            Slot::Directions
-        }
-        (K::Angle, []) if direction_only => Slot::Directions,
-        (K::Angle, []) => Slot::Loci,
-        (K::Angle, [first]) if direction_only && direction(entities, first.text()) => {
-            Slot::Directions
-        }
-        (K::Angle, [first]) if !direction_only && path(entities, first.text()).is_some() => {
-            Slot::Loci
-        }
-        (K::Angle, [a, b])
-            if path(entities, a.text()).is_some() && path(entities, b.text()).is_some() =>
+    match site.arguments.as_slice() {
+        [] => Slot::ReadMeasurement { dimension },
+        [Punct(S::Open)] if dimension => Slot::References,
+        [Word(op), rest @ ..]
+            if matches!(
+                op,
+                K::Distance | K::Offset | K::Projection | K::Angle | K::Diameter
+            ) || !dimension && matches!(op, K::Area | K::Perimeter) =>
         {
-            Slot::Keywords(&[K::At])
-        }
-        (K::Angle, [a, b, Word(K::At)])
-            if path(entities, a.text()).is_some() && path(entities, b.text()).is_some() =>
-        {
-            Slot::Points
+            measure_operands(*op, rest, &site.following, declarations, false)
         }
         _ => Slot::None,
     }
 }
 
-fn direction(entities: &EntityNames, name: &str) -> bool {
-    matches!(name, "X" | "Y")
-        || entities
-            .get(name)
-            .is_some_and(|entity| entity.declaration == K::Line)
+fn valid_measure(
+    op: K,
+    tokens: &[Token<'_>],
+    declarations: &Declarations<'_>,
+    directions_only: bool,
+) -> bool {
+    let MeasurementArguments::Complete(args, []) = measurement_arguments(op, tokens) else {
+        return false;
+    };
+    if op == K::Gap {
+        let [first, second, ..] = args.as_slice() else {
+            return false;
+        };
+        let entities = declarations.entities;
+        if base_name(first.text()) == base_name(second.text())
+            || args.len() == 2
+                && path(entities, first.text())
+                    .zip(path(entities, second.text()))
+                    .and_then(|(first, second)| first.pair(second, false))
+                    == Some(ContactForm::Branch)
+        {
+            return false;
+        }
+    }
+    args.iter().enumerate().all(|(index, operand)| {
+        let slot = measurement_slot(
+            op,
+            &args[..index],
+            declarations,
+            directions_only || op == K::Angle && args.len() == 2,
+        );
+        valid_measure_operand(slot, *operand, declarations.entities)
+    })
+}
+
+fn valid_measure_operand(slot: Slot, operand: Token<'_>, entities: &EntityNames) -> bool {
+    match slot {
+        Slot::Points => is_point_reference(entities, operand.text()),
+        Slot::Keywords(keywords) => matches!(operand, Word(keyword) if keywords.contains(&keyword)),
+        _ => path_kind(entities, operand.text()).is_some_and(|kind| {
+            slot.accepts_path(
+                kind,
+                matches!(
+                    Property::split(operand.text()),
+                    Some((_, Property::Support))
+                ),
+            )
+        }),
+    }
+}
+
+fn measure_operands(
+    op: K,
+    tokens: &[Token<'_>],
+    following: &[Token<'_>],
+    declarations: &Declarations<'_>,
+    directions_only: bool,
+) -> Slot {
+    let MeasurementArguments::Incomplete(args) = measurement_arguments(op, tokens) else {
+        return Slot::None;
+    };
+    let directions_only = directions_only
+        || op == K::Angle
+            && match args.as_slice() {
+                [] => matches!(following, [Punct(S::Comma), _, Punct(S::Close), ..]),
+                [_] => matches!(following, [Punct(S::Close), ..]),
+                _ => false,
+            };
+    for (index, operand) in args.iter().enumerate() {
+        let slot = measurement_slot(op, &args[..index], declarations, directions_only);
+        if !valid_measure_operand(slot, *operand, declarations.entities) {
+            return Slot::None;
+        }
+    }
+    if op == K::Gap {
+        let (known, qualifier, closed) = match (args.as_slice(), following) {
+            ([], [Punct(S::Comma), other, Punct(S::Comma), branch, ..]) => (
+                std::slice::from_ref(other),
+                std::slice::from_ref(branch),
+                false,
+            ),
+            ([], [Punct(S::Comma), other, Punct(S::Close), ..]) => {
+                (std::slice::from_ref(other), &[][..], true)
+            }
+            ([_], [Punct(S::Comma), branch, ..]) => {
+                (args.as_slice(), std::slice::from_ref(branch), false)
+            }
+            ([_], [Punct(S::Close), ..]) => (args.as_slice(), &[][..], true),
+            _ => (args.as_slice(), &[][..], false),
+        };
+        let mut slot = contact(false, known, qualifier, declarations);
+        if let Slot::Contact(contact) = &mut slot {
+            contact.allows_branch = !closed;
+        }
+        return slot;
+    }
+    measurement_slot(op, &args, declarations, directions_only)
+}
+
+fn measurement_slot(
+    op: K,
+    previous: &[Token<'_>],
+    declarations: &Declarations<'_>,
+    directions_only: bool,
+) -> Slot {
+    match (op, previous) {
+        (K::Distance | K::Projection | K::Diameter, [] | [_])
+        | (K::Offset, [])
+        | (K::Angle, [_, _])
+            if op != K::Angle || !directions_only =>
+        {
+            Slot::Points
+        }
+        (K::Offset, [_]) | (K::Projection | K::Diameter, [_, _]) => Slot::Directions,
+        (K::Angle, [] | [_]) if directions_only => Slot::Directions,
+        (K::Angle, [] | [_]) => Slot::Loci,
+        (K::Area | K::Perimeter, []) => Slot::OuterPaths,
+        (K::Gap, [] | [_] | [_, _]) => contact(false, previous, &[], declarations),
+        _ => Slot::None,
+    }
 }
 
 fn point_list_prefix(args: &[Token<'_>], point: impl Fn(&Token<'_>) -> bool) -> bool {
@@ -597,7 +671,6 @@ fn contact(
     following: &[Token<'_>],
     declarations: &Declarations<'_>,
 ) -> Slot {
-    let (args, rhs) = split_target(args);
     let entities = declarations.entities;
     let (first, second, tail) = match args {
         [] => (None, None, &[][..]),
@@ -611,9 +684,6 @@ fn contact(
         return Slot::None;
     }
     if args.len() < 2 {
-        if rhs.is_some() {
-            return Slot::None;
-        }
         return Slot::Contact(ContactSlot {
             tangent,
             first,
@@ -623,6 +693,7 @@ fn contact(
                 Some(Word(K::At)) => Some(ContactForm::CurveAt),
                 _ => None,
             },
+            allows_branch: true,
             has_curve: declarations
                 .entities
                 .values()
@@ -637,17 +708,6 @@ fn contact(
         | (ContactForm::Branch, [Word(K::External | K::Internal), rest @ ..]) => (true, rest),
         _ => (false, tail),
     };
-    if let Some((operator, rhs)) = rhs {
-        return if !tangent && rest.is_empty() && (qualified || form != ContactForm::Branch) {
-            if operator == S::Equal {
-                scalar(rhs)
-            } else {
-                measure_target(rhs, false, operator, declarations)
-            }
-        } else {
-            Slot::None
-        };
-    }
     match (form, qualified, rest) {
         (ContactForm::Branch, false, []) => Slot::Keywords(&[K::External, K::Internal]),
         (ContactForm::Side, false, []) if tangent => Slot::Keywords(&[K::Left, K::Right, K::At]),
@@ -677,11 +737,10 @@ impl Slot {
                 matches!(declaration, K::Line | K::Arc) && !support
             }
             Self::Loci => !support || may_support,
+            Self::OuterPaths => !axis && !support,
             Self::SplineLoci => declaration == K::Spline,
             Self::Arcs => declaration == K::Arc && !support,
-            Self::Directions | Self::PointsOrDirections => {
-                (declaration == K::Line || axis) && !support
-            }
+            Self::Directions => (declaration == K::Line || axis) && !support,
             Self::ExtendedTarget => matches!(declaration, K::Line | K::Circle | K::Arc) && !support,
             Self::Splines => declaration == K::Spline && !support,
             Self::Interface => declaration == K::Line,
@@ -703,9 +762,10 @@ impl ContactSlot {
             };
         };
         first.pair(candidate, self.tangent).is_some_and(|form| {
-            self.suffix.is_none_or(|suffix| {
-                form == suffix || (suffix == ContactForm::CurveAt && form == ContactForm::Side)
-            })
+            (self.allows_branch || form != ContactForm::Branch)
+                && self.suffix.is_none_or(|suffix| {
+                    form == suffix || (suffix == ContactForm::CurveAt && form == ContactForm::Side)
+                })
         })
     }
 }
@@ -720,7 +780,13 @@ pub(super) fn excluded(site: &ConstraintOperandSite<'_>, name: &str) -> bool {
         (Keyword(K::Refract), [a, b, Word(K::At), _, Word(K::Across)]) => {
             a.text() == base_name(name) || b.text() == base_name(name)
         }
-        (Keyword(K::Tangent | K::Gap), [first]) => base_name(first.text()) == base_name(name),
+        (Keyword(K::Tangent), [first])
+        | (Keyword(K::Gap), [Punct(S::Open), first, Punct(S::Comma)]) => {
+            base_name(first.text()) == base_name(name)
+        }
+        (Keyword(K::Gap), [Punct(S::Open)]) => {
+            matches!(site.following.as_slice(), [Punct(S::Comma), other, ..] if base_name(other.text()) == base_name(name))
+        }
         (Derived(K::Extended, target), [guide, Punct(S::Comma)]) => {
             name == target || name == guide.text()
         }

@@ -5,8 +5,8 @@ sketch rational_quarter_circle
     spline Rim = controls A, B, C degree 2 weights 1, w, 1 knots 0, 0, 0, 1, 1, 1
     line Base = O -- A
     line Side = C -- O
-    reference material = area Rim
-    reference outline = perimeter Rim
+    reference material = area(Rim)
+    reference outline = perimeter(Rim)
     constrain
         O = origin
         A = (2, 0)

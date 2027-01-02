@@ -10,4 +10,4 @@ sketch extend_to_point
 
     render
         construction on
-        dimension length Tail below
+        dimension Tail.length below

@@ -101,13 +101,13 @@ fn content(kind: Kind) -> Content {
         ),
         Kind::Length => (
             "Set the length of a segment or arc, or give it a minimum or maximum. A target can be a value, an expression, or a scaled measurement with an offset.",
-            "length <path> = <value>\nlength <path> >= <minimum>\nlength <path> <= <maximum>\nlength AB = 2 * length CD + 5",
-            "length AB = 8",
+            "<path>.length = <value>\n<path>.length >= <minimum>\n<path>.length <= <maximum>\nAB.length = 2 * CD.length + 5",
+            "AB.length = 8",
         ),
         Kind::Distance => (
             "Measure from the origin, between two points, from a line, or along a direction. A line’s left side is positive. Set a target with = or bound it with >= or <=. You can use an expression or another measurement.",
-            "distance A = 8\ndistance A B = 8\ndistance P AB = -5\ndistance A B along X = 8\nleft P of AB\nright P of AB",
-            "distance A B = 8",
+            "distance(origin, A) = 8\ndistance(A, B) = 8\noffset(P, AB) = -5\nprojection(A, B, X) = 8\nleft P of AB\nright P of AB",
+            "distance(A, B) = 8",
         ),
         Kind::Radius => (
             "Set a circle or arc radius, or a conic’s size property. Use = to set a target, >= for a minimum, or <= for a maximum. The target can be an expression or another measurement.",
@@ -121,8 +121,8 @@ fn content(kind: Kind) -> Content {
         ),
         Kind::Angle => (
             "Measure a clockwise turn from positive X, between two directions, or between tangents at a contact. Use = for degrees or a matching angle, or >= and <= for degree limits.",
-            "angle AB = 30\nangle AB CD = 30\nangle AB Cap at P = 90\nangle AB CD = angle EF\nangle AB CD >= 15",
-            "angle AB = 30",
+            "angle(X, AB) = 30\nangle(AB, CD) = 30\nangle(AB, Cap, P) = 90\nangle(AB, CD) = angle(X, EF)\nangle(AB, CD) >= 15",
+            "angle(X, AB) = 30",
         ),
         Kind::Sweep => (
             "Set the signed sweep of a circular arc or trimmed ellipse. Positive values turn clockwise. Circular arcs also accept bounds.",
@@ -136,8 +136,8 @@ fn content(kind: Kind) -> Content {
         ),
         Kind::Gap => (
             "Set signed clearance between parallel lines or round paths. A line and a round path can appear in either order, with an optional left or right qualifier. Use .support for an arc’s full circle. Bounds can use an expression or another measurement.",
-            "gap AB CD = 3\ngap AB H right = 3\ngap H J external = 3\ngap H J internal = 3\ngap AB H >= 1\ngap AB H <= 5",
-            "gap AB H = 1",
+            "gap(AB, CD) = 3\ngap(AB, H, right) = 3\ngap(H, J, external) = 3\ngap(H, J, internal) = 3\ngap(AB, H) >= 1\ngap(AB, H) <= 5",
+            "gap(AB, H) = 1",
         ),
         Kind::Tangent => (
             "Make two paths touch with a common tangent. A line and round path can appear in either order, with an optional left or right qualifier. Use .support to extend a path. A conic or spline needs a contact point.",

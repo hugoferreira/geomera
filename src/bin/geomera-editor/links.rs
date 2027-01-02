@@ -180,7 +180,7 @@ mod tests {
         assert_eq!(row, "prefer parallel AB CD");
         assert!(select("align λ").constraint.is_none());
 
-        let length = select("length AB");
+        let length = select("AB.length");
         assert_eq!(
             length.constraint.unwrap().kind,
             geomera::ConstraintKind::Length

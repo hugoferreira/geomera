@@ -1755,11 +1755,11 @@ mod preview_tests {
 
     #[test]
     fn moving_only_the_driving_constraint_updates_links_without_search() {
-        let source = BRACKET.replace("dimensions on", "dimension length AB");
-        let before = source.replace("length AB = 80\n", "length AB = 80\n        # main span\n");
+        let source = BRACKET.replace("dimensions on", "dimension AB.length");
+        let before = source.replace("AB.length = 80\n", "AB.length = 80\n        # main span\n");
         let after = source.replace(
-            "        length AB = 80",
-            "        # main span\n        length AB = 80",
+            "        AB.length = 80",
+            "        # main span\n        AB.length = 80",
         );
         let mut solver = PreviewSolver::default();
         let initial = solver.solve(parse(&before).unwrap());
@@ -1782,7 +1782,7 @@ mod preview_tests {
     fn failed_edits_keep_the_last_feasible_coordinates_for_recovery() {
         let mut solver = PreviewSolver::default();
         let old = solver.solve(parse(BRACKET).unwrap());
-        let conflicting = BRACKET.replace("length BC = 40", "length AB = 40");
+        let conflicting = BRACKET.replace("BC.length = 40", "AB.length = 40");
         assert_eq!(
             solver.solve(parse(&conflicting).unwrap()).status,
             SolveStatus::Inconsistent
@@ -1855,8 +1855,8 @@ mod preview_tests {
     constrain
         AB = (0, 0) -- (80, 0)
         CD = (80, 40) -- (0, 40)
-        length AB = 80
-        length BC = 40
+        AB.length = 80
+        BC.length = 40
         H.center = (40, 10)
         H.diameter = 10
     render
@@ -2038,7 +2038,7 @@ mod preview_tests {
     #[test]
     fn metadata_refresh_matches_fresh_diagnostics_for_failed_solves() {
         for (edit, expected) in [
-            ("length AB = 90", SolveStatus::Inconsistent),
+            ("AB.length = 90", SolveStatus::Inconsistent),
             ("B = (80, 1)", SolveStatus::Unresolved),
         ] {
             let source = BRACKET.replace("A = origin", &format!("A = origin\n        {edit}"));
@@ -2123,7 +2123,7 @@ mod preview_tests {
     fn presentation_edits_reuse_the_solved_coordinates_and_refresh_branch_data() {
         let mut solver = PreviewSolver::default();
         let initial = solver.solve(parse(BRACKET).unwrap());
-        let comment = BRACKET.replace("length AB = 80", "length AB = 80 # main span");
+        let comment = BRACKET.replace("AB.length = 80", "AB.length = 80 # main span");
         let unchanged = solver.solve(parse(&comment).unwrap());
         assert!(Arc::ptr_eq(&initial, &unchanged));
         let shifted = reuse_without_search(
@@ -2134,7 +2134,7 @@ mod preview_tests {
 
         let presentation = comment.replace(
             "dimensions on",
-            "dimension length AB above\n        hatch H",
+            "dimension AB.length above\n        hatch H",
         );
         let sketch = parse(&presentation).unwrap();
         let reused = solver.solve(sketch.clone());
@@ -2164,7 +2164,7 @@ mod preview_tests {
             );
         }
 
-        let changed = comment.replace("length AB = 80", "length AB = 94");
+        let changed = comment.replace("AB.length = 80", "AB.length = 94");
         let updated = solver.solve(parse(&changed).unwrap());
         let [a, b, ..] = updated.geometry.as_ref().unwrap().points.as_slice() else {
             panic!("bracket endpoints");
@@ -2176,7 +2176,7 @@ mod preview_tests {
     fn cancellation_stops_an_in_progress_solve_without_replacing_the_cache() {
         let mut solver = PreviewSolver::default();
         let initial = solver.solve(parse(BRACKET).unwrap());
-        let changed = BRACKET.replace("length AB = 80", "length AB = 95");
+        let changed = BRACKET.replace("AB.length = 80", "AB.length = 95");
         let checks = Cell::new(0);
         let result = solver.solve_until(parse(&changed).unwrap(), || {
             checks.set(checks.get() + 1);

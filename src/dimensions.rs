@@ -1546,7 +1546,7 @@ mod tests {
         Edge = (0, 0) -- (12, 0)
         Blocker = (-200, 8) -- (200, 8)
     render
-        dimension length Edge above 8
+        dimension Edge.length above 8
 ";
         let geometry = solve_geometry(source);
         let layout = layout_dimensions(&geometry, 0.25, None, |_| (2.0, 0.25));
@@ -1566,7 +1566,7 @@ mod tests {
         Edge = (0, 0) -- (60, 0)
         Obstacle = (30, 7) -- (30, 9)
     render
-        dimension length Edge above 8
+        dimension Edge.length above 8
 ";
         let geometry = solve_geometry(source);
         let bounds = Bounds {
@@ -1596,8 +1596,8 @@ mod tests {
         Edge = (0, 0) -- (60, 0)
         C = (20, 0)
     render
-        dimension distance A C along X below 10
-        dimension length Edge below 10
+        dimension projection(A, C, X) below 10
+        dimension Edge.length below 10
 ";
         let geometry = solve_geometry(source);
         let layout = layout_dimensions(&geometry, 0.25, None, |_| (2.0, 0.25));
@@ -1616,8 +1616,8 @@ mod tests {
         D = (45.625, -30)
         E = (45.625, -4)
     render
-        dimension length Edge below 10
-        dimension distance D E along Y right
+        dimension Edge.length below 10
+        dimension projection(D, E, Y) right
 ";
         let geometry = solve_geometry(source);
         let layout = layout_dimensions(&geometry, 3.5, None, |label| estimated_label(label, 3.5));
@@ -1717,7 +1717,7 @@ mod tests {
     constrain
         Edge = (0, 0) -- ({length}, 0)
     render
-        dimension length Edge"
+        dimension Edge.length"
         )
     }
 
@@ -1836,11 +1836,11 @@ mod tests {
         let geometry = solve_geometry(
             "sketch angles
     render
-        dimension angle right left
-        dimension angle left
-        dimension angle right
-        dimension angle Back
-        dimension angle X Y
+        dimension angle(right, left)
+        dimension angle(X, left)
+        dimension angle(X, right)
+        dimension angle(X, Back)
+        dimension angle(X, Y)
     point O, R, D, B
     line right = O -- R
     line left = O -- D

@@ -795,7 +795,7 @@ mod tests {
 
     #[test]
     fn dimension_sources_distinguish_literal_expression_and_ambiguous_targets() {
-        let source = "# détail λ\r\nsketch dims\r\n    point A, B, C\r\n    line AB = A -- B\r\n    line BC = B -- C\r\n    circle Hole\r\n    constrain\r\n        length AB=8e1 # keep\r\n        length BC=length AB-2\r\n        Hole.radius=5\r\n        Hole.radius=5\r\n        prefer angle BC=-30\r\n    render\r\n        dimension length AB\r\n        dimension length BC above\r\n        dimension Hole.radius\r\n        dimension angle BC\r\n";
+        let source = "# détail λ\r\nsketch dims\r\n    point A, B, C\r\n    line AB = A -- B\r\n    line BC = B -- C\r\n    circle Hole\r\n    constrain\r\n        AB.length=8e1 # keep\r\n        BC.length=AB.length-2\r\n        Hole.radius=5\r\n        Hole.radius=5\r\n        prefer angle(X, BC)=-30\r\n    render\r\n        dimension AB.length\r\n        dimension BC.length above\r\n        dimension Hole.radius\r\n        dimension angle(X, BC)\r\n";
         let (sketch, map) = parse_with_source_map(source).unwrap();
         assert_eq!(
             sketch.dimension_annotations,
@@ -815,7 +815,7 @@ mod tests {
         let target = length.target.as_ref().unwrap();
         assert_eq!(read(&target.value), "8e1");
         assert_eq!(target.literal, Some(80.0));
-        assert_eq!(read(&target.statement), "length AB=8e1");
+        assert_eq!(read(&target.statement), "AB.length=8e1");
         assert_eq!(length.entities, [SourceEntity::Line(0)]);
         assert_eq!(
             map.dimensions_at(target.value.line, target.value.bytes.clone())
@@ -830,7 +830,7 @@ mod tests {
             .target
             .as_ref()
             .unwrap();
-        assert_eq!(read(&expression.value), "length AB-2");
+        assert_eq!(read(&expression.value), "AB.length-2");
         assert!(expression.literal.is_none());
         let radius = map.dimension(DimensionId::Annotation(16)).unwrap();
         assert!(radius.target.is_none());

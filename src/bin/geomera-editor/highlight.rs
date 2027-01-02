@@ -330,7 +330,7 @@ mod tests {
     fn path_references_match_declarations_and_recolour_after_edits() {
         let mut highlighter = SketchHighlighter::default();
         let mut buffer = Buffer::from_text(
-            "    line AB = A -- B\n    constrain\n        H.center = A\n        length AB = 80\n    circle G, H",
+            "    line AB = A -- B\n    constrain\n        H.center = A\n        AB.length = 80\n    circle G, H",
         );
         let before = highlighter.highlight(&buffer, 0..5, 500);
         let tokens = |row: &Option<Runs>, line: &str, kind| {

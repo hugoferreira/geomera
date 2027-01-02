@@ -70,7 +70,7 @@ fn a_small_index_ratio_does_not_allow_arbitrary_transmission_at_normal_incidence
     let source = EXAMPLE
         .replace("1.5", "1e-12")
         .replace("A = (-3, -4)", "A = (0, -1)")
-        .replace("length Outgoing = 5", "B = (1, 1)");
+        .replace("Outgoing.length = 5", "B = (1, 1)");
     assert!(!solve(&parse(&source).unwrap()).status.is_feasible());
 
     let normal = source.replace("B = (1, 1)", "B = (0, 1)");

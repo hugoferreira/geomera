@@ -7,10 +7,10 @@ sketch triangular_grid
     line Left = C -- A
     constrain
         A = origin
-        angle Base = 0
-        length Base = 32
-        angle Right = -120
-        length Right = length Base
+        angle(X, Base) = 0
+        Base.length = 32
+        angle(X, Right) = -120
+        Right.length = Base.length
         snap A, B, C
     render
-        dimension length Base below
+        dimension Base.length below

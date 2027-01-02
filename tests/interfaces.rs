@@ -76,7 +76,7 @@ fn cli_projects_success_and_failure_at_the_process_boundary() {
     let result: Value = serde_json::from_slice(&failure.stdout).unwrap();
     assert_eq!(result["error"]["line"], 2);
 
-    let conflict = geomera::BRACKET.replace("length BC = 40", "length AB = 40");
+    let conflict = geomera::BRACKET.replace("BC.length = 40", "AB.length = 40");
     let failure = run(&["export", "-", "--format", "svg"], &conflict);
     assert_eq!(failure.status.code(), Some(4));
     assert!(failure.stdout.is_empty());
@@ -138,7 +138,7 @@ fn cad_json_exports_planar_relations_and_profile_vertex_aliases() {
 
 #[test]
 fn rounded_slot_exports_native_arcs_profiles_and_selective_dimensions() {
-    let source = ROUNDED_SLOT.replace("dimensions on", "dimension length Top above");
+    let source = ROUNDED_SLOT.replace("dimensions on", "dimension Top.length above");
     let cad = cad_json(&source);
     let annotations = json!([{
         "source_line": 20,
@@ -220,7 +220,7 @@ fn angular_rows_export_typed_measurements() {
         .replace("    render\n", "        Right.sweep = -180\n    render\n")
         .replace(
             "dimensions on",
-            "dimension angle X Top\n        dimension Right.sweep",
+            "dimension angle(X, Top)\n        dimension Right.sweep",
         );
     let artifact = cad_json(&source);
     let annotations = json!([
@@ -248,7 +248,7 @@ fn angular_rows_export_typed_measurements() {
 fn cad_export_keeps_unique_dimension_links_and_omits_ambiguous_links() {
     let source = geomera::BRACKET.replace(
         "    render\n        dimensions on",
-        "        length CD = length AB\n        H.diameter = 10\n        prefer angle AB = -30\n    render\n        dimension length CD below\n        dimension H.diameter\n        dimension angle AB",
+        "        CD.length = AB.length\n        H.diameter = 10\n        prefer angle(X, AB) = -30\n    render\n        dimension CD.length below\n        dimension H.diameter\n        dimension angle(X, AB)",
     );
     let artifact = cad_json(&source);
     let rows = artifact["geometry"]["dimension_annotations"]
@@ -280,8 +280,8 @@ fn cad_export_keeps_unique_dimension_links_and_omits_ambiguous_links() {
 #[test]
 fn fixed_dimension_placement_is_exported_and_invalid_sides_report_the_render_row() {
     let source = include_str!("../examples/fixed-dimensions.geom").replace(
-        "dimension length Right right 8",
-        "dimension length Right above 8",
+        "dimension Right.length right 8",
+        "dimension Right.length above 8",
     );
     let output = export(&source, "svg");
     let svg = String::from_utf8(output.stdout).unwrap();
@@ -355,7 +355,7 @@ fn hatch_diagnostics_follow_the_requested_branch_in_cli_and_mcp() {
     circle Rim, Hole
     constrain
         P.y = 0
-        distance origin P = 10
+        distance(origin, P) = 10
         Rim = (10, 0) radius 4
         Hole.center = P
         Hole.radius = 2

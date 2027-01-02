@@ -6,8 +6,8 @@ sketch drag_mixed
     spline First = controls T, A, B, J
     spline Next = controls J, C, D, L
     construction line Marker = Q -- M
-    reference material = area Base
-    reference outline = perimeter Base
+    reference material = area(Base)
+    reference outline = perimeter(Base)
     constrain
         L = (-4, 0)
         R = (4, 0)
@@ -26,6 +26,6 @@ sketch drag_mixed
         F = midpoint(W, P)
         N = midpoint(E, F)
         M = midpoint(N, Q)
-        distance B C >= 0.25
+        distance(B, C) >= 0.25
     render
         hatch Base angle 25 spacing 0.25
