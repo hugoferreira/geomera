@@ -68,24 +68,30 @@ function installSearch(container) {
       const entries = await searchIndex();
       if (current !== revision) return;
       const matches = [];
-      for (const [url, title, heading, body] of entries) {
-        const name = (title + ' ' + heading).toLowerCase();
+      for (const [url, title, heading, edition, body] of entries) {
+        const name = [title, heading, edition].join(' ').toLowerCase();
         const text = body.toLowerCase();
         if (!terms.every(term => name.includes(term) || text.includes(term))) continue;
         const score = (name.includes(query) ? 20 : 0) +
           terms.reduce((sum, term) => sum + (name.includes(term) ? 5 : 1), 0);
         const offset = Math.max(0, text.indexOf(terms[0]) - 32);
-        matches.push({ url, title, heading, snippet: (offset ? '…' : '') + body.slice(offset, offset + 135), score });
+        matches.push({ url, title, heading, edition, snippet: (offset ? '…' : '') + body.slice(offset, offset + 135), score });
       }
       matches.sort((a, b) => b.score - a.score);
       status.textContent = matches.length > 24 ? 'Showing 24 of ' + matches.length + ' matching sections.' :
         matches.length + (matches.length === 1 ? ' matching section.' : ' matching sections.');
-      for (const { url, title, heading, snippet } of matches.slice(0, 24)) {
+      for (const { url, title, heading, edition, snippet } of matches.slice(0, 24)) {
         const item = document.createElement('li');
         const link = document.createElement('a');
         const preview = document.createElement('p');
         link.href = base + url;
         link.textContent = heading ? title + ' / ' + heading : title;
+        if (edition) {
+          const label = document.createElement('span');
+          label.className = 'search-edition';
+          label.textContent = edition;
+          link.append(' ', label);
+        }
         preview.textContent = snippet;
         item.append(link, preview);
         results.append(item);
@@ -118,6 +124,12 @@ document.addEventListener('keydown', event => {
 dialog.addEventListener('click', event => {
   if (event.target === dialog) dialog.close();
   if (event.target.closest('.search-results a')) dialog.close();
+});
+dialog.addEventListener('keydown', event => {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    dialog.close();
+  }
 });
 dialog.addEventListener('close', () => searchLink.focus());
 const onPage = document.querySelector('main [data-search-ui]');

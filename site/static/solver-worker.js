@@ -17,6 +17,7 @@ self.onmessage = async ({ data: { id, source, branch } }) => {
       return;
     }
     const { memory, source_pointer, output_pointer, solve_source } = await (engine ??= start());
+    self.postMessage({ id, ready: true });
     new Uint8Array(memory.buffer, source_pointer(), bytes.length).set(bytes);
     const length = solve_source(bytes.length, branch);
     const response = decoder.decode(new Uint8Array(memory.buffer, output_pointer(), length));

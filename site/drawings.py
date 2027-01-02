@@ -105,12 +105,45 @@ EXERCISES = {
 
 
 def important_rows(source):
-    matches = (
-        "hatch ", "dimension ", "refract ", "prefer ", "rigid ", "tangent ", "smooth ",
-        "snap ", "centerline ", "centermark ", "reference ", "param ", "along ", "continue ",
-    )
-    return [(number, line.strip()) for number, line in enumerate(source.splitlines(), 1)
-            if line.strip().startswith(matches) or any(t in line for t in (" = extended(", " = intersection(", " from "))]
+    explanations = {
+        "hatch": "Clip hatch strokes to the selected profile, leaving its holes clear.",
+        "dimension": "Draw a measurement from the selected branch with the stated placement.",
+        "dimensions": "Set drawing visibility for the sketch’s dimension annotations.",
+        "refract": "Join the directed rays using the index ratio at their interface.",
+        "prefer": "Rank feasible configurations by how closely they satisfy this target.",
+        "rigid": "Preserve the reference pose’s internal shape while allowing group placement.",
+        "tangent": "Require contact with a common tangent and select any stated branch or contact point.",
+        "smooth": "Join the splines with the specified continuity at their shared endpoint.",
+        "snap": "Restrict the listed point references to sites of the declared grid.",
+        "centerline": "Draw a long–short line between the selected point references.",
+        "centermark": "Draw a cross at the path’s center.",
+        "cutline": "Locate and label the cutting plane and orient its view arrows.",
+        "reference": "Name a read-only measurement from the selected branch.",
+        "param": "Evaluate this named parameter before solving so dependent dimensions follow it.",
+        "along": "Keep the new path between the endpoints of its bounded guide.",
+        "continue": "Start the tail at the end of the guide and follow its direction.",
+        "parallel": "Constrain the two line directions to be parallel.",
+        "perpendicular": "Constrain the two line directions to meet at a right angle.",
+        "symmetric": "Relate the marked operands through reflection or central symmetry.",
+    }
+    important = []
+    for number, line in enumerate(source.splitlines(), 1):
+        row = line.strip()
+        keyword = row.partition(" ")[0]
+        explanation = explanations.get(keyword)
+        if " = extended(" in row:
+            explanation = "Locate the first eligible hit beyond the guide’s end."
+        elif " = intersection(" in row:
+            explanation = "Place this point where both referenced paths meet."
+        elif " from " in row and keyword in {"line", "arc", "ellipse", "parabola", "hyperbola", "spline"}:
+            explanation = "Give the finite path its start and end points."
+        elif re.match(r"[\w.]+\.(length|diameter|radius|sweep|major|minor) (=|>=|<=)", row):
+            explanation = "Drive or bound this path measurement with the expression on the right."
+        elif ".center = midpoint(" in row:
+            explanation = "Keep the center halfway between the two point references."
+        if explanation:
+            important.append((number, row, explanation))
+    return important
 
 
 def figure_html(url, alt, label="", *, eager=False):
