@@ -7,13 +7,22 @@ import subprocess
 def build_media(site, root):
     if not shutil.which("ffmpeg"):
         raise ValueError("Install ffmpeg to build the editor screenshots and clips.")
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(root / "assets/geomera.png"),
+                    "-vf", "scale=80:80:flags=lanczos", "-frames:v", "1",
+                    str(site.path / "assets/geomera.png")], check=True)
     output = site.path / "media"
     output.mkdir()
     for name in ("editor-preview", "editor-spline-preview"):
         subprocess.run(["ffmpeg", "-v", "error", "-i", str(root / f"docs/{name}.png"),
                         "-frames:v", "1", "-c:v", "mjpeg", "-q:v", "2",
                         str(output / f"{name}.jpg")], check=True)
-    for name in ("slotted-flange-drag", "slotted-flange-drag-detail", "hatched-spline-drag"):
+    clips = {
+        "slotted-flange-drag": ("00:00:04.000", "A drag reshapes the slotted flange. Its hatching and dimensions follow."),
+        "slotted-flange-drag-detail": ("00:00:02.500", "The flange profile follows a point moved on the canvas."),
+        "hatched-spline-drag": ("00:00:04.090", "Moving control point B changes the spline and its hatched region."),
+    }
+    for name, (end, description) in clips.items():
+        site.write(f"media/{name}.vtt", f"WEBVTT\n\n00:00:00.000 --> {end}\n{description}\n")
         source = str(root / f"docs/{name}.gif")
         subprocess.run(["ffmpeg", "-v", "error", "-i", source, "-frames:v", "1",
                         "-c:v", "mjpeg", "-q:v", "3",
@@ -45,9 +54,14 @@ def editor_media(site, html):
     for name, (label, narration, width, height) in descriptions.items():
         clip = f'''<figure class="editor-clip figure"><video controls playsinline preload="none"
           poster="{site.href(f"media/{name}.jpg")}" width="{width}" height="{height}" aria-label="{escape(label)}">
-          <source src="{site.href(f"media/{name}.mp4")}" type="video/mp4"></video>
+          <source src="{site.href(f"media/{name}.mp4")}" type="video/mp4">
+          <track kind="captions" label="English" srclang="en" src="{site.href(f"media/{name}.vtt")}"></video>
           <figcaption>{escape(narration)} <a href="{site.href(f"media/{name}.mp4")}">Download MP4</a></figcaption></figure>'''
-        html = html.replace(f"<p>{{{{clip {name}}}}}</p>", clip)
+        if name == "slotted-flange-drag-detail":
+            clip = '<details class="editor-shot"><summary>See the canvas close-up</summary>' + clip + '</details>'
+            html = html.replace("<p>{{detail-clip}}</p>", clip)
+        else:
+            html = html.replace(f"<p>{{{{clip {name}}}}}</p>", clip)
     spline = f'''<details class="editor-shot"><summary>See the full spline workspace</summary>
       <figure class="figure"><img src="{site.href("media/editor-spline-preview.jpg")}" width="1600" height="1003"
       loading="lazy" alt="The rational quarter-circle source and its hatched profile in the editor.">

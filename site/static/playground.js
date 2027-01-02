@@ -127,18 +127,32 @@ function cancelWorker() {
   solving = undefined;
 }
 
+function deadline(seconds, message) {
+  clearTimeout(watchdog);
+  watchdog = setTimeout(() => {
+    cancelWorker();
+    showResult({ status: 'timeout', diagnostics: [{ message }] });
+  }, seconds * 1000);
+}
+
 function solve() {
   clearTimeout(debounce);
   if (solving !== undefined) cancelWorker();
   const id = ++job;
   solving = id;
-  status.textContent = 'Solving…';
+  status.textContent = worker ? 'Solving…' : 'Loading local solver…';
+  downloadDrawing.disabled = true;
   showDiagnostics([]);
   try {
     if (!worker) {
       worker = new Worker(new URL('./solver-worker.js', import.meta.url), { type: 'module' });
       worker.onmessage = ({ data }) => {
         if (data.id !== job) return;
+        if (data.ready) {
+          status.textContent = 'Solving…';
+          deadline(4, 'The browser stopped this solve after four seconds.');
+          return;
+        }
         clearTimeout(watchdog);
         solving = undefined;
         showResult(data);
@@ -149,10 +163,7 @@ function solve() {
       };
     }
     worker.postMessage({ id, source: source.value, branch: Number(branch.value) });
-    watchdog = setTimeout(() => {
-      cancelWorker();
-      showResult({ status: 'timeout', diagnostics: [{ message: 'The browser stopped this solve after four seconds.' }] });
-    }, 4000);
+    deadline(20, 'The browser could not load the solver within twenty seconds. Check your connection and try again.');
   } catch {
     cancelWorker();
     showResult({ status: 'unavailable', diagnostics: [{ message: 'Web workers are unavailable in this browser.' }] });
@@ -241,7 +252,9 @@ function download(url, suffix) {
 source.disabled = false;
 source.addEventListener('input', () => { branch.value = '0'; changed(); });
 source.addEventListener('scroll', syncScroll);
-document.querySelector('#run-sketch').addEventListener('click', solve);
+const run = document.querySelector('#run-sketch');
+run.disabled = false;
+run.addEventListener('click', solve);
 source.addEventListener('keydown', event => {
   if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); solve(); }
 });
@@ -284,5 +297,4 @@ downloadSource.addEventListener('click', () => {
 });
 downloadDrawing.addEventListener('click', () => { if (drawingUrl) download(drawingUrl, '.svg'); });
 
-document.querySelector('.playground').hidden = false;
 loadFromUrl();

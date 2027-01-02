@@ -49,5 +49,6 @@ const linkage = readFileSync('examples/linkage-branches.geom', 'utf8');
 assert.notEqual(web(linkage, 0).svg, web(linkage, 1).svg);
 assert.equal(web('sketch broken\n    bad declaration').diagnostics[0].line, 2);
 assert.equal(web(linkage + '# ✓').highlights.at(-1).at(-2)[1], '# ✓');
-assert.equal(api.solve_source(65537, 0) > 0, true);
+const oversize = api.solve_source(65537, 0);
+assert.equal(JSON.parse(decoder.decode(new Uint8Array(api.memory.buffer, api.output_pointer(), oversize))).status, 'limit');
 console.log('Compared native and WebAssembly solve and drawing results for ' + examples.length + ' examples.');

@@ -7,8 +7,9 @@ Create a dimensioned bracket with a centered bore in about five minutes.
 ## Choose where to work
 
 [Download Geomera for Apple silicon](https://github.com/hugoferreira/geomera/releases/download/v0.1.0/Geomera-0.1.0-macOS-arm64.zip).
-Extract the ZIP and open **Geomera.app**. Choose **New sketch** in the editor,
-then paste a complete step into the source pane. The same ZIP includes
+Extract the ZIP and open **Geomera.app**. It starts with a built-in bracket.
+Select its source in the left pane and replace it with a complete step below.
+The same ZIP includes
 `geomera` for the terminal. The source-built CLI is available on machines with
 a supported Rust toolchain. [Build from source](#build-the-published-version)
 

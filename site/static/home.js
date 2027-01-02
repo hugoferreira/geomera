@@ -9,7 +9,7 @@ try {
   const response = await fetch(base + 'demo/bracket.json');
   if (!response.ok) throw new Error('Demonstration data unavailable');
   const variants = await response.json();
-  document.querySelector('.range').hidden = false;
+  input.disabled = false;
   function showWidth() {
     const variant = variants[(Number(input.value) - Number(input.min)) / Number(input.step)];
     const [width, depth, bore] = variant.dimensions;

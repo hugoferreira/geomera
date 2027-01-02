@@ -2,6 +2,7 @@
 """Verify the documented CLI, MCP, Rust and full-sketch reference examples."""
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -77,7 +78,11 @@ def verify_mcp(cli):
 def verify_rust():
     usage = (ROOT / "docs/usage.md").read_text()
     snippet = re.search(r"```rust\n(.*?)\n```", usage, re.S)[1]
-    with TemporaryDirectory(prefix="geomera-rust-guide-") as directory:
+    target = ROOT / "target"
+    target.mkdir(exist_ok=True)
+    env = os.environ.copy()
+    env.setdefault("CARGO_TARGET_DIR", str(target))
+    with TemporaryDirectory(prefix="geomera-rust-guide-", dir=target) as directory:
         path = Path(directory)
         (path / "src").mkdir()
         (path / "src/main.rs").write_text(snippet)
@@ -85,7 +90,7 @@ def verify_rust():
             '[package]\nname = "geomera-website-integration-check"\nversion = "0.1.0"\nedition = "2024"\n'
             f'[dependencies]\ngeomera = {{ path = {json.dumps(str(ROOT))}, default-features = false }}\n'
         )
-        subprocess.run(["cargo", "run", "--offline", "--quiet"], cwd=path, check=True, timeout=180)
+        subprocess.run(["cargo", "run", "--offline", "--quiet"], cwd=path, env=env, check=True, timeout=180)
         ElementTree.parse(path / "bracket.svg")
 
 

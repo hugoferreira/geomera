@@ -42,8 +42,9 @@ show how a canvas edit updates geometry.
 
 {{clip slotted-flange-drag}}
 
-[Open the flange sketch](/examples/slotted-flange/) ·
-[Canvas close-up](/media/slotted-flange-drag-detail.mp4)
+[Open the flange sketch](/examples/slotted-flange/)
+
+{{detail-clip}}
 
 {{clip hatched-spline-drag}}
 

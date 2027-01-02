@@ -42,7 +42,8 @@ def gallery(site, root, Page):
             site.write(f"drawings/{name}-outline.svg", site.native.figure(bare, name).svg)
             views.append((name + "-outline", "Dimension annotations hidden"))
         rows = important_rows(source)[:8]
-        notes = "".join(f"<li>Line {row} <code>{escape(code)}</code></li>" for row, code in rows)
+        notes = "".join(f"<li>Line {row} <code>{escape(code)}</code><br>{escape(note)}</li>"
+                        for row, code, note in rows)
         related = [key for key, entry in entries.items() if key != name and entry[4] == topic][:3]
         if not related:
             related = ["bracket", "parametric-bracket"]
@@ -57,7 +58,7 @@ def gallery(site, root, Page):
         extra = "".join(figure_html(site.href(f"drawings/{view}.svg"), label, label) for view, label in views)
         body = (f'<p class="meta">{escape(summary)}</p>{actions}<div class="example-pair">'
                 f'{figure_html(site.href(f"drawings/{name}.svg"), alt, "Preferred branch", eager=True)}'
-                f'{site.code(source, "geom", [row for row, _ in rows])}</div>'
+                f'{site.code(source, "geom", [row for row, _, _ in rows])}</div>'
                 f'{f"<div class=example-views>{extra}</div>" if extra else ""}'
                 '<div class="example-notes prose"><div><h2>Read the sketch</h2>'
                 f'<p>{escape(description)}</p>{f"<ul>{notes}</ul>" if notes else ""}'
@@ -84,7 +85,10 @@ def gallery(site, root, Page):
                f'<label>Experience<select id="gallery-level"><option value="">All levels</option>{options(levels)}</select></label>'
                f'<label>Topic<select id="gallery-topic"><option value="">All topics</option>{options(topics)}</select></label>'
                '<p role="status" id="gallery-count"></p></div>')
-    ordered = sorted(entries, key=lambda key: ((levels + [""]).index(entries[key][3]), entries[key][0]))
+    featured = ["slotted-flange", "parametric-bracket", "rounded-slot", "rational-quarter-circle",
+                "linkage-branches", "stepped-section"]
+    ordered = featured + sorted(entries.keys() - set(featured),
+                                key=lambda key: ((levels + [""]).index(entries[key][3]), entries[key][0]))
     site.page(Page("examples/", "Example gallery", f"Explore {len(entries)} solved sketches, from a first bracket to hatched sections and optical refraction.", "", "development"),
               f'{filters}<div class="example-grid" id="gallery">{cards(ordered)}</div>', wide=True, script="gallery.js")
     return entries, cards
@@ -114,6 +118,8 @@ def homepage(site, Page, entries, cards):
         svg = re.sub(r'viewBox="[^"]+"', f'viewBox="{camera}"', view[-1], count=1)
         # Recolor the dimensions for the plate. Geometry and label placement stay as exported.
         svg = svg.replace("#355d70", "#8c4817")
+        svg = re.sub(r'stroke-width="([0-9.]+)"',
+                     lambda match: f'stroke-width="{float(match[1]) * 1.4:.5f}"', svg)
         site.write(variant["drawing"].removeprefix(site.base), svg)
     site.write("demo/bracket.json", json.dumps(variants))
     initial = variants[2]
@@ -142,8 +148,9 @@ def homepage(site, Page, entries, cards):
       <div class="workbench-bar"><span>Solved drawing</span><a href="{site.href("playground/?example=parametric-bracket")}">Live playground ↗</a></div>
       <div class="workbench-plate"><img id="demo-drawing" src="{initial["drawing"]}" alt="Bracket with a 60 mm width, 30 mm depth, and 10 mm bore" width="600" height="300"></div>
       <div class="workbench-controls">
-        <div class="range" hidden><label for="demo-width">Width <output id="demo-value" for="demo-width">6 cm</output></label>
-        <input id="demo-width" type="range" min="50" max="80" step="5" value="60" aria-valuetext="6 centimeters"></div>
+        <noscript><style>.range {{ display: none }}</style></noscript>
+        <div class="range"><label for="demo-width">Width <output id="demo-value" for="demo-width">6 cm</output></label>
+        <input id="demo-width" type="range" min="50" max="80" step="5" value="60" aria-valuetext="6 centimeters" disabled></div>
         <div class="demo-dimensions" aria-live="polite"><span>Width <strong>{dim[0]}</strong></span><span>Depth <strong>{dim[1]}</strong></span><span>Bore <strong>{dim[2]}</strong></span></div>
       </div>
     </div>
@@ -167,15 +174,14 @@ def homepage(site, Page, entries, cards):
 def playground(site, Page, entries):
     options = "".join(f'<option value="{name}">{escape(entry[0])}</option>' for name, entry in entries.items())
     body = f'''
-<noscript><p>The local solver runs in a browser worker. Enable JavaScript to edit a sketch, or browse the
+<noscript><style>.playground {{ display: none }}</style><p>The local solver runs in a browser worker. Enable JavaScript to edit a sketch, or browse the
 <a href="{site.href("examples/")}">pre-rendered examples</a>.</p></noscript>
-<section class="playground" aria-label="Sketch workspace" hidden>
+<section class="playground" aria-label="Sketch workspace">
   <div class="play-controls">
     <label>Example <select id="play-example">{options}</select></label>
-    <label>Solution <select id="play-branch" disabled></select></label>
-    <label hidden>Bracket width (cm) <input id="play-width" type="number" min="0.001" step="0.5"></label>
-    <button type="button" class="button primary" id="run-sketch">Solve</button>
-    <button type="button" id="reset-sketch">Reset</button>
+    <label>Solution <select id="play-branch" disabled><option value="0">0 · Preferred</option></select></label>
+    <button type="button" class="button primary" id="run-sketch" disabled>Solve</button>
+    <button type="button" id="reset-sketch" disabled>Reset</button>
   </div>
   <div class="play-workspace">
     <div><label class="workbench-bar" for="source">Sketch source <span>Ctrl/⌘ + Enter to solve</span></label>
@@ -185,7 +191,10 @@ def playground(site, Page, entries):
     <div class="drawing"><img id="play-drawing" alt="Solved drawing of the current sketch" hidden>
     <p id="no-drawing">Choose a sketch to solve it on this device.</p></div></div>
   </div>
-  <p id="play-status" class="play-status" role="status">Starting the solver…</p>
+  <div class="play-result-bar">
+    <p id="play-status" class="play-status" role="status">Starting the solver…</p>
+    <label hidden>Bracket width (cm) <input id="play-width" type="number" min="0.001" step="0.5" value="6"></label>
+  </div>
   <ul id="play-diagnostics" aria-label="Solve diagnostics" hidden></ul>
   <div class="actions">
     <button type="button" id="copy-sketch" data-label="Copy source">Copy source</button>

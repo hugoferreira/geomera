@@ -60,6 +60,11 @@ for adr in sorted((ROOT / "docs/adr").glob("[0-9]*.md")):
         "Architecture decision record.", "Internals",
     )
 
+READING_ORDER = [
+    ("Releases and downloads", "releases/"), ("First drawing", "start/"), ("Lessons", "learn/"),
+    ("Troubleshooting", "learn/troubleshooting/"), ("Native editor", "editor/"),
+    ("Automation guides", "integrations/"), ("How Geomera works", "internals/"),
+]
 GROUPS = {
     "Start": [("First drawing", "start/"), ("Releases and downloads", "releases/")],
     "Learn": [("Lessons", "learn/"), ("Troubleshooting", "learn/troubleshooting/")],
@@ -185,7 +190,10 @@ class Site:
             for child in token.children or ():
                 attr = {"link_open": "href", "image": "src"}.get(child.type)
                 if attr:
-                    child.attrSet(attr, self.resolve(child.attrGet(attr), source, page.edition))
+                    url = self.resolve(child.attrGet(attr), source, page.edition)
+                    child.attrSet(attr, url)
+                    if attr == "href" and url.startswith(self.href("sources/")) and url.endswith(".geom"):
+                        child.attrSet("download", "")
         if tokens and tokens[0].tag == "h1":
             tokens = tokens[3:]
         rendered = self.markdown.renderer.render(tokens, self.markdown.options, {})
@@ -267,6 +275,18 @@ class Site:
         return (f'<div class="edition"><strong>Release {escape(page.edition)}</strong>'
                 f'<a href="{self.href("releases/")}">Versions and downloads →</a></div>')
 
+    def reading_links(self, route):
+        ordered = [path for _, path in READING_ORDER]
+        if route not in ordered:
+            return ""
+        index = ordered.index(route)
+        links = []
+        for offset, label in ((-1, "Previous"), (1, "Next")):
+            if 0 <= index + offset < len(ordered):
+                title, path = READING_ORDER[index + offset]
+                links.append(f'<a href="{self.href(path)}"><span>{label}</span>{escape(title)}</a>')
+        return '<nav class="reading-links" aria-label="Continue reading">' + "".join(links) + "</nav>"
+
     def page(self, page, body, *, toc=(), wide=False, home=False, script=""):
         def nav_link(label, route):
             current = ' aria-current="page"' if page.route == route else ""
@@ -283,8 +303,9 @@ class Site:
         heading = "" if home else (f'{self.version(page)}<h1>{escape(page.title)}</h1>'
                                    f'<p class="lede">{escape(page.description)}</p>')
         if not wide:
-            body = ('<div class="doc-layout">' + sidebar + outline
-                    + f'<article class="prose">{heading}{body}</article></div>')
+            layout = "doc-layout cheat-sheet" if page.route == "reference/cheat-sheet/" else "doc-layout"
+            body = (f'<div class="{layout}">' + sidebar + outline
+                    + f'<article class="prose">{heading}{body}{self.reading_links(page.route)}</article></div>')
         elif not home:
             body = f'<div class="page-heading">{heading}</div>{body}'
         current_url = f"https://hugoferreira.github.io{self.href(page.route)}"
@@ -335,7 +356,6 @@ class Site:
         for file in sorted((SITE / "static").iterdir()):
             if file.is_file():
                 self.copy(file, "assets/" + file.name)
-        self.copy(ROOT / "assets/geomera.png", "assets/geomera.png")
         self.copy(self.wasm, "assets/geomera_web.wasm")
         build_media(self, ROOT)
         for source, spec in DOCS.items():
@@ -400,7 +420,10 @@ class SearchText(HTMLParser):
             body = " ".join(" ".join(content).split())
             url = self.page.route + (f"#{fragment}" if fragment else "")
             name = " ".join("".join(label).split())
-            yield [url, self.page.title, name, body]
+            edition = self.page.edition
+            if edition == "development":
+                edition = "Development"
+            yield [url, self.page.title, name, edition, body]
 
 
 class LocalLinks(HTMLParser):
