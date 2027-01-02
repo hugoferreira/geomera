@@ -1,6 +1,6 @@
 //! DXF drawing export with native CAD entities and layers.
 use super::{DrawingExport, curve_export_tolerance, drawing_size};
-use crate::dimensions::{estimated_label, layout_dimensions};
+use crate::dimensions::{estimated_label, export_dimension_layout};
 use crate::presentation::{visible_arcs, visible_curves};
 use crate::{
     CurveShape, DimensionArc, DimensionLayout, Geometry, LineStyle, Position, Units,
@@ -25,7 +25,8 @@ pub fn render_dxf_with_diagnostics(geometry: &Geometry) -> DrawingExport {
     let mut dxf = format!(
         "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1015\n9\n$INSUNITS\n70\n{units}\n9\n$MEASUREMENT\n70\n{measurement}\n0\nENDSEC\n0\nSECTION\n2\nTABLES\n"
     );
-    let size = drawing_size(view_bounds(geometry));
+    let bounds = view_bounds(geometry);
+    let size = drawing_size(bounds);
     let visible_lines = geometry
         .lines
         .iter()
@@ -298,9 +299,7 @@ pub fn render_dxf_with_diagnostics(geometry: &Geometry) -> DrawingExport {
         drawings,
         mut diagnostics,
         ..
-    } = layout_dimensions(geometry, height, None, |label| {
-        estimated_label(label, height)
-    });
+    } = export_dimension_layout(geometry, height, bounds);
     diagnostics.extend(curve_diagnostics);
     for dimension in drawings {
         for segment in dimension.strokes {

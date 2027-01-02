@@ -300,7 +300,7 @@ impl<'source> Expression<'_, 'source> {
         } else if let Some(unit) = suffix.and_then(Units::from_source) {
             (
                 QuantityKind::Length,
-                millimetres(unit) / millimetres(self.units),
+                unit.millimetres() / self.units.millimetres(),
             )
         } else {
             return Ok(Quantity {
@@ -373,13 +373,4 @@ fn combine(lhs: Quantity, rhs: Quantity, operator: S, line: usize) -> Result<Qua
         value: checked(value, line)?,
         kind,
     })
-}
-
-fn millimetres(unit: Units) -> f64 {
-    match unit {
-        Units::Mm => 1.0,
-        Units::Cm => 10.0,
-        Units::M => 1000.0,
-        Units::In => 25.4,
-    }
 }

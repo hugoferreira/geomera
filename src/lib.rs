@@ -145,6 +145,15 @@ impl Units {
     fn from_source(text: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|unit| unit.spelling() == text)
     }
+
+    const fn millimetres(self) -> f64 {
+        match self {
+            Self::Mm => 1.0,
+            Self::Cm => 10.0,
+            Self::M => 1000.0,
+            Self::In => 25.4,
+        }
+    }
 }
 
 impl fmt::Display for Units {

@@ -1,6 +1,6 @@
 //! Section hatching derived from closed profile boundaries.
 use super::{BoundaryPath, Round, ends};
-use crate::{Boundary, Diagnostic, Geometry, PathEdge, Position, Units, diagnostic};
+use crate::{Boundary, Diagnostic, Geometry, PathEdge, Position, diagnostic};
 use serde::Serialize;
 use std::f64::consts::FRAC_PI_2;
 
@@ -68,12 +68,10 @@ fn resolve(
     geometry: &Geometry,
     annotations: &[HatchAnnotation],
 ) -> (Vec<HatchRegion>, Vec<Diagnostic>) {
-    let default_spacing = match geometry.units {
-        Units::Mm => 2.0,
-        Units::Cm => 0.2,
-        Units::M => 0.002,
-        Units::In => 2.0 / 25.4,
-    };
+    if annotations.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let default_spacing = 2.0 / geometry.units.millimetres();
     let mut regions = vec![None::<HatchRegion>; geometry.profiles.len()];
     let mut conflicts = vec![false; geometry.profiles.len()];
     let mut diagnostics = Vec::new();
@@ -166,7 +164,8 @@ pub fn hatch_strokes(geometry: &Geometry, minimum_spacing: f64) -> Vec<[Position
     let mut strokes = Vec::new();
     for &region in &geometry.hatch_regions {
         if region.spacing >= minimum_spacing {
-            Pattern::new(geometry, region).clip(&mut strokes);
+            let profile = &geometry.profiles[region.profile];
+            Pattern::new(geometry, region).clip(geometry, &profile.holes, &mut strokes);
         }
     }
     strokes
@@ -184,19 +183,13 @@ impl<'a> Pattern<'a> {
     fn new(geometry: &'a Geometry, region: HatchRegion) -> Self {
         let rotation = region.angle.to_radians();
         let profile = &geometry.profiles[region.profile];
-        let mut paths = boundary_paths(geometry, &profile.boundary, rotation);
+        let paths = boundary_paths(geometry, &profile.boundary, rotation);
         let (min_y, max_y) = paths
             .iter()
             .flat_map(y_extents)
             .fold((f64::INFINITY, f64::NEG_INFINITY), |(min, max), y| {
                 (min.min(y), max.max(y))
             });
-        paths.extend(
-            profile
-                .holes
-                .iter()
-                .flat_map(|hole| boundary_paths(geometry, hole, rotation)),
-        );
         Self {
             paths,
             rotation,
@@ -214,10 +207,21 @@ impl<'a> Pattern<'a> {
         (first.abs() <= limit && end.abs() <= limit).then_some(first as i64..end as i64)
     }
 
-    fn clip(&self, strokes: &mut Vec<[Position; 2]>) {
+    fn clip(
+        mut self,
+        geometry: &'a Geometry,
+        holes: &[Boundary],
+        strokes: &mut Vec<[Position; 2]>,
+    ) {
         let Some(rows) = self.rows().filter(|rows| rows.end - rows.start <= 4096) else {
             return;
         };
+        let rotation = self.rotation;
+        self.paths.extend(
+            holes
+                .iter()
+                .flat_map(|hole| boundary_paths(geometry, hole, rotation)),
+        );
         let mut crossings = Vec::new();
         let mut along_boundary = Vec::new();
         for row in rows {

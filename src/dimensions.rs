@@ -432,7 +432,7 @@ pub fn dimension_drawings(
     text_height: f64,
     measure: impl Fn(&str) -> (f64, f64),
 ) -> Vec<DimensionDrawing> {
-    layout_dimensions(geometry, text_height, None, measure).drawings
+    layout_dimensions(geometry, text_height, None, None, measure).drawings
 }
 
 /// Canvas bounds and the inset area available for preview labels in sketch units.
@@ -470,13 +470,24 @@ pub fn preview_dimension_layout(
     viewport: DimensionViewport,
     measure: impl Fn(&str) -> (f64, f64),
 ) -> DimensionLayout {
-    layout_dimensions(geometry, text_height, Some(viewport), measure)
+    layout_dimensions(geometry, text_height, Some(viewport), None, measure)
 }
 
-pub(crate) fn layout_dimensions(
+pub(crate) fn export_dimension_layout(
+    geometry: &Geometry,
+    text_height: f64,
+    bounds: Bounds,
+) -> DimensionLayout {
+    layout_dimensions(geometry, text_height, None, Some(bounds), |label| {
+        estimated_label(label, text_height)
+    })
+}
+
+fn layout_dimensions(
     geometry: &Geometry,
     text_height: f64,
     viewport: Option<DimensionViewport>,
+    bounds: Option<Bounds>,
     measure: impl Fn(&str) -> (f64, f64),
 ) -> DimensionLayout {
     if !geometry.render.dimensions || !text_height.is_finite() || text_height <= 0.0 {
@@ -485,7 +496,7 @@ pub(crate) fn layout_dimensions(
 
     let visible = |construction: bool| geometry.render.construction || !construction;
     let position = |point: usize| geometry.points[point].position;
-    let bounds = view_bounds(geometry);
+    let bounds = bounds.unwrap_or_else(|| view_bounds(geometry));
     let middle = bounds.min.midpoint(bounds.max);
     let lines = geometry
         .lines
@@ -1548,7 +1559,7 @@ mod tests {
         dimension Edge.length above 8
 ";
         let geometry = solve_geometry(source);
-        let layout = layout_dimensions(&geometry, 0.25, None, |_| (2.0, 0.25));
+        let layout = layout_dimensions(&geometry, 0.25, None, None, |_| (2.0, 0.25));
         assert_eq!(layout.drawings[0].anchor.y, 8.0);
         assert_eq!(layout.diagnostics.len(), 1);
         assert_eq!(layout.diagnostics[0].code, "dimension_collision");
@@ -1599,7 +1610,7 @@ mod tests {
         dimension Edge.length below 10
 ";
         let geometry = solve_geometry(source);
-        let layout = layout_dimensions(&geometry, 0.25, None, |_| (2.0, 0.25));
+        let layout = layout_dimensions(&geometry, 0.25, None, None, |_| (2.0, 0.25));
         assert_eq!(layout.drawings.len(), 2);
         assert_eq!(layout.diagnostics[0].code, "dimension_collision");
         assert_eq!(layout.diagnostics[0].line, Some(9));
@@ -1619,7 +1630,9 @@ mod tests {
         dimension projection(D, E, Y) right
 ";
         let geometry = solve_geometry(source);
-        let layout = layout_dimensions(&geometry, 3.5, None, |label| estimated_label(label, 3.5));
+        let layout = layout_dimensions(&geometry, 3.5, None, None, |label| {
+            estimated_label(label, 3.5)
+        });
         let [fixed, automatic] = layout.drawings.as_slice() else {
             panic!("expected both dimensions")
         };

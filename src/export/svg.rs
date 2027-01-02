@@ -1,6 +1,6 @@
 //! SVG drawing export with y-up geometry mapped into SVG coordinates.
 use super::{DrawingExport, curve_export_tolerance, drawing_size};
-use crate::dimensions::{estimated_label, layout_dimensions};
+use crate::dimensions::{estimated_label, export_dimension_layout};
 use crate::presentation::{visible_arcs, visible_curves};
 use crate::{
     CurveShape, DimensionArc, DimensionDrawing, DimensionLayout, Geometry, LineStyle, Position,
@@ -28,7 +28,7 @@ pub fn render_svg_with_diagnostics(geometry: &Geometry) -> DrawingExport {
         drawings,
         diagnostics,
         ..
-    } = layout_dimensions(geometry, font, None, |label| estimated_label(label, font));
+    } = export_dimension_layout(geometry, font, bounds);
     let dimension_points = drawings.iter().flat_map(|dimension| {
         dimension
             .strokes
