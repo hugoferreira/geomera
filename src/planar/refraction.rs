@@ -1,5 +1,7 @@
 //! Snell's law for directed planar rays meeting a straight interface.
-use super::{Evaluation, Locus, Measurements, PointRef, Position, ResidualValues, Residuals};
+use super::{
+    Evaluation, Locus, Measurements, ParameterValues, PointRef, Position, ResidualValues, Residuals,
+};
 use serde::Serialize;
 
 // A grazing direction does not cross the interface. Reserve an angular
@@ -55,7 +57,7 @@ impl Sample {
 }
 
 impl Refraction {
-    fn sample(&self, state: &Evaluation<'_>) -> Sample {
+    fn sample(&self, state: &Evaluation<'_, impl ParameterValues>) -> Sample {
         let (incident_start, incident_end) = state.endpoints(self.incident);
         let (refracted_start, refracted_end) = state.endpoints(self.refracted);
         let (interface_start, tangent) = state.frame(self.interface.locus());
@@ -69,7 +71,7 @@ impl Refraction {
         }
     }
 
-    pub(super) fn residual(&self, state: &Evaluation<'_>) -> Residuals {
+    pub(super) fn residual(&self, state: &Evaluation<'_, impl ParameterValues>) -> Residuals {
         let sample = self.sample(state);
         let point = state.point(self.contact);
         let incident_gap = sample.incident_end.minus(point);
@@ -104,7 +106,7 @@ impl Refraction {
         )
     }
 
-    pub(super) fn valid(&self, state: &Evaluation<'_>) -> bool {
+    pub(super) fn valid(&self, state: &Evaluation<'_, impl ParameterValues>) -> bool {
         let sample = self.sample(state);
         let directions = sample.directions();
         let [from, to] = directions.map(|direction| sample.tangent.dot(direction));
@@ -166,7 +168,7 @@ mod tests {
         let state = Evaluation {
             sketch: &sketch,
             scale: 1.0,
-            read: &|i| values[i / 2][i % 2],
+            values: values.as_flattened(),
         };
         let refraction = Refraction {
             incident: 0,

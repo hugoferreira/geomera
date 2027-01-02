@@ -312,7 +312,7 @@ pub(crate) fn seed_spline_points(
     }
 }
 
-impl Evaluation<'_> {
+impl<R: ParameterValues> Evaluation<'_, R> {
     pub(super) fn ellipse(&self, index: usize) -> Ellipse {
         let [center, major, minor] = ellipse_tips(self.sketch, index)
             .expect("ellipse receiver")
@@ -493,7 +493,7 @@ impl Evaluation<'_> {
             .definition
             .sweep_slot()
             .map_or(TAU, |slot| {
-                (self.read)(self.sketch.curve_sweep_offset(slot))
+                self.values.at(self.sketch.curve_sweep_offset(slot))
             })
     }
 

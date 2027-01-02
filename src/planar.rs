@@ -325,7 +325,7 @@ impl RigidPose {
         Self { pose, anchor }
     }
 
-    fn residual(&self, state: &Evaluation<'_>) -> ResidualValues {
+    fn residual(&self, state: &Evaluation<'_, impl ParameterValues>) -> ResidualValues {
         let (start_ref, start_target) = self.pose.points[0];
         let start = state.point(start_ref);
         let mut rows = state.radii_residual(&self.pose);
@@ -356,7 +356,7 @@ impl RigidPose {
         rows
     }
 
-    fn valid(&self, state: &Evaluation<'_>) -> bool {
+    fn valid(&self, state: &Evaluation<'_, impl ParameterValues>) -> bool {
         self.anchor.is_none_or(|anchor| {
             state
                 .point(self.pose.points[0].0)
@@ -518,7 +518,7 @@ impl Planar {
         (value.abs() >= 1e-6).then_some(value.abs())
     }
 
-    pub(super) fn valid(&self, state: &Evaluation<'_>) -> bool {
+    pub(super) fn valid(&self, state: &Evaluation<'_, impl ParameterValues>) -> bool {
         match *self {
             Self::Tangent { pair, .. } => {
                 pair.round_pair().is_none_or(|(first, second, branch)| {
@@ -565,15 +565,15 @@ impl Planar {
         self.residual(&Evaluation {
             sketch,
             scale: 1.0,
-            read: &|index| {
+            values: (&|index| {
                 parameters.borrow_mut().push(index);
                 0.0
-            },
+            }) as &dyn Fn(usize) -> f64,
         });
         parameters.into_inner()
     }
 
-    pub(super) fn residual(&self, state: &Evaluation<'_>) -> Residuals {
+    pub(super) fn residual(&self, state: &Evaluation<'_, impl ParameterValues>) -> Residuals {
         let point = |reference| state.point(reference);
         let pair = |p: Position| ResidualValues::from_slice(&[p.x, p.y]);
         let equalities = match self {
@@ -796,10 +796,28 @@ impl Planar {
     }
 }
 
-pub(super) struct Evaluation<'a> {
+pub(super) struct Evaluation<'a, R = &'a [f64]> {
     pub sketch: &'a Sketch,
     pub scale: f64,
-    pub read: &'a dyn Fn(usize) -> f64,
+    pub values: R,
+}
+
+// Numerical refinement reads a parameter slice. Dependency tracing and
+// partially fixed geometry use a callback without copying the parameters.
+pub(super) trait ParameterValues {
+    fn at(&self, index: usize) -> f64;
+}
+
+impl ParameterValues for &[f64] {
+    fn at(&self, index: usize) -> f64 {
+        self[index]
+    }
+}
+
+impl ParameterValues for &dyn Fn(usize) -> f64 {
+    fn at(&self, index: usize) -> f64 {
+        self(index)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -858,7 +876,7 @@ impl Contact {
         }
     }
 
-    fn arc_bounds(self, state: &Evaluation<'_>) -> impl Iterator<Item = f64> {
+    fn arc_bounds(self, state: &Evaluation<'_, impl ParameterValues>) -> impl Iterator<Item = f64> {
         let bound = |curve, radial| match curve {
             RoundCurve::Circle(_) | RoundCurve::SupportingArc(_) => None,
             RoundCurve::Arc(index) => Some(state.arc(index).outside(radial)),
@@ -942,16 +960,16 @@ pub(super) trait Measurements {
     }
 }
 
-impl Measurements for Evaluation<'_> {
+impl<R: ParameterValues> Measurements for Evaluation<'_, R> {
     fn point(&self, reference: PointRef) -> Position {
         match reference.offset(self.sketch) {
-            Some(offset) => Position::new((self.read)(offset), (self.read)(offset + 1)),
+            Some(offset) => Position::new(self.values.at(offset), self.values.at(offset + 1)),
             None => Position::new(0.0, 0.0),
         }
     }
 
     fn radius(&self, circle: usize) -> f64 {
-        (self.read)(self.sketch.circle_offset(circle) + 2)
+        self.values.at(self.sketch.circle_offset(circle) + 2)
     }
 
     fn endpoints(&self, line: usize) -> (Position, Position) {
@@ -1024,7 +1042,7 @@ impl Measurements for Geometry {
     }
 }
 
-impl Evaluation<'_> {
+impl<R: ParameterValues> Evaluation<'_, R> {
     fn arc(&self, index: usize) -> ArcSample {
         let arc = &self.sketch.arcs[index];
         let center = self.point(PointRef::Point(arc.center));
@@ -1037,7 +1055,7 @@ impl Evaluation<'_> {
     }
 
     fn sweep(&self, index: usize) -> f64 {
-        (self.read)(self.sketch.arc_offset(index))
+        self.values.at(self.sketch.arc_offset(index))
     }
 
     fn symmetry(&self, pairs: &[(PointRef, PointRef)], symmetry: Symmetry) -> ResidualValues {

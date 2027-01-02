@@ -1,7 +1,7 @@
 //! First isolated hits on a line's forward ray or an arc's remaining sweep.
 use super::{
-    ArcSample, Evaluation, ExtensionGuide, ExtensionTarget, Locus, Measurements, Planar, PointRef,
-    Position,
+    ArcSample, Evaluation, ExtensionGuide, ExtensionTarget, Locus, Measurements, ParameterValues,
+    Planar, PointRef, Position,
 };
 use crate::arc_geometry::outside_sweep;
 use crate::solver::{ResidualValues, Residuals};
@@ -178,7 +178,7 @@ impl ArcExtension {
     }
 }
 
-impl Evaluation<'_> {
+impl<R: ParameterValues> Evaluation<'_, R> {
     fn extension_ray(&self, guide: usize) -> Ray {
         let (start, end) = self.endpoints(guide);
         let run = end.minus(start);
@@ -341,7 +341,10 @@ impl Evaluation<'_> {
 }
 
 impl Planar {
-    pub(crate) fn extended_seed(&self, state: &Evaluation<'_>) -> Option<(PointRef, Position)> {
+    pub(crate) fn extended_seed(
+        &self,
+        state: &Evaluation<'_, impl ParameterValues>,
+    ) -> Option<(PointRef, Position)> {
         let Self::Extended { hit, guide, target } = *self else {
             return None;
         };
@@ -351,7 +354,10 @@ impl Planar {
             .map(|position| (hit, position))
     }
 
-    pub(crate) fn extension_failure(&self, state: &Evaluation<'_>) -> Option<&'static str> {
+    pub(crate) fn extension_failure(
+        &self,
+        state: &Evaluation<'_, impl ParameterValues>,
+    ) -> Option<&'static str> {
         if let Self::Extended { guide, target, .. } = *self {
             state
                 .extension_hit(guide, target)

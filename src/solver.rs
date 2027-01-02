@@ -263,7 +263,7 @@ impl<'a> Graph<'a> {
                 return relation.residual(&planar::Evaluation {
                     sketch: self.sketch,
                     scale: self.scale,
-                    read: &|index| x[index],
+                    values: x,
                 });
             }
             Relation::Fix(index, target) => pair(
@@ -395,7 +395,7 @@ impl<'a> Graph<'a> {
             Relation::Planar(relation) => relation.valid(&planar::Evaluation {
                 sketch: self.sketch,
                 scale: self.scale,
-                read: &|index| x[index],
+                values: x,
             }),
             _ => true,
         }
@@ -767,7 +767,7 @@ fn seed(graph: &Graph<'_>, attempt: usize) -> Vec<f64> {
                     relation.extended_seed(&planar::Evaluation {
                         sketch,
                         scale: graph.scale,
-                        read: &|index| x[index],
+                        values: x.as_slice(),
                     })
                     && (!locked[graph.point_vertices[point]]
                         || matches!(target, planar::ExtensionTarget::Point(_)))
@@ -1468,12 +1468,12 @@ fn contradiction(sketch: &Sketch, vertices: &[usize]) -> Option<Diagnostic> {
             let failure = relation.extension_failure(&planar::Evaluation {
                 sketch,
                 scale,
-                read: &|index| {
+                values: (&|index: usize| {
                     values[index].unwrap_or_else(|| {
                         fully_fixed.set(false);
                         0.0
                     })
-                },
+                }) as &dyn Fn(usize) -> f64,
             });
             if let Some(message) = failure
                 && fully_fixed.get()
@@ -1609,7 +1609,7 @@ fn solve_continuous(
                 && let Some(message) = (planar::Evaluation {
                     sketch,
                     scale: graph.scale,
-                    read: &|column| best_trial.1[column],
+                    values: best_trial.1.as_slice(),
                 })
                 .spline_trim_failure(index)
             {
@@ -1624,7 +1624,7 @@ fn solve_continuous(
                 && let Some(message) = relation.extension_failure(&planar::Evaluation {
                     sketch,
                     scale: graph.scale,
-                    read: &|index| best_trial.1[index],
+                    values: best_trial.1.as_slice(),
                 })
             {
                 diagnostics.push(diagnostic(
