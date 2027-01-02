@@ -6,7 +6,10 @@ mod parameters;
 mod relations;
 
 use crate::SourceEntity as Entity;
+use crate::dimensions::DimensionExpression;
+use crate::planar::AngleTarget;
 use crate::source_map::{dimension_target, unique_dimension_target};
+use parameters::QuantityKind;
 use relations::OperandReader;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -40,6 +43,39 @@ impl DeclarationSpans<'_> {
             line: self.line - 1,
             bytes: self.indent + span.start..self.indent + span.end,
         })
+    }
+}
+
+#[derive(Default)]
+struct MappedRows {
+    rows: Vec<(SourceSpan, Range<usize>)>,
+    tokens: Vec<Range<usize>>,
+}
+
+impl MappedRows {
+    fn push(&mut self, line: usize, bytes: Range<usize>, tokens: &[Range<usize>]) {
+        let start = self.tokens.len();
+        self.tokens.extend(
+            tokens
+                .iter()
+                .map(|span| bytes.start + span.start..bytes.start + span.end),
+        );
+        self.rows.push((
+            SourceSpan {
+                line: line - 1,
+                bytes,
+            },
+            start..self.tokens.len(),
+        ));
+    }
+
+    fn get(&self, line: usize) -> (&SourceSpan, &[Range<usize>]) {
+        let index = self
+            .rows
+            .binary_search_by_key(&(line - 1), |(span, _)| span.line)
+            .expect("mapped row was recorded during parsing");
+        let (statement, tokens) = &self.rows[index];
+        (statement, &self.tokens[tokens.clone()])
     }
 }
 
@@ -167,6 +203,7 @@ fn parse_sketch(
     let mut body_indent = None;
     let mut block = None;
     let mut seen_units = false;
+    let mut mapped_rows = source_map.is_some().then(MappedRows::default);
     let mut last_line = line;
     for (line, text) in input {
         last_line = line;
@@ -179,7 +216,7 @@ fn parse_sketch(
         if indent < body_indent {
             return Err(syntax(line, "unexpected indentation"));
         }
-        let (tokens, token_spans) = if source_map.is_some() && indent == body_indent {
+        let (tokens, token_spans) = if mapped_rows.is_some() {
             syntax::line_tokens(content)
         } else {
             (
@@ -188,6 +225,23 @@ fn parse_sketch(
             )
         };
         if indent > body_indent {
+            if let Some(rows) = &mut mapped_rows {
+                let keep_tokens = match &block {
+                    Some(Block::Constraints { indent: base }) => {
+                        base.is_none_or(|base| indent == base)
+                    }
+                    Some(Block::Render { .. }) => matches!(
+                        tokens.first(),
+                        Some(Word(K::Centerline | K::Centermark | K::Cutline))
+                    ),
+                    None => false,
+                };
+                rows.push(
+                    line,
+                    indent..text.len(),
+                    if keep_tokens { &token_spans } else { &[] },
+                );
+            }
             match &mut block {
                 Some(Block::Constraints { indent: base }) => {
                     if base.is_none()
@@ -279,6 +333,9 @@ fn parse_sketch(
                         Some(line),
                         "the derived point exceeds the limit of 192 constraints",
                     ));
+                }
+                if let Some(rows) = &mut mapped_rows {
+                    rows.push(line, indent..text.len(), &[]);
                 }
                 if *method == K::Extended {
                     pending_constraints.push((
@@ -441,6 +498,9 @@ fn parse_sketch(
                         } else {
                             PendingConstraint::Statement(vec![Word(K::Collinear), *guide, *name])
                         };
+                        if let Some(rows) = &mut mapped_rows {
+                            rows.push(line, indent..text.len(), &[]);
+                        }
                         pending_constraints.push((line, pending));
                         if let Some(span) = spans.get(3) {
                             declaration_references.push((guide.text(), span));
@@ -605,9 +665,8 @@ fn parse_sketch(
     sketch.render.construction = render_switches.construction.is_some_and(|(on, _)| on);
     let link_dimensions =
         !pending_dimensions.is_empty() || source_map.is_some() && sketch.render.dimensions;
-    let source_lines =
-        (source_map.is_some() || link_dimensions).then(|| source.lines().collect::<Vec<_>>());
     let mut dimension_targets = Vec::new();
+    let mut angle_rows = Vec::new();
     let parameters = bindings.resolve(sketch.units, &entities)?;
     curves::resolve(
         pending_curves,
@@ -623,29 +682,31 @@ fn parse_sketch(
             sketch: &sketch,
             line,
         };
-        let (disabled, soft, relation, members) = match pending {
+        let (disabled, soft, relation, members, tokens) = match pending {
             PendingConstraint::Statement(tokens) => {
-                let (disabled, tokens) = constraint_disabled(&tokens);
-                let (soft, tokens) = match tokens {
+                let (disabled, body) = constraint_disabled(&tokens);
+                let (soft, body) = match body {
                     [Word(K::Prefer), rest @ ..]
                         if !matches!(rest.first(), Some(Punct(S::Equal))) =>
                     {
                         (true, rest)
                     }
-                    _ => (false, tokens),
+                    _ => (false, body),
                 };
-                (disabled, soft, reader.relation(tokens)?, Vec::new())
+                (disabled, soft, reader.relation(body)?, Vec::new(), tokens)
             }
             PendingConstraint::ArcFrom { part, guide } => (
                 false,
                 false,
                 Relation::Planar(reader.arc_from(part, guide)?),
                 Vec::new(),
+                Vec::new(),
             ),
             PendingConstraint::Extended { hit, guide, target } => (
                 false,
                 false,
                 reader.extended(hit, guide, target)?,
+                Vec::new(),
                 Vec::new(),
             ),
             PendingConstraint::Rigid {
@@ -655,12 +716,7 @@ fn parse_sketch(
                 ..
             } => {
                 let relation = reader.rigid(&members)?;
-                (
-                    disabled,
-                    soft,
-                    relation,
-                    members.into_iter().map(|(line, _)| line).collect(),
-                )
+                (disabled, soft, relation, members, Vec::new())
             }
         };
         if soft && matches!(relation, Relation::Snap(_)) {
@@ -688,21 +744,39 @@ fn parse_sketch(
             disabled,
             relation,
         };
-        if let (Some(map), Some(lines)) = (&mut source_map, &source_lines) {
-            map.map_constraint(&constraint, members, lines, &entities);
+        let row = mapped_rows.as_ref().map(|rows| rows.get(line));
+        if let (Some(map), Some(rows), Some((statement, spans))) =
+            (&mut source_map, &mapped_rows, row)
+        {
+            map.map_constraint(
+                &constraint,
+                statement,
+                members
+                    .into_iter()
+                    .map(|(line, _)| rows.get(line).0.clone())
+                    .collect(),
+                &tokens,
+                spans,
+                &entities,
+            );
         }
         if !disabled
             && link_dimensions
-            && let Some(lines) = &source_lines
+            && let Some(target) = dimension_target(&constraint, &tokens, row)
         {
-            let text = lines[line - 1]
-                .split('#')
-                .next()
-                .unwrap_or_default()
-                .trim_end();
-            if let Some(target) = dimension_target(&constraint.relation, line - 1, text, soft) {
-                dimension_targets.push(target);
+            if target.1.literal.is_none()
+                && !pending_dimensions.is_empty()
+                && matches!(
+                    constraint.relation,
+                    Relation::Planar(
+                        Planar::Angle(_, AngleTarget::Degrees(_))
+                            | Planar::ContactAngle(_, _, _, AngleTarget::Degrees(_))
+                    )
+                )
+            {
+                angle_rows.push((line, tokens));
             }
+            dimension_targets.push(target);
         }
         sketch.constraints.push(constraint);
     }
@@ -794,17 +868,22 @@ fn parse_sketch(
                 .constraints
                 .iter()
                 .find(|constraint| constraint.line == driver.constraint_line)
-            && let Some(lines) = &source_lines
         {
             let driver_reader = OperandReader {
                 line: driver.constraint_line,
                 ..reader
             };
-            dimension.expression = driver_reader.dimension_expression(
-                &constraint.relation,
-                dimension.measure,
-                lines[driver.constraint_line - 1],
-            )?;
+            dimension.expression = match angle_rows
+                .iter()
+                .find(|(line, _)| *line == driver.constraint_line)
+            {
+                // Solver angles are normalized. Use the authored signed angle for display.
+                Some((_, tokens)) => Some(DimensionExpression::Constant(
+                    driver_reader
+                        .scalar(&tokens[syntax::rhs_start(tokens)..], QuantityKind::Angle)?,
+                )),
+                None => DimensionExpression::from_relation(&constraint.relation, dimension.measure),
+            };
         }
         sketch.dimension_annotations.push(dimension);
     }
@@ -836,14 +915,14 @@ fn parse_sketch(
                 drafting_vertices.get_or_insert_with(|| planar::coincident_vertices(&sketch));
             annotation.coincident = vertices[a.slot(&sketch)] == vertices[b.slot(&sketch)];
         }
-        if let (Some(map), Some(lines)) = (&mut source_map, &source_lines) {
-            let text = lines[line - 1].split('#').next().unwrap_or_default();
+        if let (Some(map), Some(rows)) = (&mut source_map, &mapped_rows) {
+            let (_, spans) = rows.get(line);
             let (skip, count) = match annotation.feature {
                 drafting::DraftingFeature::Cutline { .. } => (2, 2),
                 drafting::DraftingFeature::Centerline(..) => (1, 2),
                 _ => (1, 1),
             };
-            for (token, bytes) in syntax::tokens(text).skip(skip).take(count) {
+            for (token, bytes) in tokens.iter().zip(spans).skip(skip).take(count) {
                 let name =
                     syntax::Property::split(token.text()).map_or(token.text(), |(name, _)| name);
                 if let Some(&entity) = entities.get(name) {
@@ -851,7 +930,7 @@ fn parse_sketch(
                         entity,
                         SourceSpan {
                             line: line - 1,
-                            bytes,
+                            bytes: bytes.clone(),
                         },
                     );
                 }
@@ -859,7 +938,7 @@ fn parse_sketch(
         }
         sketch.drafting_annotations.push(annotation);
     }
-    if let (Some(map), Some(lines)) = (source_map, source_lines) {
+    if let (Some(map), Some(rows)) = (source_map, mapped_rows) {
         for (name, span) in declaration_references {
             if let Some(&entity) = entities.get(name) {
                 map.reference(entity, span);
@@ -877,7 +956,7 @@ fn parse_sketch(
                 }
             });
         }
-        map.map_dimensions(&sketch, &lines, &dimension_targets);
+        map.map_dimensions(&sketch, |line| rows.get(line).0.clone(), &dimension_targets);
     }
     Ok(sketch)
 }

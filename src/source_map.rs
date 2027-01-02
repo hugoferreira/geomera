@@ -3,7 +3,7 @@
 use crate::curve_geometry::CurveDefinition;
 use crate::dimensions::{AngularMeasure, DimensionMeasure};
 use crate::planar::{Axis, Direction, Locus, Measure, PointRef};
-use crate::syntax::{self, Property, Symbol, Token};
+use crate::syntax::{self, Property, Symbol, Token, rhs_start};
 use crate::{DimensionDriver, DimensionId, Planar, Relation, Sketch};
 use std::{collections::HashMap, ops::Range};
 
@@ -286,35 +286,23 @@ impl SourceMap {
     pub(crate) fn map_constraint(
         &mut self,
         constraint: &crate::Constraint,
-        members: impl IntoIterator<Item = usize>,
-        lines: &[&str],
+        statement: &SourceSpan,
+        members: Vec<SourceSpan>,
+        tokens: &[Token<'_>],
+        spans: &[Range<usize>],
         names: &HashMap<&str, SourceEntity>,
     ) {
-        let line = constraint.line;
-        let span = |line: usize| {
-            let index = line - 1;
-            let text = lines[index]
-                .split('#')
-                .next()
-                .unwrap_or_default()
-                .trim_end();
-            SourceSpan {
-                line: index,
-                bytes: text.len() - text.trim_start().len()..text.len(),
-            }
-        };
-        let text = lines[line - 1].split('#').next().unwrap_or_default();
-        let statement = span(line);
         if !constraint.disabled {
-            self.map_point_position(&constraint.relation, &statement, text, constraint.soft);
+            self.map_point_position(
+                &constraint.relation,
+                statement,
+                tokens,
+                spans,
+                constraint.soft,
+            );
         }
-        let constraint = ConstraintSource::new(
-            constraint,
-            statement,
-            members.into_iter().map(span).collect(),
-            text,
-            names,
-        );
+        let constraint =
+            ConstraintSource::new(constraint, statement.clone(), members, tokens, names);
         // A point declared at an intersection lowers to two incidence
         // relations. The editor selects their shared source statement.
         if let Some(previous) = self.constraints.last_mut()
@@ -334,16 +322,15 @@ impl SourceMap {
         &mut self,
         relation: &Relation,
         statement: &SourceSpan,
-        text: &str,
+        tokens: &[Token<'_>],
+        spans: &[Range<usize>],
         soft: bool,
     ) {
-        let rhs = || {
-            syntax::tokens(text)
-                .skip_while(|(token, _)| !matches!(token, Token::Punct(Symbol::Equal)))
-                .skip(1)
+        let start = rhs_start(tokens);
+        let rhs = || tokens.iter().copied().zip(spans).skip(start);
+        let literal = |(token, bytes): (Token<'_>, &Range<usize>)| {
+            token.text().parse::<f64>().ok().map(|_| bytes.clone())
         };
-        let literal =
-            |(token, bytes): (Token<'_>, _)| token.text().parse::<f64>().ok().map(|_| bytes);
         let coordinate_pairs = || {
             let mut tokens = rhs();
             std::iter::from_fn(move || {
@@ -374,16 +361,15 @@ impl SourceMap {
                 target(*point, Axis::X, x);
                 target(*point, Axis::Y, y);
                 if soft
-                    && let Some((_, bytes)) = syntax::tokens(text)
-                        .skip_while(|(token, _)| !matches!(token, Token::Punct(Symbol::Equal)))
-                        .nth(1)
+                    && let Some((_, bytes)) = rhs()
+                        .next()
                         .filter(|(token, _)| *token == Token::Word(syntax::Keyword::Origin))
                 {
                     self.soft_origins.insert(
                         *point,
                         SourceSpan {
                             line: statement.line,
-                            bytes,
+                            bytes: bytes.clone(),
                         },
                     );
                 }
@@ -424,7 +410,7 @@ impl SourceMap {
     pub(crate) fn map_dimensions(
         &mut self,
         sketch: &Sketch,
-        lines: &[&str],
+        annotation_span: impl Fn(usize) -> SourceSpan,
         targets: &[(DimensionMeasure, DimensionTarget)],
     ) {
         if !sketch.render.dimensions {
@@ -465,15 +451,10 @@ impl SourceMap {
             }
         } else {
             for annotation in &sketch.dimension_annotations {
-                let line = annotation.source_line - 1;
-                let text = lines[line].split('#').next().unwrap_or_default().trim_end();
                 self.dimensions.push(source_of(
                     DimensionId::Annotation(annotation.source_line),
                     annotation.measure,
-                    Some(SourceSpan {
-                        line,
-                        bytes: text.len() - text.trim_start().len()..text.len(),
-                    }),
+                    Some(annotation_span(annotation.source_line)),
                     annotation.driver.and_then(|driver| {
                         targets.iter().find_map(|(_, target)| {
                             (target.statement.line + 1 == driver.constraint_line).then_some(target)
@@ -494,17 +475,17 @@ impl SourceMap {
 }
 
 pub(crate) fn dimension_target(
-    relation: &Relation,
-    line: usize,
-    text: &str,
-    soft: bool,
+    constraint: &crate::Constraint,
+    tokens: &[Token<'_>],
+    mapped: Option<(&SourceSpan, &[Range<usize>])>,
 ) -> Option<(DimensionMeasure, DimensionTarget)> {
-    let measure = match *relation {
+    let measure = match constraint.relation {
         Relation::Length(index, _) => DimensionMeasure::Linear(Measure::Length(index)),
         // Circle radius literals and diameters share a solver relation. Preserve the source units.
         Relation::Diameter(index, _) => {
-            let property = syntax::tokens(text)
-                .find_map(|(token, _)| Property::circle_size(token.text()))?
+            let property = tokens
+                .iter()
+                .find_map(|token| Property::circle_size(token.text()))?
                 .1;
             DimensionMeasure::Linear(if property == Property::Radius {
                 Measure::Radius(index)
@@ -524,33 +505,29 @@ pub(crate) fn dimension_target(
         }
         _ => return None,
     };
-    let mut tokens = syntax::tokens(text);
-    tokens.find(|(token, _)| matches!(token, Token::Punct(Symbol::Equal)))?;
-    let (first, bytes) = tokens.next()?;
-    let second = tokens.next();
-    let (end, literal) = if let Some((_, second_bytes)) = second {
-        (
-            tokens
-                .last()
-                .map_or(second_bytes.end, |(_, bytes)| bytes.end),
-            None,
-        )
-    } else {
-        (bytes.end, first.text().parse().ok())
-    };
+    let start = rhs_start(tokens);
+    let first = tokens.get(start)?;
+    let literal = (tokens.len() == start + 1)
+        .then(|| first.text().parse().ok())
+        .flatten();
+    let line = constraint.line - 1;
+    // Only the driver (line, literal and preference) is used during plain parsing.
+    let (statement, bytes) = mapped.map_or(
+        (SourceSpan { line, bytes: 0..0 }, 0..0),
+        |(statement, spans)| {
+            (
+                statement.clone(),
+                spans[start].start..spans[tokens.len() - 1].end,
+            )
+        },
+    );
     Some((
         measure,
         DimensionTarget {
-            statement: SourceSpan {
-                line,
-                bytes: text.len() - text.trim_start().len()..text.len(),
-            },
-            value: SourceSpan {
-                line,
-                bytes: bytes.start..end,
-            },
+            statement,
+            value: SourceSpan { line, bytes },
             literal,
-            soft,
+            soft: constraint.soft,
         },
     ))
 }

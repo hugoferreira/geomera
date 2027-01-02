@@ -789,6 +789,13 @@ pub(super) fn tokens(mut text: &str) -> impl Iterator<Item = (Token<'_>, Range<u
 pub(super) type LineTokens<'a> = SmallVec<[Token<'a>; 16]>;
 pub(super) type TokenSpans = SmallVec<[Range<usize>; 16]>;
 
+pub(super) fn rhs_start(tokens: &[Token<'_>]) -> usize {
+    tokens
+        .iter()
+        .position(|token| *token == Token::Punct(Symbol::Equal))
+        .map_or(tokens.len(), |index| index + 1)
+}
+
 pub(super) fn line_tokens(line: &str) -> (LineTokens<'_>, TokenSpans) {
     tokens(line).unzip()
 }

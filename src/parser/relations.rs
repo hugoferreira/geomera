@@ -286,7 +286,11 @@ impl OperandReader<'_> {
         Ok(number)
     }
 
-    fn scalar(&self, tokens: &[Token<'_>], kind: QuantityKind) -> Result<f64, Diagnostic> {
+    pub(super) fn scalar(
+        &self,
+        tokens: &[Token<'_>],
+        kind: QuantityKind,
+    ) -> Result<f64, Diagnostic> {
         // The single-literal form remains the common path for sketches.
         if let [token] = tokens
             && !super::identifier(token.text())

@@ -8,7 +8,7 @@ use crate::planar::{
     Angle, AngleTarget, ExtensionGuide, ExtensionTarget, Gap, Measure, Planar, Pose, RoundCurve,
     Symmetry,
 };
-use crate::syntax::{Keyword, Property, Token, tokens};
+use crate::syntax::{Keyword, Property, Token};
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -75,13 +75,13 @@ impl ConstraintSource {
         constraint: &crate::Constraint,
         statement: SourceSpan,
         members: Vec<SourceSpan>,
-        text: &str,
+        tokens: &[Token<'_>],
         names: &HashMap<&str, Entity>,
     ) -> Self {
         let relation = &constraint.relation;
         let (mut kind, mut entities) = operands(relation);
         let prefixes = usize::from(constraint.soft) + usize::from(constraint.disabled);
-        let mut operands = tokens(text).map(|(token, _)| token).skip(prefixes);
+        let mut operands = tokens.iter().copied().skip(prefixes);
         let operation = operands.next();
         // Lowering shares a solver relation between these source forms.
         kind = match (kind, operation) {

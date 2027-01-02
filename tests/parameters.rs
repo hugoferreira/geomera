@@ -89,7 +89,7 @@ fn parameter_driven_annotations_show_the_target_without_an_editable_literal() {
     constrain
         Edge = (0, 0) -- (12, 0)
         prefer Edge.length = width
-        prefer angle(X, Edge) = turn
+        prefer angle(X, Edge) = turn\u{2003} # angle λ
     render
         dimension Edge.length
         dimension angle(X, Edge)
@@ -104,6 +104,19 @@ fn parameter_driven_annotations_show_the_target_without_an_editable_literal() {
     assert!(target.literal.is_none());
     let target_text = &source.lines().nth(target.value.line).unwrap()[target.value.bytes.clone()];
     assert_eq!(target_text, "width");
+    let angle = map
+        .dimension(DimensionId::Annotation(12))
+        .unwrap()
+        .target
+        .as_ref()
+        .unwrap();
+    let row = source.lines().nth(angle.value.line).unwrap();
+    assert_eq!(&row[angle.value.bytes.clone()], "turn");
+    assert_eq!(
+        &row[angle.statement.bytes.clone()],
+        "prefer angle(X, Edge) = turn"
+    );
+    assert_eq!(angle.literal, None);
     let from_literal = source.replace("prefer Edge.length = width", "prefer Edge.length = 14");
     let (_, literal_map) = parse_with_source_map(&from_literal).unwrap();
     let literal = literal_map

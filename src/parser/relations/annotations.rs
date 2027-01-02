@@ -1,48 +1,18 @@
 //! Resolve drafting annotations and reference measurements.
-use super::{
-    AngleTarget, Diagnostic, Entity, Measure, MeasurementCall, OperandReader, Planar, QuantityKind,
-    Relation,
-};
+use super::{Diagnostic, Entity, Measure, MeasurementCall, OperandReader};
 use crate::dimensions::{
-    AngularMeasure, DimensionAnnotation, DimensionExpression, DimensionFormat, DimensionMeasure,
-    DimensionPlacement, DimensionSide,
+    AngularMeasure, DimensionAnnotation, DimensionFormat, DimensionMeasure, DimensionPlacement,
+    DimensionSide,
 };
 use crate::drafting::{CutSide, DraftingAnnotation, DraftingFeature};
 use crate::references::ReferenceMeasure;
 use crate::syntax::{
-    self, Keyword as K, Property, Symbol as S, Token,
+    Keyword as K, Property, Symbol as S, Token,
     Token::{Punct, Word},
 };
 use crate::topology::hatching::{HatchAnnotation, HatchBoundary};
 
 impl OperandReader<'_> {
-    pub(in crate::parser) fn dimension_expression(
-        &self,
-        relation: &Relation,
-        measure: DimensionMeasure,
-        source: &str,
-    ) -> Result<Option<DimensionExpression>, Diagnostic> {
-        if matches!(
-            relation,
-            Relation::Planar(
-                Planar::Angle(_, AngleTarget::Degrees(_))
-                    | Planar::ContactAngle(_, _, _, AngleTarget::Degrees(_))
-            )
-        ) {
-            // Solver angles are normalized. Keep the author's signed target for display.
-            let text = source.split('#').next().unwrap_or_default();
-            let expression: Vec<_> = syntax::tokens(text)
-                .map(|(token, _)| token)
-                .skip_while(|token| *token != Punct(S::Equal))
-                .skip(1)
-                .collect();
-            let value = self.scalar(&expression, QuantityKind::Angle)?;
-            Ok(Some(DimensionExpression::Constant(value)))
-        } else {
-            Ok(DimensionExpression::from_relation(relation, measure))
-        }
-    }
-
     pub(in crate::parser) fn drafting_annotation(
         &self,
         tokens: &[Token<'_>],
