@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build a static Geomera site from the repository root."""
 import argparse
+from difflib import SequenceMatcher
 from dataclasses import dataclass
 from html import escape
 from html.parser import HTMLParser
@@ -14,7 +15,7 @@ from urllib.parse import unquote, urlsplit
 
 from markdown_it import MarkdownIt
 
-from drawings import Exporter
+from drawings import Exporter, figure_html
 from pages import gallery, homepage
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -83,10 +84,11 @@ def text_content(tokens):
 
 
 class Site:
-    def __init__(self, path, base, native):
+    def __init__(self, path, base, native, release):
         self.path = path
         self.base = base
         self.native = Exporter(native)
+        self.release = Exporter(release)
         self.revision = git("rev-parse", "--short", "HEAD")
         self.markdown = MarkdownIt("commonmark", {"html": False}).enable("table")
         self.markdown.renderer.rules["fence"] = self.fence
@@ -184,8 +186,29 @@ class Site:
         rendered = self.markdown.renderer.render(tokens, self.markdown.options, {})
         return self.page(page, self.enrich(page, rendered), toc=toc)
 
-    def enrich(self, _page, html):
-        return html
+    def enrich(self, page, html):
+        previous = []
+
+        def sketch(match):
+            nonlocal previous
+            name = match[1]
+            source = (SITE / "sketches" / f"{name}.geom").read_text()
+            exporter = self.native if page.edition == "development" else self.release
+            figure = exporter.figure(source, name)
+            drawing = f"drawings/{name}.svg"
+            self.write(drawing, figure.svg)
+            self.write(f"sources/{name}.geom", source)
+            lines = source.splitlines()
+            marks = [line + 1 for change, _, _, start, end in SequenceMatcher(None, previous, lines).get_opcodes()
+                     if change in {"insert", "replace"} for line in range(start, end)] if previous else []
+            previous = lines
+            degrees = figure.freedom
+            label = f"{figure.status.capitalize()} · {degrees} local {'degree' if degrees == 1 else 'degrees'} of freedom"
+            alt = f"Solved drawing for {name.split('/')[-1].replace('-', ' ')}. {figure.description}"
+            return (f'<div class="lesson-pair">{self.code(source, "geom", marks)}'
+                    + figure_html(self.href(drawing), alt, label) + "</div>")
+
+        return re.sub(r"<p>\{\{sketch ([a-z0-9/-]+)\}\}</p>", sketch, html)
 
     def version(self, page):
         if not page.edition:
@@ -378,6 +401,7 @@ def main():
     parser.add_argument("--out", type=Path, default=ROOT / "target/pages/geomera")
     parser.add_argument("--base", default="/geomera/")
     parser.add_argument("--cli", type=Path, default=ROOT / "target/debug/geomera")
+    parser.add_argument("--release-cli", required=True, type=Path)
     args = parser.parse_args()
     args.out = args.out.resolve()
     if not re.fullmatch(r"/(?:[A-Za-z0-9_-]+/)*", args.base):
@@ -387,7 +411,7 @@ def main():
             parser.error("--out must be a new directory or a previous site build")
         shutil.rmtree(args.out)
     args.out.mkdir(parents=True)
-    Site(args.out, args.base, args.cli.resolve()).build()
+    Site(args.out, args.base, args.cli.resolve(), args.release_cli.resolve()).build()
     validate(args.out, args.base)
 
 
