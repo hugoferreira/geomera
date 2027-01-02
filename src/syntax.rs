@@ -680,10 +680,10 @@ pub(super) fn tokens(mut text: &str) -> impl Iterator<Item = (Token<'_>, Range<u
     })
 }
 
-type LineTokens<'a> = SmallVec<[Token<'a>; 16]>;
-type TokenSpans = SmallVec<[Range<usize>; 16]>;
+pub(super) type LineTokens<'a> = SmallVec<[Token<'a>; 16]>;
+pub(super) type TokenSpans = SmallVec<[Range<usize>; 16]>;
 
-fn line_tokens(line: &str) -> (LineTokens<'_>, TokenSpans) {
+pub(super) fn line_tokens(line: &str) -> (LineTokens<'_>, TokenSpans) {
     tokens(line).unzip()
 }
 

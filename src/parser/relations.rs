@@ -1,7 +1,7 @@
 //! Resolve constraint operands and lower source forms into the typed IR.
 use super::contact_syntax::{ContactForm, ContactPath};
 use super::parameters::{self, QuantityKind};
-use super::{Entity, midpoint_call, syntax};
+use super::{Entity, EntityNames, midpoint_call, syntax};
 use crate::curve_geometry::CurveDefinition;
 use crate::dimensions::AngularMeasure;
 use crate::syntax::{
@@ -25,7 +25,7 @@ struct MeasurementCall<'source, 'tokens> {
 }
 
 pub(super) struct OperandReader<'a> {
-    pub(super) entities: &'a HashMap<String, Entity>,
+    pub(super) entities: &'a EntityNames<'a>,
     pub(super) parameters: &'a parameters::Values<'a>,
     pub(super) sketch: &'a Sketch,
     pub(super) line: usize,

@@ -1,6 +1,6 @@
 //! Constant, unit-checked expressions evaluated before constraint lowering.
 
-use super::{Diagnostic, Entity, Punct, S, Token, Units, identifier, syntax};
+use super::{Diagnostic, EntityNames, Punct, S, Token, Units, identifier, syntax};
 use smallvec::SmallVec;
 use std::collections::HashMap;
 
@@ -86,7 +86,7 @@ impl<'source> Bindings<'source> {
     pub(super) fn resolve(
         &self,
         units: Units,
-        entities: &HashMap<String, Entity>,
+        entities: &EntityNames<'source>,
     ) -> Result<Values<'source>, Diagnostic> {
         let mut resolver = Resolver {
             bindings: self,
@@ -110,7 +110,7 @@ impl<'source> Bindings<'source> {
 
 struct Resolver<'definitions, 'source> {
     bindings: &'definitions Bindings<'source>,
-    entities: &'definitions HashMap<String, Entity>,
+    entities: &'definitions EntityNames<'source>,
     units: Units,
     values: Values<'source>,
     stack: Vec<&'source str>,
@@ -146,7 +146,7 @@ impl<'source> Resolver<'_, 'source> {
     }
 }
 
-pub(super) fn unknown(name: &str, line: usize, entities: &HashMap<String, Entity>) -> Diagnostic {
+pub(super) fn unknown(name: &str, line: usize, entities: &EntityNames<'_>) -> Diagnostic {
     if entities.contains_key(name) {
         syntax(
             line,

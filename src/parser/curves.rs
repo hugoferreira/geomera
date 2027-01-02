@@ -1,7 +1,7 @@
 //! Declaration resolution for analytic and parametric curves.
 use super::*;
 use crate::curve_geometry::{Curve, CurveDefinition, MAX_SKETCH_SPLINE_DEGREE};
-use smallvec::SmallVec;
+use smallvec::{SmallVec, smallvec};
 
 #[derive(Clone)]
 enum CurveSource<'a> {
@@ -46,16 +46,16 @@ pub(super) struct PendingCurve<'a> {
     spans: Option<Vec<SourceSpan>>,
 }
 
-pub(super) fn collect<'a>(
-    pending: &mut Vec<PendingCurve<'a>>,
-    entities: &mut HashMap<String, Entity>,
+pub(super) fn collect<'source>(
+    pending: &mut Vec<PendingCurve<'source>>,
+    entities: &mut EntityNames<'source>,
     map: Option<&mut SourceMap>,
-    tokens: &[Token<'a>],
-    token_spans: &[std::ops::Range<usize>],
-    (line, offset): (usize, usize),
+    tokens: &[Token<'source>],
+    spans: &DeclarationSpans<'_>,
     construction: bool,
 ) -> Result<(), Diagnostic> {
-    let (name, source, operands) = match tokens {
+    let line = spans.line;
+    let (name, source, operands): (_, _, SmallVec<[usize; 5]>) = match tokens {
         [
             Word(K::Ellipse),
             name,
@@ -67,7 +67,7 @@ pub(super) fn collect<'a>(
         ] => (
             name.text(),
             CurveSource::Axes([center.text(), major.text(), minor.text()]),
-            vec![3, 5, 6],
+            smallvec![3, 5, 6],
         ),
         [
             Word(K::Ellipse),
@@ -85,7 +85,7 @@ pub(super) fn collect<'a>(
                 start: start.text(),
                 end: end.text(),
             },
-            vec![3, 5, 7],
+            smallvec![3, 5, 7],
         ),
         [
             Word(K::Parabola),
@@ -104,7 +104,7 @@ pub(super) fn collect<'a>(
                 frame: [vertex.text(), focus.text()],
                 ends: [start.text(), end.text()],
             },
-            vec![3, 5, 7, 9],
+            smallvec![3, 5, 7, 9],
         ),
         [
             Word(K::Hyperbola),
@@ -124,7 +124,7 @@ pub(super) fn collect<'a>(
                 frame: [center.text(), vertex.text(), conjugate.text()],
                 ends: [start.text(), end.text()],
             },
-            vec![3, 5, 6, 8, 10],
+            smallvec![3, 5, 6, 8, 10],
         ),
         [
             Word(K::Spline),
@@ -142,7 +142,7 @@ pub(super) fn collect<'a>(
                 start: start.text(),
                 end: end.text(),
             },
-            vec![3, 5, 7],
+            smallvec![3, 5, 7],
         ),
         [
             Word(K::Spline),
@@ -152,7 +152,7 @@ pub(super) fn collect<'a>(
             tail @ ..,
         ] => {
             let mut controls = Vec::new();
-            let mut operands = Vec::new();
+            let mut operands = SmallVec::new();
             let mut rest = tail;
             loop {
                 let [point, next @ ..] = rest else {
@@ -161,7 +161,9 @@ pub(super) fn collect<'a>(
                 if !identifier(point.text()) {
                     return Err(syntax(line, "expected a named spline control point"));
                 }
-                operands.push(tokens.len() - rest.len());
+                if map.is_some() {
+                    operands.push(tokens.len() - rest.len());
+                }
                 controls.push(point.text());
                 if let [Punct(S::Comma), following @ ..] = next {
                     rest = following;
@@ -233,15 +235,9 @@ pub(super) fn collect<'a>(
     let entity = Entity::Curve(pending.len());
     declare(entities, name, entity, line)?;
     let spans = map.map(|map| {
-        let span = |index: usize| {
-            let bytes = &token_spans[index + usize::from(construction)];
-            SourceSpan {
-                line: line - 1,
-                bytes: offset + bytes.start..offset + bytes.end,
-            }
-        };
+        let span = |index| spans.get(index).expect("mapped declaration token");
         map.declare(entity, span(1));
-        operands.iter().copied().map(span).collect()
+        operands.into_iter().map(span).collect()
     });
     pending.push(PendingCurve {
         declaration: Declaration {
@@ -257,7 +253,7 @@ pub(super) fn collect<'a>(
 
 pub(super) fn resolve(
     pending: Vec<PendingCurve<'_>>,
-    entities: &HashMap<String, Entity>,
+    entities: &EntityNames<'_>,
     sketch: &mut Sketch,
     parameters: &parameters::Values<'_>,
     mut map: Option<&mut SourceMap>,
@@ -486,7 +482,7 @@ pub(super) fn resolve(
 }
 
 fn trim_points(
-    entities: &HashMap<String, Entity>,
+    entities: &EntityNames<'_>,
     start: &str,
     end: &str,
     line: usize,

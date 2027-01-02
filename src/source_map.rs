@@ -288,7 +288,7 @@ impl SourceMap {
         constraint: &crate::Constraint,
         members: impl IntoIterator<Item = usize>,
         lines: &[&str],
-        names: &HashMap<String, SourceEntity>,
+        names: &HashMap<&str, SourceEntity>,
     ) {
         let line = constraint.line;
         let span = |line: usize| {

@@ -9,9 +9,11 @@ use crate::SourceEntity as Entity;
 use crate::source_map::{dimension_target, unique_dimension_target};
 use relations::OperandReader;
 use std::collections::HashMap;
+use std::ops::Range;
 use syntax::{
-    Keyword as K, Symbol as S, Token,
+    Keyword as K, LineTokens, Symbol as S, Token,
     Token::{Punct, Word},
+    TokenSpans,
 };
 
 pub use completion::{
@@ -24,6 +26,22 @@ const MAX_SOURCE_BYTES: usize = 64 * 1024;
 const MAX_PARAMETERS: usize = 96;
 const MAX_DECLARATIONS: usize = 192;
 const MAX_CONSTRAINTS: usize = 192;
+
+type EntityNames<'source> = HashMap<&'source str, Entity>;
+struct DeclarationSpans<'a> {
+    line: usize,
+    indent: usize,
+    tokens: &'a [Range<usize>],
+}
+
+impl DeclarationSpans<'_> {
+    fn get(&self, index: usize) -> Option<SourceSpan> {
+        self.tokens.get(index).map(|span| SourceSpan {
+            line: self.line - 1,
+            bytes: self.indent + span.start..self.indent + span.end,
+        })
+    }
+}
 
 enum Block {
     Constraints { indent: Option<usize> },
@@ -100,8 +118,8 @@ fn parse_sketch(
     if header.starts_with(char::is_whitespace) {
         return Err(syntax(line, "the sketch header must start at column 1"));
     }
-    let header: Vec<_> = header.split_whitespace().collect();
-    let [operation, name] = header.as_slice() else {
+    let mut header = header.split_whitespace();
+    let (Some(operation), Some(name), None) = (header.next(), header.next(), header.next()) else {
         return Err(syntax(line, "expected 'sketch NAME'"));
     };
     if K::parse(operation) != Some(K::Sketch) {
@@ -118,7 +136,7 @@ fn parse_sketch(
     }
 
     let mut sketch = Sketch {
-        name: (*name).into(),
+        name: name.into(),
         units: Units::default(),
         grid: None,
         points: Vec::new(),
@@ -158,18 +176,17 @@ fn parse_sketch(
             return Err(syntax(line, "indent the sketch body with spaces"));
         }
         let body_indent = *body_indent.get_or_insert(indent);
-        let mut token_spans = Vec::new();
-        let tokens: Vec<_> = syntax::tokens(content)
-            .map(|(token, span)| {
-                if source_map.is_some() {
-                    token_spans.push(span);
-                }
-                token
-            })
-            .collect();
         if indent < body_indent {
             return Err(syntax(line, "unexpected indentation"));
         }
+        let (tokens, token_spans) = if source_map.is_some() && indent == body_indent {
+            syntax::line_tokens(content)
+        } else {
+            (
+                syntax::tokens(content).map(|(token, _)| token).collect(),
+                TokenSpans::new(),
+            )
+        };
         if indent > body_indent {
             match &mut block {
                 Some(Block::Constraints { indent: base }) => {
@@ -200,7 +217,7 @@ fn parse_sketch(
                                 "at most 192 dimension annotations are supported",
                             ));
                         }
-                        pending_dimensions.push((line, tokens));
+                        pending_dimensions.push((line, tokens.into_vec()));
                     } else if matches!(
                         tokens.first(),
                         Some(Word(K::Centerline | K::Centermark | K::Cutline))
@@ -212,7 +229,7 @@ fn parse_sketch(
                                 "at most 192 drafting annotations are supported",
                             ));
                         }
-                        pending_drafting.push((line, tokens));
+                        pending_drafting.push((line, tokens.into_vec()));
                     } else if matches!(tokens.first(), Some(Word(K::Hatch))) {
                         if pending_hatches.len() == MAX_DECLARATIONS {
                             return Err(diagnostic(
@@ -221,7 +238,7 @@ fn parse_sketch(
                                 "at most 192 hatch annotations are supported",
                             ));
                         }
-                        pending_hatches.push((line, tokens));
+                        pending_hatches.push((line, tokens.into_vec()));
                     } else {
                         parse_render_option(&mut render_switches, line, &tokens)?;
                     }
@@ -236,16 +253,12 @@ fn parse_sketch(
             [Word(K::Construction), rest @ ..] => (true, rest),
             tokens => (false, tokens),
         };
-        let declaration_spans = || {
-            // Names in these declarations occupy alternate tokens after the entity keyword.
-            token_spans
-                .iter()
-                .skip(1 + usize::from(construction))
-                .step_by(2)
-                .map(|span| SourceSpan {
-                    line: line - 1,
-                    bytes: indent + span.start..indent + span.end,
-                })
+        let spans = DeclarationSpans {
+            line,
+            indent,
+            tokens: token_spans
+                .get(usize::from(construction)..)
+                .unwrap_or_default(),
         };
         let tokens = match tokens {
             [
@@ -285,17 +298,11 @@ fn parse_sketch(
                     }
                 }
                 for (index, operand) in [(5, first), (7, second)] {
-                    let operand_name = operand.text();
-                    let entity_name = syntax::Property::split(operand_name)
-                        .map_or(operand_name, |(name, _)| name);
-                    if let Some(span) = token_spans.get(index + usize::from(construction)) {
-                        declaration_references.push((
-                            entity_name,
-                            SourceSpan {
-                                line: line - 1,
-                                bytes: indent + span.start..indent + span.end,
-                            },
-                        ));
+                    if let Some(span) = spans.get(index) {
+                        let operand_name = operand.text();
+                        let entity_name = syntax::Property::split(operand_name)
+                            .map_or(operand_name, |(name, _)| name);
+                        declaration_references.push((entity_name, span));
                     }
                 }
                 &tokens[..2]
@@ -366,7 +373,6 @@ fn parse_sketch(
                 if names.is_empty() || names.len() % 2 == 0 {
                     return Err(syntax(line, "expected a comma-separated list of names"));
                 }
-                let mut spans = source_map.as_ref().map(|_| declaration_spans());
                 for (index, name) in names.iter().enumerate() {
                     if index % 2 == 1 {
                         if !matches!(name, Punct(S::Comma)) {
@@ -391,8 +397,8 @@ fn parse_sketch(
                         Entity::Circle(sketch.circles.len())
                     };
                     declare(&mut entities, name.text(), entity, line)?;
-                    if let (Some(map), Some(spans)) = (&mut source_map, &mut spans) {
-                        map.declare(entity, spans.next().expect("validated name token"));
+                    if let (Some(map), Some(span)) = (&mut source_map, spans.get(index + 1)) {
+                        map.declare(entity, span);
                     }
                     let declarations = if is_point {
                         &mut sketch.points
@@ -412,14 +418,6 @@ fn parse_sketch(
                 definition @ ..,
             ] => {
                 let is_arc = *kind == K::Arc;
-                let span = |index: usize| {
-                    token_spans
-                        .get(index + usize::from(construction))
-                        .map(|span| SourceSpan {
-                            line: line - 1,
-                            bytes: indent + span.start..indent + span.end,
-                        })
-                };
                 let (start, end, style, center, endpoint_indices) = match definition {
                     [guide, Word(K::From), start, Word(K::To), end] => {
                         if name.text() == guide.text() {
@@ -444,7 +442,7 @@ fn parse_sketch(
                             PendingConstraint::Statement(vec![Word(K::Collinear), *guide, *name])
                         };
                         pending_constraints.push((line, pending));
-                        if let Some(span) = span(3) {
+                        if let Some(span) = spans.get(3) {
                             declaration_references.push((guide.text(), span));
                         }
                         (start, end, LineStyle::Default, None, [5, 7])
@@ -496,7 +494,7 @@ fn parse_sketch(
                     Entity::Line(pending_lines.len())
                 };
                 declare(&mut entities, name.text(), entity, line)?;
-                if let (Some(map), Some(span)) = (&mut source_map, span(1)) {
+                if let (Some(map), Some(span)) = (&mut source_map, spans.get(1)) {
                     map.declare(entity, span);
                 }
                 let chord = PendingLine {
@@ -508,15 +506,16 @@ fn parse_sketch(
                     start: start.text(),
                     end: end.text(),
                     style,
-                    endpoint_spans: span(endpoint_indices[0])
-                        .zip(span(endpoint_indices[1]))
+                    endpoint_spans: spans
+                        .get(endpoint_indices[0])
+                        .zip(spans.get(endpoint_indices[1]))
                         .map(|(start, end)| [start, end]),
                 };
                 if is_arc {
                     pending_arcs.push(PendingArc {
                         chord,
                         center,
-                        center_span: center.and_then(|_| span(7)),
+                        center_span: center.and_then(|_| spans.get(7)),
                     });
                 } else {
                     pending_lines.push(chord);
@@ -531,8 +530,7 @@ fn parse_sketch(
                     &mut entities,
                     source_map.as_deref_mut(),
                     tokens,
-                    &token_spans,
-                    (line, indent),
+                    &spans,
                     construction,
                 )?;
             }
@@ -887,7 +885,7 @@ fn parse_sketch(
 fn resolve_arc_centers(
     arcs: &[PendingArc<'_>],
     constraints: &[(usize, PendingConstraint<'_>)],
-    entities: &HashMap<String, Entity>,
+    entities: &EntityNames<'_>,
     sketch: &Sketch,
 ) -> Result<Vec<usize>, Diagnostic> {
     let mut centers = arcs
@@ -1026,7 +1024,7 @@ fn collect_constraint<'a>(
     base_indent: usize,
     indent: usize,
     line: usize,
-    tokens: Vec<Token<'a>>,
+    tokens: LineTokens<'a>,
 ) -> Result<(), Diagnostic> {
     match indent.cmp(&base_indent) {
         std::cmp::Ordering::Less => Err(syntax(line, "unexpected indentation")),
@@ -1046,7 +1044,7 @@ fn collect_constraint<'a>(
                     indent: None,
                     members: Vec::new(),
                 },
-                _ => PendingConstraint::Statement(tokens),
+                _ => PendingConstraint::Statement(tokens.into_vec()),
             };
             pending.push((line, constraint));
             Ok(())
@@ -1073,7 +1071,7 @@ fn collect_constraint<'a>(
                     "too many rigid group members",
                 ));
             }
-            members.push((line, tokens));
+            members.push((line, tokens.into_vec()));
             Ok(())
         }
     }
@@ -1141,9 +1139,9 @@ fn validate_name(name: &str, kind: &str, line: usize) -> Result<(), Diagnostic> 
     Ok(())
 }
 
-fn declare(
-    entities: &mut HashMap<String, Entity>,
-    name: &str,
+fn declare<'source>(
+    entities: &mut EntityNames<'source>,
+    name: &'source str,
     entity: Entity,
     line: usize,
 ) -> Result<(), Diagnostic> {
@@ -1155,13 +1153,13 @@ fn declare(
             "at most 192 entities are supported",
         ));
     }
-    if entities.insert(name.into(), entity).is_some() {
+    if entities.insert(name, entity).is_some() {
         return Err(syntax(line, format!("duplicate entity '{name}'")));
     }
     Ok(())
 }
 
-fn point(entities: &HashMap<String, Entity>, name: &str, line: usize) -> Result<usize, Diagnostic> {
+fn point(entities: &EntityNames<'_>, name: &str, line: usize) -> Result<usize, Diagnostic> {
     match entities.get(name) {
         Some(Entity::Point(index)) => Ok(*index),
         _ => Err(syntax(

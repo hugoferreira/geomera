@@ -73,7 +73,7 @@ impl ConstraintSource {
         statement: SourceSpan,
         members: Vec<SourceSpan>,
         text: &str,
-        names: &HashMap<String, Entity>,
+        names: &HashMap<&str, Entity>,
     ) -> Self {
         let relation = &constraint.relation;
         let (mut kind, mut entities) = operands(relation);
