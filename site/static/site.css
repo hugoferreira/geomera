@@ -237,3 +237,9 @@ dialog::backdrop { background: #102721b0; }
 @media (max-width: 355px) {
   .example-grid { grid-template-columns: 1fr; }
 }
+.lesson-pair { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); align-items: start; gap: .75rem; margin-bottom: 1.3rem; }
+.lesson-pair .codebox, .lesson-pair .figure { margin: 0; }
+.lesson-pair .drawing img { max-height: 225px; }
+@media (max-width: 1030px) and (min-width: 741px), (max-width: 590px) {
+  .lesson-pair { grid-template-columns: minmax(0, 1fr); }
+}
