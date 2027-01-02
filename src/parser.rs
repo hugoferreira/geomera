@@ -8,9 +8,10 @@ mod relations;
 use crate::SourceEntity as Entity;
 use crate::dimensions::DimensionExpression;
 use crate::planar::AngleTarget;
-use crate::source_map::{dimension_target, unique_dimension_target};
+use crate::source_map::{RowRange, dimension_target, unique_dimension_target};
 use parameters::QuantityKind;
 use relations::OperandReader;
+use smallvec::SmallVec;
 use std::collections::HashMap;
 use std::ops::Range;
 use syntax::{
@@ -26,6 +27,7 @@ pub use completion::{
 };
 
 const MAX_SOURCE_BYTES: usize = 64 * 1024;
+const _: () = assert!(MAX_SOURCE_BYTES <= u16::MAX as usize + 1);
 const MAX_PARAMETERS: usize = 96;
 const MAX_DECLARATIONS: usize = 192;
 const MAX_CONSTRAINTS: usize = 192;
@@ -48,8 +50,14 @@ impl DeclarationSpans<'_> {
 
 #[derive(Default)]
 struct MappedRows {
-    rows: Vec<(SourceSpan, Range<usize>)>,
-    tokens: Vec<Range<usize>>,
+    rows: SmallVec<[MappedRow; 16]>,
+    tokens: SmallVec<[RowRange; 96]>,
+}
+
+struct MappedRow {
+    line: u16,
+    bytes: RowRange,
+    tokens: RowRange,
 }
 
 impl MappedRows {
@@ -58,24 +66,30 @@ impl MappedRows {
         self.tokens.extend(
             tokens
                 .iter()
-                .map(|span| bytes.start + span.start..bytes.start + span.end),
+                .map(|span| RowRange::new(bytes.start + span.start..bytes.start + span.end)),
         );
-        self.rows.push((
-            SourceSpan {
-                line: line - 1,
-                bytes,
-            },
-            start..self.tokens.len(),
-        ));
+        // The header and line breaks leave fewer than 64 KiB for
+        // any body row, the zero-based line index, or the token arena.
+        self.rows.push(MappedRow {
+            line: (line - 1) as u16,
+            bytes: RowRange::new(bytes),
+            tokens: RowRange::new(start..self.tokens.len()),
+        });
     }
 
-    fn get(&self, line: usize) -> (&SourceSpan, &[Range<usize>]) {
+    fn get(&self, line: usize) -> (SourceSpan, &[RowRange]) {
         let index = self
             .rows
-            .binary_search_by_key(&(line - 1), |(span, _)| span.line)
+            .binary_search_by_key(&(line - 1), |row| usize::from(row.line))
             .expect("mapped row was recorded during parsing");
-        let (statement, tokens) = &self.rows[index];
-        (statement, &self.tokens[tokens.clone()])
+        let row = &self.rows[index];
+        (
+            SourceSpan {
+                line: line - 1,
+                bytes: row.bytes.indices(),
+            },
+            &self.tokens[row.tokens.indices()],
+        )
     }
 }
 
@@ -225,25 +239,16 @@ fn parse_sketch(
             )
         };
         if indent > body_indent {
-            if let Some(rows) = &mut mapped_rows {
-                let keep_tokens = match &block {
-                    Some(Block::Constraints { indent: base }) => {
-                        base.is_none_or(|base| indent == base)
-                    }
-                    Some(Block::Render { .. }) => matches!(
-                        tokens.first(),
-                        Some(Word(K::Centerline | K::Centermark | K::Cutline))
-                    ),
-                    None => false,
-                };
-                rows.push(
-                    line,
-                    indent..text.len(),
-                    if keep_tokens { &token_spans } else { &[] },
-                );
-            }
             match &mut block {
                 Some(Block::Constraints { indent: base }) => {
+                    if let Some(rows) = &mut mapped_rows {
+                        let keep = base.is_none_or(|base| indent == base);
+                        rows.push(
+                            line,
+                            indent..text.len(),
+                            if keep { &token_spans } else { &[] },
+                        );
+                    }
                     if base.is_none()
                         && let Some(site) = source_map
                             .as_mut()
@@ -271,6 +276,9 @@ fn parse_sketch(
                                 "at most 192 dimension annotations are supported",
                             ));
                         }
+                        if let Some(rows) = &mut mapped_rows {
+                            rows.push(line, indent..text.len(), &[]);
+                        }
                         pending_dimensions.push((line, tokens.into_vec()));
                     } else if matches!(
                         tokens.first(),
@@ -282,6 +290,9 @@ fn parse_sketch(
                                 Some(line),
                                 "at most 192 drafting annotations are supported",
                             ));
+                        }
+                        if let Some(rows) = &mut mapped_rows {
+                            rows.push(line, indent..text.len(), &token_spans);
                         }
                         pending_drafting.push((line, tokens.into_vec()));
                     } else if matches!(tokens.first(), Some(Word(K::Hatch))) {
@@ -745,6 +756,7 @@ fn parse_sketch(
             relation,
         };
         let row = mapped_rows.as_ref().map(|rows| rows.get(line));
+        let row = row.as_ref().map(|(span, tokens)| (span, *tokens));
         if let (Some(map), Some(rows), Some((statement, spans))) =
             (&mut source_map, &mapped_rows, row)
         {
@@ -753,7 +765,7 @@ fn parse_sketch(
                 statement,
                 members
                     .into_iter()
-                    .map(|(line, _)| rows.get(line).0.clone())
+                    .map(|(line, _)| rows.get(line).0)
                     .collect(),
                 &tokens,
                 spans,
@@ -930,7 +942,7 @@ fn parse_sketch(
                         entity,
                         SourceSpan {
                             line: line - 1,
-                            bytes: bytes.clone(),
+                            bytes: bytes.indices(),
                         },
                     );
                 }
@@ -956,7 +968,7 @@ fn parse_sketch(
                 }
             });
         }
-        map.map_dimensions(&sketch, |line| rows.get(line).0.clone(), &dimension_targets);
+        map.map_dimensions(&sketch, |line| rows.get(line).0, &dimension_targets);
     }
     Ok(sketch)
 }

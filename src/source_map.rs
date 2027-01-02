@@ -10,6 +10,27 @@ use std::{collections::HashMap, ops::Range};
 mod constraints;
 pub use constraints::{ConstraintKind, ConstraintSource};
 
+/// Byte columns and token offsets within the parser's 64 KiB source limit.
+#[derive(Clone, Copy)]
+pub(crate) struct RowRange {
+    start: u16,
+    end: u16,
+}
+
+impl RowRange {
+    pub(crate) fn new(range: Range<usize>) -> Self {
+        debug_assert!(u16::try_from(range.end).is_ok());
+        Self {
+            start: range.start as u16,
+            end: range.end as u16,
+        }
+    }
+
+    pub(crate) fn indices(self) -> Range<usize> {
+        usize::from(self.start)..usize::from(self.end)
+    }
+}
+
 /// An entity's index in the corresponding array of the sketch and solved geometry.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SourceEntity {
@@ -289,7 +310,7 @@ impl SourceMap {
         statement: &SourceSpan,
         members: Vec<SourceSpan>,
         tokens: &[Token<'_>],
-        spans: &[Range<usize>],
+        spans: &[RowRange],
         names: &HashMap<&str, SourceEntity>,
     ) {
         if !constraint.disabled {
@@ -323,13 +344,13 @@ impl SourceMap {
         relation: &Relation,
         statement: &SourceSpan,
         tokens: &[Token<'_>],
-        spans: &[Range<usize>],
+        spans: &[RowRange],
         soft: bool,
     ) {
         let start = rhs_start(tokens);
         let rhs = || tokens.iter().copied().zip(spans).skip(start);
-        let literal = |(token, bytes): (Token<'_>, &Range<usize>)| {
-            token.text().parse::<f64>().ok().map(|_| bytes.clone())
+        let literal = |(token, bytes): (Token<'_>, &RowRange)| {
+            token.text().parse::<f64>().ok().map(|_| bytes.indices())
         };
         let coordinate_pairs = || {
             let mut tokens = rhs();
@@ -369,7 +390,7 @@ impl SourceMap {
                         *point,
                         SourceSpan {
                             line: statement.line,
-                            bytes: bytes.clone(),
+                            bytes: bytes.indices(),
                         },
                     );
                 }
@@ -477,7 +498,7 @@ impl SourceMap {
 pub(crate) fn dimension_target(
     constraint: &crate::Constraint,
     tokens: &[Token<'_>],
-    mapped: Option<(&SourceSpan, &[Range<usize>])>,
+    mapped: Option<(&SourceSpan, &[RowRange])>,
 ) -> Option<(DimensionMeasure, DimensionTarget)> {
     let measure = match constraint.relation {
         Relation::Length(index, _) => DimensionMeasure::Linear(Measure::Length(index)),
@@ -517,7 +538,7 @@ pub(crate) fn dimension_target(
         |(statement, spans)| {
             (
                 statement.clone(),
-                spans[start].start..spans[tokens.len() - 1].end,
+                usize::from(spans[start].start)..usize::from(spans[tokens.len() - 1].end),
             )
         },
     );
@@ -622,6 +643,29 @@ mod tests {
     use super::*;
     use crate::parse_with_source_map;
     use crate::test_support::{ELLIPTIC_TRIM, ROUNDED_SLOT};
+
+    #[test]
+    fn mapped_spans_cover_high_lines_and_columns_at_the_source_limit() {
+        let head = "sketch limit\n    point A\n    constrain\n";
+        let row = "        A = (1, 2)";
+        for padding in ['\n', ' '] {
+            let mut source = String::from(head);
+            source.extend(std::iter::repeat_n(
+                padding,
+                64 * 1024 - head.len() - row.len(),
+            ));
+            source.push_str(row);
+            let (_, map) = parse_with_source_map(&source).unwrap();
+            let point = map.point_position(0).unwrap();
+            let statement = &point.x[0].statement;
+            let (line, text) = source.lines().enumerate().last().unwrap();
+            assert_eq!(statement.line, line);
+            assert_eq!(&text[statement.bytes.clone()], "A = (1, 2)");
+            let literal = point.y[0].literal.as_ref().unwrap();
+            assert_eq!(literal.line, line);
+            assert_eq!(&text[literal.bytes.clone()], "2");
+        }
+    }
 
     #[test]
     fn a_lattice_constraint_marks_coincident_point_handles() {

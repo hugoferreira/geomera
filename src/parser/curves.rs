@@ -260,7 +260,7 @@ pub(super) fn resolve(
 ) -> Result<(), Diagnostic> {
     for curve in &pending {
         let line = curve.line;
-        let (definition, references) = match &curve.source {
+        let definition = match &curve.source {
             CurveSource::Axes(tips) => {
                 let [center, major, minor] = [
                     point(entities, tips[0], line)?,
@@ -273,14 +273,11 @@ pub(super) fn resolve(
                         "an ellipse needs distinct center and axis tip points",
                     ));
                 }
-                (
-                    CurveDefinition::Ellipse {
-                        center,
-                        major,
-                        minor,
-                    },
-                    [center, major, minor].map(Entity::Point).to_vec(),
-                )
+                CurveDefinition::Ellipse {
+                    center,
+                    major,
+                    minor,
+                }
             }
             CurveSource::Trim { guide, start, end } => {
                 let Some(Entity::Curve(guide)) = entities.get(*guide).copied() else {
@@ -308,19 +305,12 @@ pub(super) fn resolve(
                         "at most 96 geometric parameters are supported",
                     ));
                 }
-                (
-                    CurveDefinition::EllipseTrim {
-                        guide,
-                        start,
-                        end,
-                        sweep_slot,
-                    },
-                    vec![
-                        Entity::Curve(guide),
-                        Entity::Point(start),
-                        Entity::Point(end),
-                    ],
-                )
+                CurveDefinition::EllipseTrim {
+                    guide,
+                    start,
+                    end,
+                    sweep_slot,
+                }
             }
             CurveSource::Parabola {
                 frame: [vertex, focus],
@@ -337,15 +327,12 @@ pub(super) fn resolve(
                         "a parabola needs distinct vertex and focus points",
                     ));
                 }
-                (
-                    CurveDefinition::Parabola {
-                        vertex,
-                        focus,
-                        start,
-                        end,
-                    },
-                    [vertex, focus, start, end].map(Entity::Point).to_vec(),
-                )
+                CurveDefinition::Parabola {
+                    vertex,
+                    focus,
+                    start,
+                    end,
+                }
             }
             CurveSource::Hyperbola {
                 frame: [center, vertex, conjugate],
@@ -363,18 +350,13 @@ pub(super) fn resolve(
                         "a hyperbola needs distinct center, vertex and conjugate tip points",
                     ));
                 }
-                (
-                    CurveDefinition::Hyperbola {
-                        center,
-                        vertex,
-                        conjugate,
-                        start,
-                        end,
-                    },
-                    [center, vertex, conjugate, start, end]
-                        .map(Entity::Point)
-                        .to_vec(),
-                )
+                CurveDefinition::Hyperbola {
+                    center,
+                    vertex,
+                    conjugate,
+                    start,
+                    end,
+                }
             }
             CurveSource::Spline { controls, explicit } => {
                 let controls: Vec<_> = controls
@@ -435,16 +417,12 @@ pub(super) fn resolve(
                         "relative spline weights exceed numerical precision",
                     ));
                 }
-                let references = controls.iter().copied().map(Entity::Point).collect();
-                (
-                    CurveDefinition::Spline {
-                        degree,
-                        controls,
-                        weights,
-                        knots,
-                    },
-                    references,
-                )
+                CurveDefinition::Spline {
+                    degree,
+                    controls,
+                    weights,
+                    knots,
+                }
             }
             CurveSource::SplineTrim { guide, start, end } => {
                 let Some(Entity::Curve(guide)) = entities.get(*guide).copied() else {
@@ -457,20 +435,11 @@ pub(super) fn resolve(
                     ));
                 }
                 let (start, end) = trim_points(entities, start, end, line)?;
-                (
-                    CurveDefinition::SplineTrim { guide, start, end },
-                    vec![
-                        Entity::Curve(guide),
-                        Entity::Point(start),
-                        Entity::Point(end),
-                    ],
-                )
+                CurveDefinition::SplineTrim { guide, start, end }
             }
         };
         if let (Some(map), Some(spans)) = (map.as_deref_mut(), &curve.spans) {
-            for (entity, span) in references.into_iter().zip(spans) {
-                map.reference(entity, span.clone());
-            }
+            map_references(map, &definition, spans);
         }
         sketch.curves.push(Curve {
             declaration: curve.declaration.clone(),
@@ -479,6 +448,47 @@ pub(super) fn resolve(
         });
     }
     Ok(())
+}
+
+fn map_references(map: &mut SourceMap, definition: &CurveDefinition, spans: &[SourceSpan]) {
+    let mut references = |guide, points: &[usize]| {
+        let mut spans = spans.iter().cloned();
+        if let Some(guide) = guide
+            && let Some(span) = spans.next()
+        {
+            map.reference(Entity::Curve(guide), span);
+        }
+        for (&point, span) in points.iter().zip(spans) {
+            map.reference(Entity::Point(point), span);
+        }
+    };
+    match *definition {
+        CurveDefinition::Ellipse {
+            center,
+            major,
+            minor,
+        } => references(None, &[center, major, minor]),
+        CurveDefinition::EllipseTrim {
+            guide, start, end, ..
+        }
+        | CurveDefinition::SplineTrim { guide, start, end } => {
+            references(Some(guide), &[start, end])
+        }
+        CurveDefinition::Parabola {
+            vertex,
+            focus,
+            start,
+            end,
+        } => references(None, &[vertex, focus, start, end]),
+        CurveDefinition::Hyperbola {
+            center,
+            vertex,
+            conjugate,
+            start,
+            end,
+        } => references(None, &[center, vertex, conjugate, start, end]),
+        CurveDefinition::Spline { ref controls, .. } => references(None, controls),
+    }
 }
 
 fn trim_points(
