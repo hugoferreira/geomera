@@ -438,6 +438,16 @@ fn completion_offers_values_and_qualifiers_at_expression_boundaries() {
     point A, B, C
     line Edge = A -- B
 ";
+    let invalid = "    A = (pi";
+    let partial = format!("{start}{invalid}");
+    let index = CompletionIndex::from_source(&partial);
+    assert!(
+        CompletionQuery::at(invalid, invalid.len())
+            .unwrap()
+            .complete(&index, partial.lines().count() - 1)
+            .is_none()
+    );
+    assert!(parse(&format!("{start}    A = (pitch, 0)")).is_err());
     let cases = [
         ("    grid pitch / ", "pitch", " triangular"),
         ("    units m\n    grid 2e8 m ", "triangular", ""),

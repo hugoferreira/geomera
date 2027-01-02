@@ -66,6 +66,10 @@ pub(super) fn resolve(
             return (declarations.scope == Scope::Render)
                 .then(|| (Kind::Length, read_measurement(site, declarations, true)));
         }
+        Operation::PointInitializer => {
+            return (declarations.scope == Scope::Sketch && matches!(args, [Punct(S::Open), ..]))
+                .then(|| (Kind::Fixed, scalar(args)));
+        }
         Operation::Assignment(target, operator) => {
             return assignment(target, operator, args, declarations);
         }
@@ -355,13 +359,7 @@ fn assignment(
     declarations: &Declarations<'_>,
 ) -> Option<(Kind, Slot)> {
     let entities = declarations.entities;
-    if declarations.scope == Scope::Sketch {
-        return (operator == S::Equal
-            && is_point_reference(entities, target)
-            && matches!(args, [Punct(S::Open), ..]))
-        .then(|| (Kind::Fixed, scalar(args)));
-    }
-    if declarations.scope == Scope::Render {
+    if matches!(declarations.scope, Scope::Sketch | Scope::Render) {
         return None;
     }
     let rigid = declarations.scope == Scope::Rigid;

@@ -77,6 +77,7 @@ pub struct ConstraintOperandSite<'a> {
 enum Operation<'a> {
     Keyword(K),
     Assignment(&'a str, S),
+    PointInitializer,
     Derived(K, &'a str),
     Reference,
     Dimension,
@@ -195,10 +196,9 @@ impl ConstraintOperandSite<'_> {
                 name,
                 Punct(S::Equal),
                 rest @ ..,
-            ] => {
+            ] if identifier(name.text()) => {
                 let declaration = &body[usize::from(matches!(body[0], Word(K::Construction)))..];
-                forms::derived(declaration)
-                    .unwrap_or((Operation::Assignment(name.text(), S::Equal), rest))
+                forms::derived(declaration).unwrap_or((Operation::PointInitializer, rest))
             }
             [
                 target,
