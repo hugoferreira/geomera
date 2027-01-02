@@ -144,28 +144,27 @@ impl<'a> Graph<'a> {
                     .map(Cow::Borrowed),
             )
             .map(|constraint| {
-                let point = |index| [2 * index, 2 * index + 1];
+                let point = |index| point_pair(2 * index);
                 let line = |index: usize| {
                     let line = &sketch.lines[index];
-                    [point(line.start), point(line.end)].concat()
+                    [point(line.start), point(line.end)]
                 };
-                let center = |index| {
-                    let offset = sketch.circle_offset(index);
-                    [offset, offset + 1]
-                };
+                let center = |index| point_pair(sketch.circle_offset(index));
                 let mut parameters = match constraint.relation {
                     Relation::Fix(index, _) => point(index).to_vec(),
                     Relation::Horizontal(index)
                     | Relation::Vertical(index)
                     | Relation::Length(index, _)
-                    | Relation::MinLength(index, _) => line(index),
+                    | Relation::MinLength(index, _) => line(index).as_flattened().to_vec(),
                     Relation::Parallel(a, b) | Relation::Perpendicular(a, b) => {
-                        [line(a), line(b)].concat()
+                        [line(a), line(b)].as_flattened().as_flattened().to_vec()
                     }
                     Relation::Midpoint(circle, a, b) => {
-                        [center(circle), point(a), point(b)].concat()
+                        [center(circle), point(a), point(b)].as_flattened().to_vec()
                     }
-                    Relation::Center(circle, p) => [center(circle), point(p)].concat(),
+                    Relation::Center(circle, p) => {
+                        [center(circle), point(p)].as_flattened().to_vec()
+                    }
                     Relation::Diameter(circle, _) => vec![sketch.circle_offset(circle) + 2],
                     Relation::Snap(_) => unreachable!("site membership is checked in world space"),
                     Relation::Planar(ref relation) => relation.parameters(sketch),
@@ -636,22 +635,24 @@ fn squared_norm(values: &[f64]) -> f64 {
 }
 
 impl Relation {
-    pub(crate) fn point_locks(&self) -> Vec<(PointRef, Position)> {
-        match self {
-            Self::Fix(index, position) => vec![(PointRef::Point(*index), *position)],
-            Self::Planar(Planar::FixPoint(point, position)) => vec![(*point, *position)],
-            Self::Planar(Planar::Fixed(pose)) => pose.points.clone(),
-            _ => Vec::new(),
-        }
+    pub(crate) fn point_locks(&self) -> impl Iterator<Item = (PointRef, Position)> {
+        let (single, group): (_, &[_]) = match self {
+            Self::Fix(index, position) => (Some((PointRef::Point(*index), *position)), &[]),
+            Self::Planar(Planar::FixPoint(point, position)) => (Some((*point, *position)), &[]),
+            Self::Planar(Planar::Fixed(pose)) => (None, &pose.points),
+            _ => (None, &[]),
+        };
+        single.into_iter().chain(group.iter().copied())
     }
 
-    fn radius_locks(&self) -> Vec<(usize, f64)> {
-        match self {
-            Self::Diameter(index, diameter) => vec![(*index, diameter / 2.0)],
-            Self::Planar(Planar::Fixed(pose)) => pose.radii.clone(),
-            Self::Planar(Planar::Rigid(group)) => group.pose.radii.clone(),
-            _ => Vec::new(),
-        }
+    fn radius_locks(&self) -> impl Iterator<Item = (usize, f64)> {
+        let (single, group): (_, &[_]) = match self {
+            Self::Diameter(index, diameter) => (Some((*index, diameter / 2.0)), &[]),
+            Self::Planar(Planar::Fixed(pose)) => (None, &pose.radii),
+            Self::Planar(Planar::Rigid(group)) => (None, &group.pose.radii),
+            _ => (None, &[]),
+        };
+        single.into_iter().chain(group.iter().copied())
     }
 }
 
