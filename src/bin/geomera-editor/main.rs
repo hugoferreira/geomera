@@ -24,7 +24,14 @@ use geomera::{
 };
 use preview::{DragSolve, Preview, PreviewDrawing, PreviewJob, PreviewOutput, PreviewRequest};
 use std::path::PathBuf;
-use std::sync::{Arc, mpsc::TryRecvError};
+use std::sync::{
+    Arc,
+    mpsc::{RecvTimeoutError, TryRecvError},
+};
+use std::time::{Duration, Instant};
+
+// A fast initial solve can replace the loading frame within this UI budget.
+const FIRST_PREVIEW_BUDGET: Duration = Duration::from_millis(2);
 
 struct DragPreview {
     edit: point_drag::PointDrag,
@@ -130,9 +137,25 @@ impl Editor {
             self.cancel_point_drag(ctx);
             self.queue_source_preview(ctx);
         }
+        self.receive_preview(Duration::ZERO);
+        self.start_preview(ctx);
+    }
+
+    fn receive_preview(&mut self, wait: Duration) {
         if let Some(worker) = &self.worker {
             let request = worker.request;
-            match worker.result.try_recv() {
+            let result = if wait.is_zero() {
+                worker.result.try_recv()
+            } else {
+                worker
+                    .result
+                    .recv_timeout(wait)
+                    .map_err(|error| match error {
+                        RecvTimeoutError::Timeout => TryRecvError::Empty,
+                        RecvTimeoutError::Disconnected => TryRecvError::Disconnected,
+                    })
+            };
+            match result {
                 Ok((result, solver)) => {
                     self.worker = None;
                     self.preview_solver = solver;
@@ -154,7 +177,6 @@ impl Editor {
                 }
             }
         }
-        self.start_preview(ctx);
     }
 
     fn start_preview(&mut self, ctx: &egui::Context) {
@@ -708,8 +730,23 @@ impl eframe::App for Editor {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let first_preview = (self.pending
+            && self.worker.is_none()
+            && self.preview.is_none()
+            && self.last_solved.is_none()
+            && self.drag.is_none()
+            && self.workspace.preview_visible(ui.available_width()))
+        .then(Instant::now);
         self.poll_preview(ui.ctx());
         let bar = self.show_workspace(ui);
+        if let Some(started) = first_preview {
+            self.receive_preview(FIRST_PREVIEW_BUDGET.saturating_sub(started.elapsed()));
+            if self.preview.is_some() {
+                // Rebuild the canvas, status and source links together.
+                ui.ctx()
+                    .request_discard("first preview finished during the opening frame");
+            }
+        }
         #[cfg(target_os = "macos")]
         if let Some(menu) = &self.native_menu {
             menu.refresh(self);

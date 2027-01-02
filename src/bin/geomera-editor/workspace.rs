@@ -35,6 +35,10 @@ impl Workspace {
         self.diagnostics_open = true;
     }
 
+    pub(super) fn preview_visible(&self, width: f32) -> bool {
+        width >= SPLIT_MIN_WIDTH || self.active_pane == Pane::Preview
+    }
+
     #[cfg(target_os = "macos")]
     pub(super) fn reveal_preview(&mut self) {
         self.active_pane = Pane::Preview;
@@ -59,7 +63,7 @@ impl Editor {
         let tokens = Tokens::of(ui.ctx());
         let width = ui.available_width();
         let split = width >= SPLIT_MIN_WIDTH;
-        let preview_visible = split || self.workspace.active_pane == Pane::Preview;
+        let preview_visible = self.workspace.preview_visible(width);
         let mut toolbar_frame = bar_frame(&tokens);
         if cfg!(target_os = "macos") {
             toolbar_frame.inner_margin.left = MACOS_TOOLBAR_INSET;

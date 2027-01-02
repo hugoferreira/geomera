@@ -620,6 +620,12 @@ active drag. The editor coalesces pointer updates to the latest pending
 draft. Releasing a refined draft queues a full solve for its diagnostics
 and solution choices.
 
+When opening a document with a visible preview pane, the first UI pass
+uses up to the remainder of a 2 ms budget to collect a fast worker result.
+If it arrives, egui redraws the canvas, status, and source links together
+in that frame. Longer solves continue on the worker and wake the editor
+when they finish.
+
 ## Solver refactor performance check
 
 On ARM64 macOS, the solver refactor was compared with `c48cf90` in
