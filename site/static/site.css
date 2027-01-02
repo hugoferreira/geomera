@@ -261,3 +261,33 @@ dialog::backdrop { background: #102721b0; }
   .prose pre { white-space: pre-wrap; }
   .prose table { display: table; }
 }
+.playground { margin: 0 0 1.4rem; }
+.play-controls { display: flex; flex-wrap: wrap; align-items: end; gap: .55rem; margin-bottom: .85rem; }
+.play-controls label { display: grid; gap: .2rem; color: var(--muted); font-size: .87rem; }
+.play-controls input { height: 36px; width: 8rem; color: var(--ink); background: var(--surface); border: 1px solid var(--rule); border-radius: 4px; padding: .3rem .6rem; }
+.play-controls .button { min-height: 36px; }
+.play-workspace { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border: 1px solid var(--rule); border-radius: 5px; background: var(--code); color: var(--code-ink); overflow: hidden; }
+.play-workspace .workbench-bar { color: #d3ddd2; border-color: #48625a; }
+.play-workspace .workbench-bar span { color: #adc5b9; }
+.play-source { position: relative; height: clamp(310px, 40vw, 480px); }
+.play-source pre, .play-source textarea { position: absolute; inset: 0; width: 100%; height: 100%; padding: 1rem; margin: 0; border: 0; font: .9rem/1.53 var(--mono); white-space: pre; tab-size: 4; overflow: auto; }
+.play-source pre { pointer-events: none; visibility: hidden; padding-bottom: 2rem; }
+.play-source textarea { resize: none; background: transparent; color: var(--code-ink); caret-color: var(--code-ink); }
+.play-source textarea:focus-visible { outline-offset: -3px; outline-color: #ffcb74; }
+.play-source.highlighted pre { visibility: visible; }
+.play-source.highlighted textarea { color: transparent; }
+.play-source textarea::selection { color: #142a27; background: #d2e7b6; }
+.play-preview { color: #172a26; background: #f3f0e5; }
+.play-preview .workbench-bar { color: #172a26; background: #faf8ef; border-color: #cbcdbd; }
+.play-preview .drawing { border: 0; min-height: 220px; height: calc(100% - 44px); padding: 1.2rem; }
+.play-preview .drawing img { max-height: 410px; }
+.play-preview p { margin: 0; }
+.play-status { margin-block: .7rem; font-weight: 640; }
+#play-diagnostics { list-style: none; background: var(--surface); padding: .5rem .85rem; border-left: 3px solid #aa5a25; }
+#play-diagnostics li { display: flex; gap: .6rem; align-items: baseline; margin: .25rem 0; }
+#play-diagnostics button { min-width: max-content; min-height: 28px; }
+.play-links { margin-bottom: 3rem; }
+@media (max-width: 700px) {
+  .play-workspace { grid-template-columns: minmax(0, 1fr); }
+  .play-preview .drawing img { max-height: 260px; }
+}

@@ -483,7 +483,7 @@ pub(crate) fn layout_dimensions(
         return DimensionLayout::default();
     }
 
-    let visible = |construction| geometry.render.construction || !construction;
+    let visible = |construction: bool| geometry.render.construction || !construction;
     let position = |point: usize| geometry.points[point].position;
     let bounds = view_bounds(geometry);
     let middle = bounds.min.midpoint(bounds.max);

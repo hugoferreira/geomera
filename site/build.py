@@ -16,7 +16,7 @@ from urllib.parse import unquote, urlsplit
 from markdown_it import MarkdownIt
 
 from drawings import Exporter, figure_html
-from pages import gallery, homepage
+from pages import gallery, homepage, playground
 from reference import reference_cards
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -87,11 +87,12 @@ def text_content(tokens):
 
 
 class Site:
-    def __init__(self, path, base, native, release):
+    def __init__(self, path, base, native, release, wasm):
         self.path = path
         self.base = base
         self.native = Exporter(native)
         self.release = Exporter(release)
+        self.wasm = wasm
         self.revision = git("rev-parse", "--short", "HEAD")
         self.markdown = MarkdownIt("commonmark", {"html": False}).enable("table")
         self.markdown.renderer.rules["fence"] = self.fence
@@ -321,6 +322,7 @@ class Site:
             if file.is_file():
                 self.copy(file, "assets/" + file.name)
         self.copy(ROOT / "assets/geomera.png", "assets/geomera.png")
+        self.copy(self.wasm, "assets/geomera_web.wasm")
         for source, spec in DOCS.items():
             self.article(Page(*spec), source, (ROOT / source).read_text())
         for route, name in (("language", "Sketch language"), ("usage", "Using Geomera")):
@@ -345,8 +347,7 @@ class Site:
         entries, cards = gallery(self, ROOT, Page)
         homepage(self, Page, entries, cards)
         reference_cards(self, ROOT, Page, entries)
-        self.page(Page("playground/", "Playground", "Open a development sketch in the browser.", "", "development"),
-                  f'<p><a href="{self.href("examples/")}">Browse all solved sketches</a></p>', wide=True)
+        playground(self, Page, entries)
 
 
 class SearchText(HTMLParser):
@@ -436,6 +437,7 @@ def main():
     parser.add_argument("--base", default="/geomera/")
     parser.add_argument("--cli", type=Path, default=ROOT / "target/debug/geomera")
     parser.add_argument("--release-cli", required=True, type=Path)
+    parser.add_argument("--wasm", type=Path, default=ROOT / "target/wasm32-unknown-unknown/release/geomera_web.wasm")
     args = parser.parse_args()
     args.out = args.out.resolve()
     if not re.fullmatch(r"/(?:[A-Za-z0-9_-]+/)*", args.base):
@@ -445,7 +447,7 @@ def main():
             parser.error("--out must be a new directory or a previous site build")
         shutil.rmtree(args.out)
     args.out.mkdir(parents=True)
-    Site(args.out, args.base, args.cli.resolve(), args.release_cli.resolve()).build()
+    Site(args.out, args.base, args.cli.resolve(), args.release_cli.resolve(), args.wasm).build()
     validate(args.out, args.base)
 
 

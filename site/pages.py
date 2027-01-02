@@ -162,3 +162,42 @@ def homepage(site, Page, entries, cards):
 </section>'''
     site.page(Page("", "Mermaid for geometry", "Describe a 2D sketch in text. Geomera solves its geometric constraints and draws the result.", "", ""),
               body, wide=True, home=True, script="home.js")
+
+
+def playground(site, Page, entries):
+    options = "".join(f'<option value="{name}">{escape(entry[0])}</option>' for name, entry in entries.items())
+    body = f'''
+<noscript><p>The local solver runs in a browser worker. Enable JavaScript to edit a sketch, or browse the
+<a href="{site.href("examples/")}">pre-rendered examples</a>.</p></noscript>
+<section class="playground" aria-label="Sketch workspace" hidden>
+  <div class="play-controls">
+    <label>Example <select id="play-example">{options}</select></label>
+    <label>Solution <select id="play-branch" disabled></select></label>
+    <label hidden>Bracket width (cm) <input id="play-width" type="number" min="0.001" step="0.5"></label>
+    <button type="button" class="button primary" id="run-sketch">Solve</button>
+    <button type="button" id="reset-sketch">Reset</button>
+  </div>
+  <div class="play-workspace">
+    <div><label class="workbench-bar" for="source">Sketch source <span>Ctrl/⌘ + Enter to solve</span></label>
+    <div class="play-source"><pre id="source-colors" aria-hidden="true"></pre>
+    <textarea id="source" disabled spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off"></textarea></div></div>
+    <div class="play-preview"><div class="workbench-bar">Solved drawing</div>
+    <div class="drawing"><img id="play-drawing" alt="Solved drawing of the current sketch" hidden>
+    <p id="no-drawing">Choose a sketch to solve it on this device.</p></div></div>
+  </div>
+  <p id="play-status" class="play-status" role="status">Starting the solver…</p>
+  <ul id="play-diagnostics" aria-label="Solve diagnostics" hidden></ul>
+  <div class="actions">
+    <button type="button" id="copy-sketch" data-label="Copy source">Copy source</button>
+    <button type="button" id="share-sketch" data-label="Copy share link">Copy share link</button>
+    <button type="button" id="download-source">Download .geom</button>
+    <button type="button" id="download-drawing" disabled>Download SVG</button>
+  </div>
+  <p class="meta">Sketches solve on this device. A share link contains the source in its fragment. The worker limits
+  source to 64 KiB and each solve to four seconds.</p>
+</section>
+<p class="play-links"><a href="{site.href("reference/")}">Language reference →</a> ·
+<a href="{site.href("examples/")}">Gallery →</a> ·
+<a href="{site.href("releases/")}">Published release →</a></p>'''
+    site.page(Page("playground/", "Playground", "Edit a development sketch and render it with Geomera’s Rust solver, running locally in your browser.", "", "development"),
+              body, wide=True, script="playground.js")
