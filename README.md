@@ -5,7 +5,7 @@ and tangencies. Geomera solves the geometry and turns it into a dimensioned 2D
 drawing you can put in a document, generate from a script, or give an agent to edit.
 
 [Download for macOS (Apple silicon)](https://github.com/hugoferreira/geomera/releases/latest) ·
-[What's new in 0.2](docs/releases/v0.2.0.md)
+[What's new in 0.3](docs/releases/v0.3.0.md)
 
 ## Edit a sketch on the canvas
 
@@ -74,6 +74,7 @@ set coordinates, bore diameter, grid pitch, and drawing spacing.
 ## Explore the project
 
 [Sketch language](docs/language.md) ·
+[Upgrade sketch syntax](docs/language-migration.md) ·
 [Solver and topology](docs/solver.md) ·
 [Architecture decisions](docs/adr/README.md) ·
 [Roadmap](docs/roadmap.md) ·

@@ -22,6 +22,7 @@ esac
 
 package_id=$(cargo pkgid --locked -p geomera)
 version="${package_id##*#}"
+version="${version##*@}"
 cargo build --locked --features editor --bin geomera-editor "$@"
 
 output="$CARGO_TARGET_DIR/macos"
